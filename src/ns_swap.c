@@ -3,6 +3,8 @@
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 #include "ns.h"
 #include "formats/zdat.h"
+#include "formats/pbak.h"
+#include <stddef.h>
 
 static uint8_t *mem;
 static uint32_t mem_size;
@@ -100,8 +102,8 @@ static void SwapEntry(uint8_t *e) {
   for (i=0;i<=n;i++)
     it[i] = e + R32(e+16+i*4);
   switch (type) {
-  case 1: case 20: /* svtx, cvtx frames: 13 word header, byte vertices */
-    for (i=0;i<n;i++) NSSwap32(it[i], 13);
+  case 1: case 20: /* svtx, cvtx frames: 14 word header, byte vertices */
+    for (i=0;i<n;i++) NSSwap32(it[i], 14);
     break;
   case 2: /* tgeo: texinfos are swapped on use */
     NSSwap32(it[0], 5);
@@ -146,6 +148,14 @@ static void SwapEntry(uint8_t *e) {
     count = R32(it[0] + 12); /* entity count */
     for (i=0;i<count && i+2<n;i++) SwapEntity(it[2+i], it[3+i]);
     break;
+  case 19: { /* pbak: header and savestate words, spawn halfwords, spawns, then input frames */
+    size_t sp = offsetof(pbak_header, savestate) + offsetof(level_state, level_spawns);
+    size_t sp2 = offsetof(pbak_header, savestate) + offsetof(level_state, spawns);
+    Run32(it[0], it[0] + sp);
+    Run16(it[0] + sp, it[0] + sp2);
+    Run32(it[0] + sp2, it[1]);
+    break;
+  }
   case 12: case 18: /* adpcm; cluts are converted when read */
     break;
   default:
