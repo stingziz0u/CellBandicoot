@@ -1,0 +1,219 @@
+/* main.c -- CellBandicoot: platform start-up.
+ *
+ * CellBandicoot -- Crash Bandicoot (wurlyfox/c1 decompilation) for PS3 homebrew.
+ *
+ * Stage 1: no picture and no sound yet. With USRDIR/logs.txt and
+ * USRDIR/autotest.txt the game runs headless and checks itself against the
+ * PC (ps3_test.c); otherwise a screen says what was found and how to start
+ * the test.
+ *
+ * Every link that has broken before without any error leaves a line in the
+ * log (only with logs.txt), in order:
+ *   [0] the binary reaches main()        -> if not, -lrt -llv2 are missing
+ *   [1] game thread
+ *   [2] sysutil callback registered      -> without it, quitting from the PS
+ *                                           button restarts the console
+ *   [3] USRDIR and streams/
+ *   [4] pad
+ *   [5] video
+ *   [6] the game data
+ *   [7] memory probe
+ *   [8] test mode or the status screen
+ *   [9] clean shutdown
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <dirent.h>
+
+#include <ppu-types.h>
+#include <ppu-lv2.h>
+#include <sys/thread.h>
+#include <sys/process.h>
+#include <sys/memory.h>
+#include <sysutil/sysutil.h>
+
+#include "ps3_log.h"
+#include "ps3_video.h"
+#include "ps3_pad.h"
+#include "ps3_test.h"
+#include "game/ps3_game.h"
+
+/* The loader reads this ELF section to size the primary thread's stack. */
+SYS_PROCESS_PARAM(1001, 0x100000);
+
+#define TITLE "CellBandicoot"
+
+static volatile int s_exit_requested = 0;
+
+int PS3_ExitRequested(void) { return s_exit_requested; }
+
+/* ---- what the game side asks of the platform (game/ps3_game.h) ---- */
+const char *C1_DataDir(void) { return PS3_USRDIR "/"; }
+
+int C1_FrameHook(void)
+{
+    sysUtilCheckCallback();          /* without pumping the queue the event never arrives */
+    return s_exit_requested;
+}
+
+static void sysutil_callback(u64 status, u64 param, void *userdata)
+{
+    (void)param;
+    (void)userdata;
+    if (status == SYSUTIL_EXIT_GAME) {
+        ps3_log("[sysutil] SYSUTIL_EXIT_GAME -> quitting");
+        s_exit_requested = 1;
+    }
+}
+
+static void list_dir(const char *path)
+{
+    DIR *d = opendir(path);
+    struct dirent *e;
+    int count = 0;
+
+    if (!d) { ps3_logf("[fs] %s -> cannot open", path); return; }
+    while ((e = readdir(d)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (count < 64) ps3_logf("[fs]     %s", e->d_name);
+        count++;
+    }
+    closedir(d);
+    ps3_logf("[fs] %s -> %d entries", path, count);
+}
+
+/* The game keeps its data structures with 32-bit pointers: everything it
+ * can point at must live below 4 GB (and its stack below 2 GB). */
+struct lv2_meminfo { u32 total; u32 avail; };
+
+static void probe_memory(void)
+{
+    static int in_data = 1;
+    static int in_bss;
+    int on_stack = 0;
+    void *small = malloc(64);
+    void *big = malloc(16 * 1024 * 1024);
+    struct lv2_meminfo info = { 0, 0 };
+
+    ps3_logf("[mem] sizeof: void* %u, long %u, int %u", (unsigned)sizeof(void *),
+             (unsigned)sizeof(long), (unsigned)sizeof(int));
+    ps3_logf("[mem] code %p .data %p .bss %p stack %p", (void *)probe_memory,
+             (void *)&in_data, (void *)&in_bss, (void *)&on_stack);
+    ps3_logf("[mem] malloc(64) %p, malloc(16 MB) %p", small, big);
+    lv2syscall1(352, (u64)(unsigned long)&info);
+    ps3_logf("[mem] lv2 user memory: %u KB free of %u KB", info.avail / 1024, info.total / 1024);
+    free(big);
+    free(small);
+}
+
+static void status_screen(int levels, int title)
+{
+    static char l_found[96];
+    const char *lines[10];
+    int n = 0, armed = 0;
+
+    snprintf(l_found, sizeof(l_found), "Levels found: %d%s", levels,
+             title ? " (title screen included)." : ", but not the title screen (S0000019).");
+    if (!title) {
+        lines[n++] = "No Crash Bandicoot (USA) data found.";
+        lines[n++] = l_found;
+        lines[n++] = "Copy every S00000NN.NSD and S00000NN.NSF of your disc";
+        lines[n++] = "(from all of its S0..S3 folders) to";
+        lines[n++] = PS3_USRDIR "/streams";
+    }
+    else {
+        lines[n++] = l_found;
+        lines[n++] = "";
+        lines[n++] = "Stage 1: no picture or sound yet. This build runs the";
+        lines[n++] = "self test: put logs.txt and autotest.txt in";
+        lines[n++] = PS3_USRDIR;
+    }
+    lines[n++] = "";
+    lines[n++] = "START: quit.";
+
+    while (!s_exit_requested) {
+        u16 b;
+        PS3_Video_TextScreen(TITLE, lines, n, -1);
+        sysUtilCheckCallback();
+        PS3_Pad_Frame();
+        b = PS3_Pad_Buttons();
+        if (!b) armed = 1;                     /* a button may come held from the XMB */
+        else if (armed && (b & PAD_START)) { ps3_log("[8] START -> quitting"); break; }
+        usleep(30000);
+    }
+}
+
+static void game_thread(void *arg)
+{
+    int levels, title;
+
+    (void)arg;
+    ps3_log("[1] game thread started");
+
+    ps3_log("[2] registering the sysutil callback");
+    sysUtilRegisterCallback(0, sysutil_callback, NULL);
+
+    ps3_log("[3] filesystem");
+    list_dir(PS3_USRDIR);
+    list_dir(PS3_USRDIR "/streams");
+
+    ps3_log("[4] pad");
+    if (PS3_Pad_Init() < 0)
+        ps3_log("[4] WARNING: ioPadInit failed, going on without a pad");
+
+    ps3_log("[5] video");
+    if (PS3_Video_Init() < 0) {
+        ps3_log("[5] FATAL: could not start the RSX");
+        goto done;
+    }
+    ps3_logf("[5] video %ux%u", (unsigned)PS3_Video_Width(), (unsigned)PS3_Video_Height());
+
+    ps3_log("[6] game data");
+    levels = C1_CountLevels(PS3_USRDIR "/", &title);
+    ps3_logf("[6] %d levels (NSD+NSF pairs) in streams/, title screen: %s", levels, title ? "yes" : "NO");
+
+    ps3_log("[7] memory probe");
+    probe_memory();
+
+    if (title && PS3_Test_Requested()) {
+        ps3_log("[8] test mode (logs.txt + autotest.txt)");
+        PS3_Test_Step();
+    }
+    else {
+        ps3_log("[8] status screen");
+        status_screen(levels, title);
+    }
+
+done:
+    ps3_log("[9] shutdown");
+    PS3_Video_Shutdown();
+    PS3_Pad_Shutdown();
+    ps3_log("[9] shutdown complete");
+    ps3_log_shutdown();
+    sysThreadExit(0);
+}
+
+int main(int argc, char **argv)
+{
+    sys_ppu_thread_t tid;
+    u64 exit_code;
+
+    (void)argc;
+    (void)argv;
+
+    ps3_log_init();
+    ps3_logf("[0] main() reached -- %s", PS3_APPID);
+
+    /* the default thread has a small stack: the work goes in a thread of its own */
+    if (sysThreadCreate(&tid, game_thread, NULL, 1000, 1024 * 1024,
+                        THREAD_JOINABLE, "c1main") != 0) {
+        ps3_log("[0] FATAL: sysThreadCreate failed");
+        ps3_log_shutdown();
+        return 1;
+    }
+    sysThreadJoin(tid, &exit_code);
+    return 0;
+}

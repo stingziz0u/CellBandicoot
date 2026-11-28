@@ -1,0 +1,80 @@
+/* host_main.c -- the platform side of the host test (Linux).
+ *
+ * CellBandicoot -- Crash Bandicoot (wurlyfox/c1 decompilation) for PS3 homebrew.
+ *
+ * Runs game/c1_glue.c exactly as the console's test mode does, so that the
+ * console's autotest_result.txt can be compared line for line:
+ *
+ *   c1_<arch> <datadir> list [autotest.txt]      the runs, one per line
+ *   c1_<arch> <datadir> run <i> [autotest.txt]   run number i (from 0)
+ *   c1_<arch> <datadir> lid <lid> <frames> <input>
+ *
+ * VERBOSE=1 adds one "F ..." line per frame, DUMP=<frame> prints every
+ * polygon and object of that frame. The game runs on a stack below 2 GB
+ * (shim.c), like on the console.
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ps3_game.h"
+
+static const char *s_datadir = "./";
+
+const char *C1_DataDir(void) { return s_datadir; }
+int C1_FrameHook(void) { return 0; }
+
+static void report(const char *line) { puts(line); }
+
+static int run_one(const c1_run_t *r)
+{
+    char d[64];
+    const char *v = getenv("VERBOSE");
+
+    printf("RUN %s\n", C1_RunDesc(r, d, sizeof(d)));
+    fflush(stdout);
+    C1_RunHeadless(r, report, 100, v && atoi(v));
+    fflush(stdout);
+    return 0;
+}
+
+int host_main(int argc, char **argv)
+{
+    static char dir[512];
+    static c1_run_t runs[256];
+    char err[160], d[64];
+    int n, i;
+
+    if (argc < 3) {
+        fprintf(stderr, "usage: %s <datadir> list [autotest.txt] | run <i> [autotest.txt] | lid <lid> <frames> <input>\n", argv[0]);
+        return 2;
+    }
+    snprintf(dir, sizeof(dir), "%s%s", argv[1], argv[1][strlen(argv[1]) - 1] == '/' ? "" : "/");
+    s_datadir = dir;
+
+    if (!strcmp(argv[2], "lid") && argc >= 6) {
+        c1_run_t r;
+        r.lid = (int)strtol(argv[3], NULL, 16);
+        r.frames = atoi(argv[4]);
+        r.demo = !strcmp(argv[5], "demo");
+        r.input = !strcmp(argv[5], "walk") ? -1 : !strncmp(argv[5], "tap", 3) ? atoi(argv[5] + 3) : 0;
+        return run_one(&r);
+    }
+
+    n = C1_TestList(s_datadir, argc > 4 ? argv[4] : (argc > 3 && !strcmp(argv[2], "list") ? argv[3] : NULL),
+                    runs, 256, err, sizeof(err));
+    if (n < 0) { fprintf(stderr, "%s\n", err); return 1; }
+
+    if (!strcmp(argv[2], "list")) {
+        for (i = 0; i < n; i++) printf("%d %s\n", i, C1_RunDesc(&runs[i], d, sizeof(d)));
+        return 0;
+    }
+    if (!strcmp(argv[2], "run") && argc >= 4) {
+        i = atoi(argv[3]);
+        if (i < 0 || i >= n) { fprintf(stderr, "run %d: the list has %d\n", i, n); return 1; }
+        return run_one(&runs[i]);
+    }
+    fprintf(stderr, "unknown command %s\n", argv[2]);
+    return 2;
+}

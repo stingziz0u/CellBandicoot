@@ -1,0 +1,59 @@
+/* ps3_game.h -- what the platform side and the game side ask of each other.
+ *
+ * CellBandicoot -- Crash Bandicoot (wurlyfox/c1 decompilation) for PS3 homebrew.
+ *
+ * Plain C only: the game side (src/ and game/c1_glue.c) is compiled with the
+ * game's headers, the platform side (source/) with PSL1GHT's, and the two
+ * only meet here. The host test (hosttest/) implements the same platform
+ * services on Linux, so the console and the PC reference run the same code.
+ */
+
+#ifndef PS3_GAME_H
+#define PS3_GAME_H
+
+#include <stdio.h>
+
+/* One headless run of the game (stage 1 test mode). */
+typedef struct {
+    int lid;        /* level id (the NN of S00000NN.NSD, in hex on the disc) */
+    int frames;     /* frames to run */
+    int input;      /* 0 idle, N > 0 tap CROSS every N frames, -1 scripted walk */
+    int demo;       /* 1: enter the level as from the main menu -> playback demo */
+} c1_run_t;
+
+typedef void (*c1_report_fn)(const char *line);
+
+/* Runs the game from level run->lid for run->frames frames of a fixed 34
+ * ticks, with no picture and no sound; what would be drawn is hashed.
+ * report() gets one checkpoint line every `every` frames and one at the end:
+ *     C <frame> lid <lid> <hash>        E <frames> lid <lid> <hash>
+ * <hash> covers every frame up to that one (primitives, objects, textures).
+ * verbose: one "F ..." line per frame too (host only, for debugging).
+ * Returns the number of frames run. Call it once per process. */
+int C1_RunHeadless(const c1_run_t *run, c1_report_fn report, int every, int verbose);
+
+/* ---- c1_support.c (plain C, shared) ---- */
+
+/* The test list: autotest.txt if it has entries, the default list otherwise.
+ * Lines: "<lid> <frames> <input>"; lid in hex (19 = title) as in the file
+ * names; input = idle | walk | tap<N> | demo. '#' starts a comment.
+ * Returns the number of runs, or -1 (message in err). */
+int C1_TestList(const char *datadir, const char *listfile, c1_run_t *out, int max,
+                char *err, int errlen);
+/* "lid 19 900 frames tap40" */
+const char *C1_RunDesc(const c1_run_t *run, char *buf, int len);
+
+/* fopen with a case-insensitive file name (the disc has S0000019.NSD, the
+ * game asks for s0000019.nsd). */
+FILE *C1_Fopen(const char *path, const char *mode);
+
+/* Counts the S00000NN.NSD/.NSF pairs in <datadir>streams/; *title = 1 when
+ * the title level (19) is there. */
+int C1_CountLevels(const char *datadir, int *title);
+
+/* ---- provided by the platform (source/ or hosttest/) ---- */
+
+const char *C1_DataDir(void);  /* the folder that holds streams/, ending in '/' */
+int C1_FrameHook(void);        /* once per frame; nonzero = stop (quit requested) */
+
+#endif /* PS3_GAME_H */

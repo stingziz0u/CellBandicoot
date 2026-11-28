@@ -1,0 +1,12 @@
+build/
+pkgfiles/
+*.pkg
+*.self
+*.elf
+*.sfo
+cellbandicoot_log.txt
+autotest_result.txt
+hosttest/build/
+hosttest/out/
+hosttest/c1_x86
+hosttest/c1_ppu

@@ -1,0 +1,45 @@
+# CellBandicoot
+
+Crash Bandicoot (1996) for PS3 homebrew, built from the
+[wurlyfox/c1](https://github.com/wurlyfox/c1) decompilation with PSL1GHT.
+
+**Stage 1:** no picture or sound yet. The game runs headless and checks
+itself against the PC build of the same code.
+
+## Build
+
+```
+cd ps3 && make
+```
+
+The result is `cellbandicoot-<version>.pkg` (APPID `CRASH1PS3`).
+
+## Game data
+
+No game data comes with the PKG. Copy every `S00000NN.NSD` and
+`S00000NN.NSF` file from your own Crash Bandicoot (USA, SCUS-94900) disc,
+taken from all of its `S0`..`S3` folders, into:
+
+```
+/dev_hdd0/game/CRASH1PS3/USRDIR/streams/
+```
+
+Upper or lower case file names both work.
+
+## Test mode
+
+To start the test, put `logs.txt` and `autotest.txt` (they can be empty) in
+`USRDIR`. Each run starts the game again from zero. Every 100 frames a
+checkpoint is written to `USRDIR/autotest_result.txt`, and the log goes to
+`USRDIR/cellbandicoot_log.txt`.
+
+- **Default list:** the title screen with the menu, then every level with
+  scripted walking, then every playback demo.
+- **Custom list:** write lines like `<lid in hex> <frames>
+  idle|walk|tapN|demo` in `autotest.txt` (for example `09 3000 walk`).
+
+To compare the console's results with the PC, use `hosttest/`:
+
+```
+./build.sh x86 && ./run.sh <dir with streams/> check autotest_result.txt
+```
