@@ -5,7 +5,11 @@
 #include "formats/zdat.h"
 
 /* .rdata */
-#ifdef CFLAGS_ORIG_IMPL
+#if defined(__PS3__) || defined(C1_HOSTTEST)
+#include "ps3_game.h"
+#define NS_PATH C1_DataDir() /* USRDIR on the console */
+#define fopen C1_Fopen      /* the disc has S0000019.NSD, upper case */
+#elif defined(CFLAGS_ORIG_IMPL)
 #define NS_PATH "c:/src/willie/target/"
 #else
 #define NS_PATH "./"
@@ -242,6 +246,7 @@ uint8_t *NSFileReadRange(char *filename, int start, int end, size_t *size) {
   }
   fseek(file, start, SEEK_SET);
   tmp = fread(data, 1, *size, file);
+  fclose(file); /* upstream left every file open */
   return data;
 }
 

@@ -1776,6 +1776,7 @@ void GoolTextObjectTransform(gool_object *obj, gool_text *text, int terms_skip, 
     font = (gool_font*)&anims[font_offset*4];
   GoolSwapFont(font);
   sprintf(buf, &str[i], obj->sp[-2], obj->sp[-3], obj->sp[-4], obj->sp[-5]);
+  i = start = 0; /* buf holds only the selected term: index it from 0 */
   while(buf[i++] != 0); /* skip to first null term char */
   i--;
   if (i-- != start) { /* not a zero length str? */
