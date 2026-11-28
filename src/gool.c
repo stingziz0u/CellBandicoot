@@ -1380,7 +1380,8 @@ void GoolObjectTransform(gool_object *obj) {
    int size,*src,*dst,flag2;
    char *eid_str;
 #endif
-  void *ot, **prims_tail;
+  void *ot;
+  void * P32 *prims_tail;
 
   status_b = obj->status_b;
   anim = (gool_anim*)obj->anim_seq;
@@ -1586,7 +1587,7 @@ static int GoolTextStringTransform(
   eid_t tpag,
 #endif
   int size,
-  void **prims_tail) {
+  void * P32 *prims_tail) {
   gool_glyph *glyph;
   bound2 bound, bound2;
   vec scale;
@@ -1693,7 +1694,7 @@ void GoolTextObjectTransform(gool_object *obj, gool_text *text, int terms_skip, 
   eid_t tpag;
   uint8_t *anims;
   char buf[256], *str;
-  void **prims_tail;
+  void * P32 *prims_tail;
   uint32_t size, font_offset;
   int32_t arg;
   int i, j, res, start;
@@ -2310,12 +2311,12 @@ int GoolObjectInterpret(gool_object *obj, uint32_t flags, gool_state_ref *transi
   union {
     uint32_t a, r;
     int32_t sa, sr;
-    uint32_t *src;
+    uint32_t * P32 src;
   } r1;
   union {
     uint32_t b, l;
     int32_t sb, sl;
-    uint32_t *dst;
+    uint32_t * P32 dst;
   } r2;
   int res;
 #define a r1.a
@@ -3064,7 +3065,7 @@ void GoolOpMisc(gool_object *obj, uint32_t instruction) {
     gool_object *child;
     int res;
     link_idx = (instruction >> 12) & 7;
-    link = ((gool_object**)&obj->self)[link_idx];
+    link = ((gool_object * P32 *)&obj->self)[link_idx];
     query.categories = (instruction >> 15) & 0x1F; /* bitfield, one bit per object category */
     query.obj = link;
     query.nearest_obj = 0;

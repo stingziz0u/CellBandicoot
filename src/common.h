@@ -9,6 +9,13 @@
 #include <string.h>
 #endif
 
+/* 32-bit pointers in struct members (PS3 PPU is LP64; user space is < 4 GB) */
+#ifdef __PPU__
+#define P32 __attribute__((mode(SI)))
+#else
+#define P32
+#endif
+
 /* default compilation settings */
 #define LID_BOOTLEVEL             LID_TITLE
 #ifndef PSX                       /* non-PSX target options */
@@ -127,4 +134,4 @@ typedef int32_t ticks_t;
 typedef double ticks_t;
 #endif
 
-#endif /* _COMMON_H_ */
+#endif /* _COMMON_H_ */

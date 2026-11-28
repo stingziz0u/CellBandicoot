@@ -12,7 +12,7 @@
 #endif
 
 typedef union {
-  gool_object *o;
+  gool_object * P32 o;
   vec v;
   int32_t s32;
   int16_t s16;

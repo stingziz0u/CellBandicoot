@@ -461,7 +461,7 @@ void GLDrawPrims(void *data, int count) {
 #endif
 }
 
-void **GLGetPrimsTail() {
+void * P32 *GLGetPrimsTail() {
   return &context.prims_tail;
 }
 

@@ -19,7 +19,7 @@ typedef struct {
 typedef struct {
   uint32_t flags;
   uint32_t unknown;
-  gool_object *obj;
+  gool_object * P32 obj;
   int8_t delay_counter;
   int8_t sustain_counter;
   int16_t amplitude;

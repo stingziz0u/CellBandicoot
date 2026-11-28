@@ -44,7 +44,7 @@ typedef struct _tex_cache_entry {
 } tex_cache_entry;
 
 typedef struct {
-  uint8_t *data;
+  uint8_t * P32 data;
   rect2 rect;
   int invalid;
   int tpage_id;

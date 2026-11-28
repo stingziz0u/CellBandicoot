@@ -19,7 +19,7 @@ prim->type = type; \
 
 typedef struct {
   union {
-    void *next;
+    void * P32 next;
     struct {
       unsigned int type:2;
       unsigned int :30;

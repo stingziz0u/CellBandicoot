@@ -153,19 +153,19 @@ GoolCalcBound(&(o)->bound, &(o)->trans, (b))
 
 /* object structure definitions */
 typedef struct {
-  struct _gool_object *self;
-  struct _gool_object *parent;
-  struct _gool_object *sibling;
-  struct _gool_object *children;
-  struct _gool_object *creator;
-  struct _gool_object *player;
-  struct _gool_object *collider;
-  struct _gool_object *interrupter;
+  struct _gool_object * P32 self;
+  struct _gool_object * P32 parent;
+  struct _gool_object * P32 sibling;
+  struct _gool_object * P32 children;
+  struct _gool_object * P32 creator;
+  struct _gool_object * P32 player;
+  struct _gool_object * P32 collider;
+  struct _gool_object * P32 interrupter;
 } gool_links;
 
 typedef struct {
-  struct _gool_object *prev;
-  struct _gool_object *next;
+  struct _gool_object * P32 prev;
+  struct _gool_object * P32 next;
 } gool_link;
 
 typedef struct {
@@ -195,7 +195,7 @@ typedef struct {
 } gool_vectors;
 
 typedef struct {
-  union { gool_links; struct _gool_object *links[8]; };
+  union { gool_links; struct _gool_object * P32 links[8]; };
   union {
     gool_vectors;
     gool_vectors vectors;
@@ -207,26 +207,26 @@ typedef struct {
   uint32_t status_c;
   uint32_t subtype;
   uint32_t pid_flags;
-  uint32_t *sp;
-  uint32_t *pc;
-  uint32_t *fp;
-  uint32_t *tp;
-  uint32_t *ep;
-  uint32_t *once_p;
+  uint32_t * P32 sp;
+  uint32_t * P32 pc;
+  uint32_t * P32 fp;
+  uint32_t * P32 tp;
+  uint32_t * P32 ep;
+  uint32_t * P32 once_p;
   union {
     uint32_t misc_flag;
-    struct _gool_object *misc_child;
+    struct _gool_object * P32 misc_child;
     uint32_t misc_node;
-    entry *misc_entry;
+    entry * P32 misc_entry;
     uint32_t misc_memcard;
   };
   uint32_t ack;
   uint32_t anim_stamp;
   uint32_t state_stamp;
   uint32_t anim_counter;
-  gool_anim *anim_seq;
+  gool_anim * P32 anim_seq;
   uint32_t anim_frame;
-  zone_entity *entity;
+  zone_entity * P32 entity;
   int32_t path_progress;
   uint32_t path_length;
   int32_t floor_y;
@@ -251,7 +251,7 @@ typedef struct {
 typedef struct {
   int type;
   union {
-    struct _gool_object *children;
+    struct _gool_object * P32 children;
     int subtype;
   };
 } gool_handle;
@@ -259,9 +259,9 @@ typedef struct {
 typedef struct _gool_object {
   gool_handle handle;
   bound bound;
-  entry *global;
-  entry *external;
-  entry *zone;
+  entry * P32 global;
+  entry * P32 external;
+  entry * P32 zone;
   uint32_t state;
   union {
     gool_colors;
@@ -276,25 +276,25 @@ typedef struct _gool_object {
 } gool_object;
 
 typedef union {
-  gool_object *obj;
+  gool_object * P32 obj;
   uint32_t node;
   uint32_t value;
 } gool_objnode;
 
 /* query structure definitions */
 typedef struct {
-  gool_object *sender;
+  gool_object * P32 sender;
   uint32_t event;
   int argc;
   int type;
   int count;
-  uint32_t *argv;
+  uint32_t * P32 argv;
 } gool_event_query;
 
 typedef struct {
   uint32_t categories;
-  gool_object *obj;
-  gool_object *nearest_obj;
+  gool_object * P32 obj;
+  gool_object * P32 nearest_obj;
   int32_t dist;
   uint32_t event;
 } gool_nearest_query;
@@ -307,7 +307,7 @@ typedef struct {
     bound bound;
 #endif
   };
-  gool_object *obj;
+  gool_object * P32 obj;
 } gool_bound;
 
 typedef struct {
@@ -324,7 +324,7 @@ typedef struct {
 } gool_accel_state;
 
 typedef struct {
-  uint32_t *buf;
+  uint32_t * P32 buf;
   int idx;
 } gool_const_buf;
 
@@ -382,29 +382,29 @@ typedef struct {
   int argc;
   uint32_t argv[128];
   uint32_t flags;
-  uint32_t *pc;
+  uint32_t * P32 pc;
   int len;
   uint32_t data[128];
 } gool_frame;
 
 typedef struct {
-  gool_object *obj;
+  gool_object * P32 obj;
   gool_object obj_prev;
   uint32_t flags;
   uint32_t breakpoints[128];
   gool_frame frames[32];
   int frame_count;
-  uint32_t *prev_pc;
+  uint32_t * P32 prev_pc;
 } gool_debug;
 
 typedef struct {
   int inited;
   gool_debug debugs[512];
   int free_count;
-  gool_debug *free_dbgs[512];
-  gool_debug *by_id[GOOL_SPAWN_COUNT];
-  gool_debug *by_ptr[32];
-  gool_debug *main_dbg;
+  gool_debug * P32 free_dbgs[512];
+  gool_debug * P32 by_id[GOOL_SPAWN_COUNT];
+  gool_debug * P32 by_ptr[32];
+  gool_debug * P32 main_dbg;
 } gool_debug_cache;
 
 extern int GoolObjectSummary(gool_object *obj, char *str);

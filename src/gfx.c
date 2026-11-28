@@ -1090,7 +1090,7 @@ void GfxTransformSvtx(svtx_frame *frame, void *ot, gool_object *obj) {
   entry *tgeo; // $s2
   tgeo_header *header; // $s3
   tgeo_polygon *polys;
-  void **prims_tail;
+  void * P32 *prims_tail;
   int res; // $v0
 
   tgeo = NSLookup(&frame->tgeo);
@@ -1132,7 +1132,7 @@ void GfxTransformCvtx(cvtx_frame *frame, void *ot, gool_object *obj) {
   zone_header *z_header;
   tgeo_header *header; // $s2
   tgeo_polygon *polys;
-  void **prims_tail; // $v0
+  void * P32 *prims_tail; // $v0
   int res, z_dist; // $v0
 
   tgeo = NSLookup(&frame->tgeo);
@@ -1375,7 +1375,7 @@ void GfxTransformFragment(gool_frag *frag, int32_t z, eid_t tpag,
   fvec uvs[4]; /* corners */
   texinfo info;
   uint32_t z_sum, z_dist;
-  void **prims_tail;
+  void * P32 *prims_tail;
   int i, z_idx, texid;
 
   verts[2].x=bound->p1.x;verts[2].y=bound->p1.y;
@@ -1413,10 +1413,10 @@ void GfxTransformFragment(gool_frag *frag, int32_t z, eid_t tpag,
   z_dist=z+(0x800-screen_proj/2); /* far??? */
   z_idx=z_dist-(z_sum/32);
   z_idx=limit(z_idx, 0, 0x7FF);
-  next=((poly4i**)ot)[z_idx];
+  next=((poly4i * P32 *)ot)[z_idx];
   prim->next=next;
   prim->type=2;
-  ((poly4i**)ot)[z_idx]=prim;
+  ((poly4i * P32 *)ot)[z_idx]=prim;
   *prims_tail+=sizeof(poly4i);
 }
 
@@ -1429,7 +1429,7 @@ void GfxTransformFontChar(gool_object *obj, gool_glyph *glyph, int32_t z,
   texinfo info;
   rgb8 rgb;
   int32_t z_sum, z_dist;
-  void **prims_tail;
+  void * P32 *prims_tail;
   int i, z_idx, texid;
 
   verts[2].x=bound->p1.x;verts[2].y=bound->p1.y;
@@ -1475,10 +1475,10 @@ void GfxTransformFontChar(gool_object *obj, gool_glyph *glyph, int32_t z,
   z_dist=z+(0x800-screen_proj/2); /* far??? */
   z_idx=z_dist-(z_sum/32);
   z_idx=limit(z_idx, 0, 0x7FF);
-  next=((poly4i**)ot)[z_idx];
+  next=((poly4i * P32 *)ot)[z_idx];
   prim->next=next;
   prim->type=2;
-  ((poly4i**)ot)[z_idx]=prim;
+  ((poly4i * P32 *)ot)[z_idx]=prim;
   *prims_tail+=sizeof(poly4i);
 }
 
@@ -1538,7 +1538,7 @@ void GfxTransformWorlds(void *ot) {
   zone_header *header;
   zone_world *worlds;
   size_t size;
-  void **prims_tail;
+  void * P32 *prims_tail;
 
   if (!cur_poly_ids->len) { return; }
   header=(zone_header*)cur_zone->items[0];
@@ -1593,7 +1593,7 @@ void GfxTransformWorldsFog(void *ot) {
   zone_world *worlds,*world;
   wgeo_header *w_header;
   size_t size;
-  void **prims_tail;
+  void * P32 *prims_tail;
   int i,far,shamt,val,is_backdrop;
 
   if (!cur_poly_ids) { return; }
@@ -1636,7 +1636,7 @@ void GfxTransformWorldsRipple(void *ot) {
 #ifdef CFLAGS_EXTENSIONS
   double mod;
 #endif
-  void **prims_tail;
+  void * P32 *prims_tail;
   int i, val;
 
   /* ripple_speed, ripple_period */
@@ -1699,7 +1699,7 @@ void GfxTransformWorldsLightning(void *ot) {
   zone_header *header;
   zone_world *worlds;
   size_t size;
-  void **prims_tail;
+  void * P32 *prims_tail;
 
   if (!cur_poly_ids->len) { return; }
   header=(zone_header*)cur_zone->items[0];
@@ -1742,7 +1742,7 @@ void GfxTransformWorldsDark(void *ot) {
   zone_header *header;
   zone_world *worlds,*world;
   size_t size;
-  void **prims_tail;
+  void * P32 *prims_tail;
   int32_t far;
   int i,shamt;
 
@@ -1793,7 +1793,7 @@ void GfxTransformWorldsDark2(void *ot) {
   zone_header *header;
   zone_world *worlds;
   size_t size;
-  void **prims_tail;
+  void * P32 *prims_tail;
 #ifdef PSX
   zone_world *world;
   void *dst;

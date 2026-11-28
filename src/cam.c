@@ -36,8 +36,8 @@ extern level_state savestate;
 extern int frames_elapsed;
 
 typedef struct {
-  zone_path *cur_path;
-  zone_path *next_path;
+  zone_path * P32 cur_path;
+  zone_path * P32 next_path;
   int32_t progress;
   int exit;
   int entrance;

@@ -457,7 +457,7 @@ void SwTransformSvtx(
   tgeo_header *header,
   int32_t cull_face,
   uint32_t far,
-  void **prims_tail,
+  void * P32 *prims_tail,
   rect28 *regions,
   int flag,
   sw_transform_struct *params) {
@@ -591,10 +591,10 @@ void SwTransformSvtx(
       z_sum = r_verts[0].z+r_verts[1].z+r_verts[2].z;
     z_idx = far - (z_sum/32);
     z_idx = limit(z_idx, 0, 0x7FF);
-    next = ((poly3i**)ot)[z_idx];
+    next = ((poly3i * P32 *)ot)[z_idx];
     prim->next = next;
     prim->type = 1;
-    ((poly3i**)ot)[z_idx] = prim;
+    ((poly3i * P32 *)ot)[z_idx] = prim;
     *prims_tail+=sizeof(poly3i);
   }
 }
@@ -606,7 +606,7 @@ void SwTransformCvtx(
   tgeo_header *header,
   int32_t cull_face,
   uint32_t far,
-  void **prims_tail,
+  void * P32 *prims_tail,
   rect28 *regions,
   int shamt,
   sw_transform_struct *params) {
@@ -702,10 +702,10 @@ void SwTransformCvtx(
     z_sum = r_verts[0].z+r_verts[1].z+r_verts[2].z;
     z_idx = far - ((z_sum/32)+idx_adj);
     z_idx = limit(z_idx, 0, 0x7FF);
-    next = ((poly3i**)ot)[z_idx];
+    next = ((poly3i * P32 *)ot)[z_idx];
     prim->next = next;
     prim->type = 1;
-    ((poly3i**)ot)[z_idx] = prim;
+    ((poly3i * P32 *)ot)[z_idx] = prim;
     *prims_tail+=sizeof(poly3i);
   }
 }
@@ -716,7 +716,7 @@ void SwTransformSprite(
   eid_t tpag,
   int size,
   uint32_t far,
-  void **prims_tail,
+  void * P32 *prims_tail,
   rect28 *regions,
   sw_transform_struct *params) {
   poly4i *prim, *next;
@@ -755,10 +755,10 @@ void SwTransformSprite(
   z_sum=prim->verts[0].z+prim->verts[1].z+prim->verts[2].z;
   z_idx=far-(z_sum/32);
   z_idx=limit(z_idx, 0, 0x7FF);
-  next=((poly4i**)ot)[z_idx];
+  next=((poly4i * P32 *)ot)[z_idx];
   prim->next=next;
   prim->type=2;
-  ((poly4i**)ot)[z_idx] = prim;
+  ((poly4i * P32 *)ot)[z_idx] = prim;
   *prims_tail+=sizeof(poly4i);
 }
 
@@ -834,7 +834,7 @@ static void SwTransformAndShadeWorlds(
   void *ot,
   int32_t far,
   int anim_counter,
-  void **prims_tail,
+  void * P32 *prims_tail,
   sw_transform_struct *params,
   sw_shader_t pre_shader,
   sw_shader_t post_shader) {
@@ -943,10 +943,10 @@ static void SwTransformAndShadeWorlds(
       min_z_idx = z_idx;
     else
       z_idx = min_z_idx;
-    next = ((poly3i**)ot)[z_idx];
+    next = ((poly3i * P32 *)ot)[z_idx];
     prim->next = next;
     prim->type = 1;
-    ((poly3i**)ot)[z_idx] = prim;
+    ((poly3i * P32 *)ot)[z_idx] = prim;
     *prims_tail += sizeof(poly3i);
   }
 }
@@ -1082,7 +1082,7 @@ void SwTransformWorlds(
   void *ot,
   int32_t proj,
   int anim_phase,
-  void **prims_tail,
+  void * P32 *prims_tail,
   sw_transform_struct *params) {
   SwTransformAndShadeWorlds(poly_id_list,ot,proj,anim_phase,prims_tail,params,0,0);
 }
@@ -1092,7 +1092,7 @@ void SwTransformWorldsFog(
   void *ot,
   int32_t proj,
   int anim_phase,
-  void **prims_tail,
+  void * P32 *prims_tail,
   sw_transform_struct *params) {
   SwTransformAndShadeWorlds(poly_id_list,ot,proj,anim_phase,prims_tail,params,0,SwFogShader);
 }
@@ -1102,7 +1102,7 @@ void SwTransformWorldsRipple(
   void *ot,
   int32_t proj,
   int anim_phase,
-  void **prims_tail,
+  void * P32 *prims_tail,
   sw_transform_struct *params) {
   SwTransformAndShadeWorlds(poly_id_list,ot,proj,anim_phase,prims_tail,params,SwRippleShader,0);
 }
@@ -1112,7 +1112,7 @@ void SwTransformWorldsLightning(
   void *ot,
   int32_t proj,
   int anim_phase,
-  void **prims_tail,
+  void * P32 *prims_tail,
   sw_transform_struct *params) {
   SwTransformAndShadeWorlds(poly_id_list,ot,proj,anim_phase,prims_tail,params,0,SwLightningShader);
 }
@@ -1122,7 +1122,7 @@ void SwTransformWorldsDark(
   void *ot,
   int32_t proj,
   int anim_phase,
-  void **prims_tail,
+  void * P32 *prims_tail,
   sw_transform_struct *params) {
   SwTransformAndShadeWorlds(poly_id_list,ot,proj,anim_phase,prims_tail,params,0,SwDarkShader);
 }
@@ -1132,7 +1132,7 @@ void SwTransformWorldsDark2(
   void *ot,
   int32_t proj,
   int anim_phase,
-  void **prims_tail,
+  void * P32 *prims_tail,
   sw_transform_struct *params) {
   SwTransformAndShadeWorlds(poly_id_list,ot,proj,anim_phase,prims_tail,params,0,SwDark2Shader);
 }
@@ -1148,7 +1148,7 @@ const int rface_vert_idxes[6][4] = { { 0, 1, 2, 3 },
                                      { 4, 5, 0, 1 },
                                      { 6, 7, 2, 3 } };
 /* extensions */
-void SwTransformZoneQuery(zone_query *query, void *ot, void **prims_tail) {
+void SwTransformZoneQuery(zone_query *query, void *ot, void * P32 *prims_tail) {
   zone_query_result *result;
   zone_query_result_rect *result_rect;
   bound nbound, v_nbound, *nodes_bound;
@@ -1223,10 +1223,10 @@ void SwTransformZoneQuery(zone_query *query, void *ot, void **prims_tail) {
       }
       prim->texid=-1;
       prim->flags=3;
-      next=((poly4i**)ot)[0x7FE];
+      next=((poly4i * P32 *)ot)[0x7FE];
       prim->next=next;
       prim->type=3;
-      ((poly4i**)ot)[0x7FE]=prim;
+      ((poly4i * P32 *)ot)[0x7FE]=prim;
       *prims_tail+=sizeof(poly4i);
     }
   }
@@ -1235,7 +1235,7 @@ void SwTransformZoneQuery(zone_query *query, void *ot, void **prims_tail) {
 #include "gl.h"
 int wallmap_image = 0;
 
-void SwDrawWallMap(uint32_t *wall_bitmap, void *ot, void **prims_tail) {
+void SwDrawWallMap(uint32_t *wall_bitmap, void *ot, void * P32 *prims_tail) {
   poly4i *prim, *next;
   rect2 rect;
   uint32_t pixels[32*32];
@@ -1269,14 +1269,14 @@ void SwDrawWallMap(uint32_t *wall_bitmap, void *ot, void **prims_tail) {
   }
   prim->texid=wallmap_image;
   prim->flags=3 | PRIM_FLAG_SCREEN;
-  next=((poly4i**)ot)[0x7FE];
+  next=((poly4i * P32 *)ot)[0x7FE];
   prim->next=next;
   prim->type=2;
-  ((poly4i**)ot)[0x7FE]=prim;
+  ((poly4i * P32 *)ot)[0x7FE]=prim;
   *prims_tail+=sizeof(poly4i);
 }
 
-void SwTransformObjectBounds(gool_bound *bounds, int count, void *ot, void **prims_tail) {
+void SwTransformObjectBounds(gool_bound *bounds, int count, void *ot, void * P32 *prims_tail) {
   gool_bound *bound;
   vec u_vert, r_verts[8], zero;
   rgb8 color;
@@ -1317,13 +1317,13 @@ void SwTransformObjectBounds(gool_bound *bounds, int count, void *ot, void **pri
       }
       prim->texid=-1;
       prim->flags=3;
-      next=((poly4i**)ot)[0x7FE];
+      next=((poly4i * P32 *)ot)[0x7FE];
       prim->next=next;
       prim->type=3;
-      ((poly4i**)ot)[0x7FE]=prim;
+      ((poly4i * P32 *)ot)[0x7FE]=prim;
       *prims_tail+=sizeof(poly4i);
     }
   }
 }
 
-#endif
+#endif

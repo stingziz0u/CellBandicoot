@@ -59,36 +59,36 @@ extern int SwCalcSpriteRotMatrix(gool_vectors *obj_vectors,
   int32_t depth, int32_t max_depth, sw_transform_struct *params);
 extern void SwTransformSvtx(svtx_frame *frame, void *ot,
   tgeo_polygon *polys, tgeo_header *header, int32_t cull_face,
-  uint32_t far, void **prims_tail, rect28 *regions, int flag,
+  uint32_t far, void * P32 *prims_tail, rect28 *regions, int flag,
   sw_transform_struct *params);
 extern void SwTransformCvtx(cvtx_frame *frame, void *ot,
   tgeo_polygon *polys, tgeo_header *header, int32_t cull_face,
-  uint32_t far, void **prims_tail, rect28 *regions, int shamt,
+  uint32_t far, void * P32 *prims_tail, rect28 *regions, int shamt,
   sw_transform_struct *params);
 extern void SwTransformSprite(void *ot, texinfo2 *info, eid_t tpag,
-  int size, uint32_t far, void **prims_tail, rect28 *regions,
+  int size, uint32_t far, void * P32 *prims_tail, rect28 *regions,
   sw_transform_struct *params);
 extern void SwProjectBound(bound *lbound, vec *col,
   vec *trans, vec *_cam_trans, bound2 *extents);
 extern void SwTransformWorlds(poly_id_list *poly_id_list, void *ot,
-  int32_t proj, int anim_phase, void **prims_tail, sw_transform_struct *params);
+  int32_t proj, int anim_phase, void * P32 *prims_tail, sw_transform_struct *params);
 extern void SwTransformWorldsFog(poly_id_list *poly_id_list, void *ot,
-  int32_t proj, int anim_phase, void **prims_tail, sw_transform_struct *params);
+  int32_t proj, int anim_phase, void * P32 *prims_tail, sw_transform_struct *params);
 extern void SwTransformWorldsRipple(poly_id_list *poly_id_list, void *ot,
-  int32_t proj, int anim_phase, void **prims_tail, sw_transform_struct *params);
+  int32_t proj, int anim_phase, void * P32 *prims_tail, sw_transform_struct *params);
 extern void SwTransformWorldsLightning(poly_id_list *poly_id_list, void *ot,
-  int32_t proj, int anim_phase, void **prims_tail, sw_transform_struct *params);
+  int32_t proj, int anim_phase, void * P32 *prims_tail, sw_transform_struct *params);
 extern void SwTransformWorldsDark(poly_id_list *poly_id_list, void *ot,
-  int32_t proj, int anim_phase, void **prims_tail, sw_transform_struct *params);
+  int32_t proj, int anim_phase, void * P32 *prims_tail, sw_transform_struct *params);
 extern void SwTransformWorldsDark2(poly_id_list *poly_id_list, void *ot,
-  int32_t proj, int anim_phase, void **prims_tail, sw_transform_struct *params);
+  int32_t proj, int anim_phase, void * P32 *prims_tail, sw_transform_struct *params);
 
 #ifdef CFLAGS_EXTENSIONS
 #include "level.h"
-extern void SwTransformZoneQuery(zone_query *query, void *ot, void **prims_tail);
-extern void SwDrawWallMap(uint32_t *wall_bitmap, void *ot, void **prims_tail);
+extern void SwTransformZoneQuery(zone_query *query, void *ot, void * P32 *prims_tail);
+extern void SwDrawWallMap(uint32_t *wall_bitmap, void *ot, void * P32 *prims_tail);
 extern void SwTransformObjectBounds(gool_bound *bounds, int count, void *ot,
-  void **prims_tail);
+  void * P32 *prims_tail);
 #endif
 
 #endif /* _SOFT_H_ */

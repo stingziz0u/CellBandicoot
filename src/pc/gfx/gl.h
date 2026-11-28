@@ -18,21 +18,21 @@ typedef struct {
 } gl_input;
 
 typedef struct {
-  void (*pre_update)();
-  void (*post_update)();
-  int (*ext_supported)(const char*);
-  void *(*proc_addr)(const char*);
-  void (*input)(gl_input*);
-  int (*fullscreen)(int, int *, int *);
+  void (* P32 pre_update)();
+  void (* P32 post_update)();
+  int (* P32 ext_supported)(const char*);
+  void * P32 (* P32 proc_addr)(const char*);
+  void (* P32 input)(gl_input*);
+  int (* P32 fullscreen)(int, int *, int *);
 } gl_callbacks;
 
 typedef struct {
-  void *prims_head;
-  void *prims_tail;
+  void * P32 prims_head;
+  void * P32 prims_tail;
   ticks_t draw_stamp;
   ticks_t sync_stamp;
   ticks_t ticks_per_frame;
-  void *ot[2048];
+  void * P32 ot[2048];
   vec2 draw_clip;
 } gl_context;
 
@@ -44,7 +44,7 @@ extern void GLResetPrims(gl_context *gc);
 extern void GLDrawRect(int x, int y, int w, int h, int r, int g, int b);
 extern void GLDrawOverlay(int brightness);
 extern void GLDrawImage(dim2 *dim, uint8_t *buf, pnt2 *loc);
-extern void **GLGetPrimsTail();
+extern void * P32 *GLGetPrimsTail();
 extern void GLResetOT(void *ot, int len);
 extern void GLClear();
 extern void GLUpdate();

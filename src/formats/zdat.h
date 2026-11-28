@@ -31,16 +31,16 @@
 typedef struct {
   union {
     eid_t eid;
-    entry *en;
+    entry * P32 en;
     uint32_t key;
     uint32_t tag;
   };
   vec trans;
-  wgeo_header *header;
-  wgeo_polygon *polygons;
-  wgeo_vertex *vertices;
-  wgeo_texinfo *texinfos;
-  entry *tpages[8];
+  wgeo_header * P32 header;
+  wgeo_polygon * P32 polygons;
+  wgeo_vertex * P32 vertices;
+  wgeo_texinfo * P32 texinfos;
+  entry * P32 tpages[8];
 } zone_world;
 
 typedef struct {
@@ -118,7 +118,7 @@ typedef struct {
 
 typedef struct {
   eid_t slst;
-  entry *parent_zone;
+  entry * P32 parent_zone;
   uint32_t neighbor_path_count;
   zone_neighbor_path neighbor_paths[4];
   uint8_t entrance_index;
@@ -143,7 +143,7 @@ typedef struct {
 } zone_entity_path_point;
 
 typedef struct {
-  entry *parent_zone;
+  entry * P32 parent_zone;
   uint16_t spawn_flags;
   uint16_t group;
   uint16_t id;

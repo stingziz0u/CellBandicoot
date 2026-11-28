@@ -20,7 +20,7 @@ typedef struct _entry {
   int item_count;
   union {
     uint32_t item_offsets[0];
-    uint8_t *items[0];
+    uint8_t * P32 items[0];
   };
 } entry;
 
@@ -51,7 +51,7 @@ typedef union {
     uint32_t checksum;
     union {
       uint32_t entry_offsets[0];
-      entry *entries[0];
+      entry * P32 entries[0];
     };
   };
   uint8_t data[PAGE_SIZE];
@@ -103,7 +103,7 @@ typedef struct {
 typedef struct {
   union {
     pgid_t pgid;
-    entry *entry;
+    entry * P32 entry;
     uint32_t value;
   };
   union {
@@ -115,22 +115,22 @@ typedef struct {
 typedef struct _nsd {
   union {
     uint32_t ptb_offsets[NSD_PTB_COUNT];
-    nsd_pte* page_table_buckets[NSD_PTB_COUNT];
+    nsd_pte* P32  page_table_buckets[NSD_PTB_COUNT];
   };
   int page_count;
-  size_t page_table_size;
+  uint32_t page_table_size;
   eid_t ldat_eid; /* does not actually exist as an entry, just a name */
   int has_loading_image;
   uint32_t loading_image_width;
   uint32_t loading_image_height;
   union {
     uint32_t pages_offset;
-    page *pages;
+    page * P32 pages;
   };
   int32_t compressed_page_count;
   union {
     uint32_t compressed_page_offsets[NSD_COMPRESSED_PAGE_COUNT];
-    uint8_t *compressed_pages[NSD_COMPRESSED_PAGE_COUNT];
+    uint8_t * P32 compressed_pages[NSD_COMPRESSED_PAGE_COUNT];
   };
   nsd_pte page_table[];
 } nsd;
@@ -142,7 +142,7 @@ typedef struct _nsd {
 
 /* page struct */
 typedef struct _page_struct {
-  page *page;
+  page * P32 page;
   short state;
   int16_t type;
   short idx;
@@ -156,8 +156,8 @@ typedef struct _page_struct {
     int page_count;
     uint32_t addr;
   };
-  nsd_pte *pte;
-  struct _page_struct *tail;
+  nsd_pte * P32 pte;
+  struct _page_struct * P32 tail;
   uint32_t timestamp;
 } page_struct;
 
@@ -173,27 +173,27 @@ typedef struct _page_struct {
 typedef struct {
   int inited;               /* 8005C528 */
   lid_t lid;                /* 8005C52C */
-  nsd_pte **pte_buckets;    /* 8005C530 */
-  nsd_pte *page_table;      /* 8005C534 */
-  eid_t *ldat_eid;          /* 8005C538 */
-  nsd_ldat *ldat;           /* 8005C53C */
-  nsd *nsd;                 /* 8005C540 */
+  nsd_pte * P32 * P32 pte_buckets;    /* 8005C530 */
+  nsd_pte * P32 page_table;      /* 8005C534 */
+  eid_t * P32 ldat_eid;          /* 8005C538 */
+  nsd_ldat * P32 ldat;           /* 8005C53C */
+  nsd * P32 nsd;                 /* 8005C540 */
   uint32_t unk_8005C544;    /* 8005C544 */
   uint32_t nsf_loc;         /* 8005C548 */
   int draw_skip_counter;    /* 8005C54C */
   int physical_page_count;
   union {
     page_struct physical_pages[NS_PHYSICAL_PAGE_COUNT];
-    page *pagemem;
+    page * P32 pagemem;
   };
   int virtual_page_count;
   page_struct virtual_pages[NS_VIRTUAL_PAGE_COUNT];
   int page_count;           /* 8005CFA8 */
-  page_struct *cur_ps;      /* 8005CFAC */
+  page_struct * P32 cur_ps;      /* 8005CFAC */
   int wavebank_page_count;  /* 8005CFB0 */
-  page_struct *cur_audio_ps;/* 8005CFB4 */
+  page_struct * P32 cur_audio_ps;/* 8005CFB4 */
   pgid_t cur_pgid;          /* 8005CFB8 */
-  page_struct **page_map;   /* 8005CFBC */
+  page_struct * P32 * P32 page_map;   /* 8005CFBC */
   int level_update_pending; /* 8005CFC0 */
 } ns_struct;
 
@@ -202,18 +202,18 @@ typedef struct {
   int page_count;
   union {
     eid_t eids[8];
-    entry *entries[8];
+    entry * P32 entries[8];
   };
   union {
     pgid_t pgids[32];
-    page *pages[32];
+    page * P32 pages[32];
   };
 } ns_loadlist;
 
 /* reference types */
 typedef union {
   pgid_t pgid;
-  page *pg;
+  page * P32 pg;
   struct {
     uint32_t is_pgid:1;
     uint32_t idx:31;
@@ -223,7 +223,7 @@ typedef union {
 
 typedef union {
   eid_t eid;
-  entry *en; /* ref->is_entry == (!ref->is_eid && !ref->is_value && ref->en->magic == MAGIC_ENTRY) */
+  entry * P32 en; /* ref->is_entry == (!ref->is_eid && !ref->is_value && ref->en->magic == MAGIC_ENTRY) */
   struct {
     uint32_t is_eid:1;
     uint32_t is_value:1;
@@ -232,22 +232,22 @@ typedef union {
     uint32_t :7;
   };
   uint32_t value;
-  nsd_pte *pte;
+  nsd_pte * P32 pte;
 } entry_ref;
 
 typedef union {
-  entry *en;
+  entry * P32 en;
   nsd_pte pte;
   uint32_t value;
 } nsd_pte_enp;
 
 typedef struct {
   const char name[8];
-  int (*init)(void);
-  int (*init2)(void);
-  int (*on_load)(entry*);
-  int (*unused)(void);
-  int (*kill)(void);
+  int (* P32 init)(void);
+  int (* P32 init2)(void);
+  int (* P32 on_load)(entry*);
+  int (* P32 unused)(void);
+  int (* P32 kill)(void);
 } ns_subsystem;
 
 extern char *NSEIDToString(eid_t eid);

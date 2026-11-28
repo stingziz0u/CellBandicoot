@@ -1165,7 +1165,7 @@ int NSCountAvailablePages() {
 
 //----- (8001579C) --------------------------------------------------------
 int NSCountAvailablePages2(void *list, int len) {
-  entry_ref **ref;
+  entry_ref * P32 *ref;
   page_struct *ps;
   nsd_pte *pte;
   pgid_t pgid, cache[44];
@@ -1174,7 +1174,7 @@ int NSCountAvailablePages2(void *list, int len) {
 
   count = 0;
   cache_size = 0;
-  ref = (entry_ref**)list;
+  ref = (entry_ref * P32 *)list;
   for (i=0;i<len;i++) {
     if ((*ref)->is_eid)
       pte = (*ref)->pte = NSProbe((*ref)->eid);
@@ -1399,7 +1399,7 @@ static inline void NSInitAudioPages(ns_struct *nss, uint32_t lid) {
 void NSInit(ns_struct *nss, uint32_t lid) {
   nsd *nsd;
   page *pagemem;
-  nsd_pte **buckets;
+  nsd_pte * P32 *buckets;
   page_struct *ps;
   size_t pagemem_size;
   char *nsf_filename, *nsd_filename;
@@ -1477,7 +1477,7 @@ void NSInit(ns_struct *nss, uint32_t lid) {
 #endif
   /* allocate and init the page map */
   page_count = nss->nsd->page_count;
-  nss->page_map = (page_struct**)malloc(page_count*sizeof(page_struct*));
+  nss->page_map = (page_struct * P32 *)malloc(page_count*sizeof(page_struct * P32));
   for (i=0;i<page_count;i++)
     nss->page_map[i] = (page_struct*)NULL_PAGE; /* null page struct */
 
