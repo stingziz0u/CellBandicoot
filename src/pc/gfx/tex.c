@@ -3,11 +3,14 @@
  */
 #include "tex.h"
 #include "gfx.h"
+#include "ns_swap.h"
 
 extern quad28_t uv_map[600];
 
 uint32_t pixel_5551_8888(uint16_t p, int mode) {
   int r, g, b, a;
+
+  p = LE16(p);
 
   r = (p >> 0) & 0x1F;
   g = (p >> 5) & 0x1F;

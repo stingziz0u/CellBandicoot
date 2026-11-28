@@ -1,4 +1,5 @@
 #include "gool.h"
+
 #include "globals.h"
 #include "math.h"
 #include "pad.h"
@@ -174,6 +175,40 @@ extern quad28_t uv_map[600];
 #define ticks_per_frame context->c1_p.ticks_per_frame
 #else
 #define ticks_per_frame context.ticks_per_frame
+#endif
+
+#include "ns_swap.h"
+
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+/* animation records are variable sized: swap each part when it is first used */
+static void GoolSwapFrags(gool_frag *frag, int count) {
+  for (;count>0;count--,frag++) {
+    NSSwap32(&frag->texinfo.rgninfo, 1);
+    NSSwap16(&frag->x1, 4);
+  }
+}
+static void GoolSwapFont(gool_font *font) {
+  /* glyphs and backdrop are swapped on use: a font may hold fewer than 63 glyphs */
+  NSSwap32(&font->tpage, 1);
+}
+static void GoolSwapGlyph(gool_glyph *glyph) {
+  NSSwap32(&glyph->texinfo.rgninfo, 1);
+  NSSwap16(&glyph->width, 2);
+}
+/* scripts can point anim_seq anywhere in the anim item, so swap at the readers */
+void GoolSwapAnim(void *anim) {
+  uint8_t type = *(uint8_t*)anim;
+  if (type == 3)
+    GoolSwapFont((gool_font*)anim);
+  else if (type == 4 || type == 5)
+    NSSwap32((uint8_t*)anim + 4, 2);
+  else if (type >= 1 && type <= 5)
+    NSSwap32((uint8_t*)anim + 4, 1);
+}
+#else
+#define GoolSwapFrags(f,c) ((void)0)
+#define GoolSwapFont(f)    ((void)0)
+#define GoolSwapGlyph(g)   ((void)0)
 #endif
 
 //----- (8001AAD8) --------------------------------------------------------
@@ -936,6 +971,7 @@ void GoolObjectLocalBound(gool_object *obj, vec *scale) {
 
   if (!obj->anim_seq) { return; }
   anim = obj->anim_seq;
+  if (anim) GoolSwapAnim(anim);
   /* below section unnecessary on pc and causes collision issues */
 #ifdef PSX
   if (anim->type != 4) {
@@ -1385,6 +1421,7 @@ void GoolObjectTransform(gool_object *obj) {
 
   status_b = obj->status_b;
   anim = (gool_anim*)obj->anim_seq;
+  if (anim) GoolSwapAnim(anim);
   frame_idx = obj->anim_frame >> 8;
 #ifdef PSX
   ot = context.cur->ot;
@@ -1458,6 +1495,7 @@ void GoolObjectTransform(gool_object *obj) {
 #endif
     if (!res) { return; }
     info2 = &anim->s.texinfos[frame_idx];
+    NSSwap32(&info2->rgninfo, 1);
 #ifdef PSX
     res = (int)NSLookup(&anim->s.tpage);
     pginfo = *((tpageinfo*)&res);
@@ -1530,6 +1568,7 @@ void GoolObjectTransform(gool_object *obj) {
 #else
     tpag = anim->f.tpage;
 #endif
+    GoolSwapFrags(frags, anim->r.frag_count);
     for (i=0;i<(int)anim->r.frag_count;i++) {
       bound.p1.x = frags[i].x1 << shrink;
       bound.p1.y = frags[i].y1 << shrink;
@@ -1617,6 +1656,7 @@ static int GoolTextStringTransform(
       case '%':
         c = *(str++);
         bound.p1.x = val;
+        GoolSwapGlyph(&font->glyphs[0]);
         y_offs -= (int32_t)(font->glyphs[0].height << size);
         break;
       case 'p':
@@ -1649,6 +1689,7 @@ static int GoolTextStringTransform(
       }
     }
     glyph = &font->glyphs[c - 0x20];
+    GoolSwapGlyph(glyph);
     bound.p2.x = bound.p1.x + scale.x;
     bound.p2.y = y_offs + (int32_t)(glyph->height << size);
     bound.p1.y = bound.p2.y - scale.y;
@@ -1674,6 +1715,7 @@ static int GoolTextStringTransform(
     bound.p1.x += (int32_t)(glyph->width << size);
   }
   if (center && prims_tail && font->has_backdrop) {
+    GoolSwapFrags(&font->backdrop, 1);
     bound2.p1.x -= 100;
     bound2.p2.x += 100;
 #ifdef PSX
@@ -1732,6 +1774,7 @@ void GoolTextObjectTransform(gool_object *obj, gool_text *text, int terms_skip, 
     font = (gool_font*)&anims[text->glyphs_offset*4];
   else
     font = (gool_font*)&anims[font_offset*4];
+  GoolSwapFont(font);
   sprintf(buf, &str[i], obj->sp[-2], obj->sp[-3], obj->sp[-4], obj->sp[-5]);
   while(buf[i++] != 0); /* skip to first null term char */
   i--;
@@ -1837,6 +1880,7 @@ inline void GoolObjectGetBound(gool_object *obj, gool_bound *bound) {
 
   bound->obj = obj;
   anim = obj->anim_seq;
+  if (anim) GoolSwapAnim(anim);
   frame_idx = obj->anim_frame >> 8;
   if (obj->status_a & GOOL_FLAG_LBOUND_INVALID) { /* local bounding volume needs recalc? */
     GoolObjectLocalBound(obj, &obj->scale); /* recalculate */
@@ -3318,6 +3362,7 @@ void GoolOpTransformVectors(gool_object *obj, uint32_t instruction) {
     link_idx = (instruction >> 21) & 7;
     link = obj->links[link_idx];
     anim = (gool_vertex_anim*)link->anim_seq;
+    if (anim) GoolSwapAnim(anim);
     if (!anim || anim->type != 1) /* no anim or not a vertex anim? */
       break;
     out_idx = (instruction >> 12) & 7;

@@ -752,6 +752,7 @@ int CamDeath(int *count) {
 
   obj = cam_spin_obj;
   anim = obj->anim_seq;
+  if (anim) GoolSwapAnim(anim);
   svtx = NSLookup(&anim->eid);
   frame = (svtx_frame*)svtx->items[obj->anim_frame >> 8];
   tgeo = NSLookup(&frame->tgeo);

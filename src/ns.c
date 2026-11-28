@@ -1,4 +1,5 @@
 #include "ns.h"
+#include "ns_swap.h"
 #include "geom.h"
 #include "title.h"
 #include "formats/zdat.h"
@@ -1432,6 +1433,7 @@ void NSInit(ns_struct *nss, uint32_t lid) {
 #else
   nsd = (struct _nsd*)NSFileRead(filename, 0);
 #endif
+  NSSwapNsd(nsd);
   nss->nsd = nsd;
   /* record pointers to nsd data */
   nss->ldat_eid = &nsd->ldat_eid;
@@ -1523,6 +1525,7 @@ void NSInit(ns_struct *nss, uint32_t lid) {
   pagemem = (page*)NSFileReadFrom(filename, nsd->pages_offset*SECTOR_SIZE, &pagemem_size);
   pagemem = (page*)realloc(pagemem, physical_page_count*PAGE_SIZE);
   nss->physical_page_count = physical_page_count;
+  NSSwapPages(pagemem, physical_page_count);
   /* init physical page structs */
   ps = &nss->physical_pages[0];
   for (i=0;i<nss->physical_page_count;i++, ps++) {

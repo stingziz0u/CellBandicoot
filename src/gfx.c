@@ -31,6 +31,7 @@ static inline void GfxCopyMatrix(mat16 *m_s, mat16 *m_d) {
 #else
 #include "pc/gfx/pcgfx.h"
 #include "pc/gfx/soft.h"
+#include "ns_swap.h"
 #include "pc/gfx/tex.h"
 #include "pc/gfx/gl.h"
 extern sw_transform_struct params;
@@ -715,16 +716,18 @@ int TgeoOnLoad(entry *tgeo) {
   header = (tgeo_header*)tgeo->items[0];
   info_p = (uint8_t*)header->texinfos;
   if (cur_lid != LID_TITLE && cur_lid != LID_INTRO) {
-    for (i=0;i<(int)header->texinfo_count;i++) {
+    for (i=0;i<(int)header->texinfo_count;i+=info->type == 1 ? 3 : 1) {
       info = (tgeo_texinfo*)info_p;
+      if (info->type == 1) NSSwap32(info_p+4, 2);
       if (info->type == 1 && (info->tpage & 1))
         info->tpage = (uint32_t)NSProbe(info->tpage); /* TODO: union? */
       info_p += info->type == 1 ? sizeof(tgeo_texinfo) : sizeof(tgeo_colinfo);
     }
   }
   else {
-    for (i=0;i<(int)header->texinfo_count;i++) {
+    for (i=0;i<(int)header->texinfo_count;i+=info->type == 1 ? 3 : 1) {
       info = (tgeo_texinfo*)info_p;
+      if (info->type == 1) NSSwap32(info_p+4, 2);
       if (info->type == 1 && (info->tpage & 1))
         NSOpen(&info->tpage, 0, 1); /* TODO: union? */
       info_p += info->type == 1 ? sizeof(tgeo_texinfo) : sizeof(tgeo_colinfo);

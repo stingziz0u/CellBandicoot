@@ -24,8 +24,13 @@ typedef struct {
 typedef struct {
   union {
     struct {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    uint16_t node:13;
+    uint16_t level:3;
+#else
       uint16_t level:3;
       uint16_t node:13;
+#endif
     };
     int16_t is_node;
     int16_t value;

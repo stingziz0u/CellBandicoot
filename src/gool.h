@@ -418,4 +418,10 @@ extern void GoolOnKill(int (*callback)(gool_object*));
 
 #endif /* CFLAGS_EXTENSIONS */
 
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+extern void GoolSwapAnim(void *anim);
+#else
+#define GoolSwapAnim(a) ((void)0)
+#endif
+
 #endif /* _GOOL_H_ */

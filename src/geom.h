@@ -660,6 +660,19 @@ typedef struct { dvec2 p[4]; } dquad2;
 
 /* texture types */
 typedef struct { /* idx_x, idx_y, y_half stored twice to ease conversion to tpage id and clut id, respectively */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    uint32_t :13;
+    uint32_t idx_y2:1;
+    uint32_t y_half2:1;
+    uint32_t :7;
+    uint32_t idx_x2:2;
+    uint32_t y_half:1;
+    uint32_t :2;
+    uint32_t idx_y:1;
+    uint32_t idx_x:2;
+    uint32_t is_info:1;
+    uint32_t :1;
+#else
   uint32_t:1;
   uint32_t is_info:1;
   uint32_t idx_x:2;
@@ -670,6 +683,7 @@ typedef struct { /* idx_x, idx_y, y_half stored twice to ease conversion to tpag
   uint32_t :7;
   uint32_t y_half2:1;
   uint32_t idx_y2:1;
+#endif
 } tpageinfo;
 
 typedef struct { /* primitive color information; clut_y would be here,  */

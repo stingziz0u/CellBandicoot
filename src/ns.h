@@ -215,8 +215,13 @@ typedef union {
   pgid_t pgid;
   page * P32 pg;
   struct {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    uint32_t idx:31;
+    uint32_t is_pgid:1;
+#else
     uint32_t is_pgid:1;
     uint32_t idx:31;
+#endif
   };
   uint32_t value;
 } page_ref;
@@ -225,11 +230,19 @@ typedef union {
   eid_t eid;
   entry * P32 en; /* ref->is_entry == (!ref->is_eid && !ref->is_value && ref->en->magic == MAGIC_ENTRY) */
   struct {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    uint32_t :7;
+    uint32_t hash:10;
+    uint32_t :13;
+    uint32_t is_value:1;
+    uint32_t is_eid:1;
+#else
     uint32_t is_eid:1;
     uint32_t is_value:1;
     uint32_t:13;
     uint32_t hash:10;
     uint32_t :7;
+#endif
   };
   uint32_t value;
   nsd_pte * P32 pte;

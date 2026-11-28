@@ -21,6 +21,10 @@ typedef struct {
 } wgeo_header;
 
 typedef struct {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  uint32_t c_idx:12, tinf_idx:12, tpag_idx:3, anim_phase:5;
+  uint32_t a_idx:12, b_idx:12, anim_period:3, anim_mask:4, :1;
+#else
 BITFIELDS_09(
   uint32_t a_idx:12,
   uint32_t b_idx:12,
@@ -32,6 +36,7 @@ BITFIELDS_09(
   uint32_t tpag_idx:3,
   uint32_t anim_phase:5
 )
+#endif
 } wgeo_polygon;
 
 typedef struct {
@@ -39,6 +44,10 @@ typedef struct {
   uint8_t g;
   uint8_t b;
   uint8_t z8;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  int16_t x:13; uint16_t z2:2; uint16_t fx:1;
+  int16_t y:13; int16_t z3:3;
+#else
 BITFIELDS_05(
   int16_t y:13,
   int16_t z3:3,
@@ -46,6 +55,7 @@ BITFIELDS_05(
   uint16_t z2:2,
   uint16_t fx:1
 )
+#endif
 } wgeo_vertex;
 
 #endif /* _F_WGEO_H_ */

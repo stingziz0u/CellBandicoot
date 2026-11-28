@@ -11,6 +11,19 @@ typedef struct { /* u,v coordinate indices for a 16x16 color mode 1 texture */
 } uvinfo;
 
 typedef struct { /* describes a 16x16 tile, with a color mode 1 texture */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    uint32_t :5;
+    uint32_t mode:2;
+    uint32_t y_idx:8;
+    uint32_t x_idx:9;
+    uint32_t v_idx:4;
+    uint32_t u_idx:4;
+    uint32_t :9;
+    uint32_t x:14;
+    uint32_t clut_idx:9;
+    uint32_t :18;
+    uint32_t y:14;
+#else
   uint32_t u_idx:4;
   uint32_t v_idx:4;
   uint32_t x_idx:9;
@@ -22,6 +35,7 @@ typedef struct { /* describes a 16x16 tile, with a color mode 1 texture */
   uint32_t :9;
   uint32_t y:14;
   uint32_t :18;
+#endif
 } tileinfo;
 
 typedef struct {

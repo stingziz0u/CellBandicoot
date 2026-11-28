@@ -4,6 +4,7 @@
 #include "soft.h"
 #include "pcgfx.h"
 #include "tex.h"
+#include "ns_swap.h"
 #include "math.h"
 
 #ifdef CFLAGS_EXTENSIONS
@@ -482,6 +483,8 @@ void SwTransformSvtx(
   texinfos = header->texinfos;
   for (i=0;i<(int)header->poly_count;i++) {
     poly=&polys[i];
+    if (((tgeo_texinfo*)&((uint32_t*)texinfos)[poly->texinfo_idx])->type == 1)
+      NSSwap32(&((uint32_t*)texinfos)[poly->texinfo_idx+1], 2);
     info=*(tgeo_texinfo*)&((uint32_t*)texinfos)[poly->texinfo_idx];
     poly_verts[0]=(svtx_vertex*)((uint8_t*)verts+poly->a_idx);
     poly_verts[1]=(svtx_vertex*)((uint8_t*)verts+poly->b_idx);
@@ -627,6 +630,8 @@ void SwTransformCvtx(
   texinfos = header->texinfos;
   for (i=0;i<(int)header->poly_count;i++) {
     poly=&polys[i];
+    if (((tgeo_texinfo*)&((uint32_t*)texinfos)[poly->texinfo_idx])->type == 1)
+      NSSwap32(&((uint32_t*)texinfos)[poly->texinfo_idx+1], 2);
     info=*(tgeo_texinfo*)&((uint32_t*)texinfos)[poly->texinfo_idx];
     poly_verts[0]=(cvtx_vertex*)((uint8_t*)verts+poly->a_idx);
     poly_verts[1]=(cvtx_vertex*)((uint8_t*)verts+poly->b_idx);
@@ -799,10 +804,18 @@ void SwProjectBound(bound *lbound, vec *col, vec *trans, vec *_cam_trans, bound2
 
 /* shaders use this to identify the input vertex */
 typedef struct {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    uint32_t :14;
+    uint32_t flag:1;
+    uint32_t world_idx:3;
+    uint32_t poly_idx:12;
+    uint32_t vert_idx:2;
+#else
   uint32_t vert_idx:2;
   uint32_t poly_idx:12;
   uint32_t world_idx:3;
   uint32_t flag:1;
+#endif
 } vert_id;
 
 typedef void (*sw_shader_t)(vert_id, vec*, rgb8*, sw_transform_struct*);
@@ -907,9 +920,11 @@ static void SwTransformAndShadeWorlds(
     wgeo_info = (wgeo_texinfo*)(&((uint32_t*)texinfos)[info_idx]);
     info.colinfo = wgeo_info->colinfo; /* convert to generic texinfo */
     if (info.type == 1) {
+       NSSwap32(&wgeo_info->rgninfos[0], 1);
        if (poly->anim_mask) {
          info_idx = anim_counter >> poly->anim_period;
          info_idx = (poly->anim_phase+info_idx) & ((poly->anim_mask<<1)|1);
+         NSSwap32(&wgeo_info->rgninfos[info_idx], 1);
          info.rgninfo = wgeo_info->rgninfos[info_idx];
        }
        else

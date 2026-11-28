@@ -47,6 +47,24 @@
 #define NULL_PAGE                 -18
 
 /* macros for platform independent handling of bitfield layout */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define BITFIELDS_02(a01, a02) \
+  a01; a02;
+#define BITFIELDS_03(a01, a02, a03) \
+  a01; a02; a03;
+#define BITFIELDS_04(a01, a02, a03, a04) \
+  a01; a02; a03; a04;
+#define BITFIELDS_05(a01, a02, a03, a04, a05) \
+  a01; a02; a03; a04; a05;
+#define BITFIELDS_06(a01, a02, a03, a04, a05, a06) \
+  a01; a02; a03; a04; a05; a06;
+#define BITFIELDS_07(a01, a02, a03, a04, a05, a06, a07) \
+  a01; a02; a03; a04; a05; a06; a07;
+#define BITFIELDS_08(a01, a02, a03, a04, a05, a06, a07, a08) \
+  a01; a02; a03; a04; a05; a06; a07; a08;
+#define BITFIELDS_09(a01, a02, a03, a04, a05, a06, a07, a08, a09) \
+  a01; a02; a03; a04; a05; a06; a07; a08; a09;
+#else
 #define BITFIELDS_02(a01, a02) \
   a02; a01;
 #define BITFIELDS_03(a01, a02, a03) \
@@ -63,6 +81,7 @@
   a08; a07; a06; a05; a04; a03; a02; a01;
 #define BITFIELDS_09(a01, a02, a03, a04, a05, a06, a07, a08, a09) \
   a09; a08; a07; a06; a05; a04; a03; a02; a01;
+#endif
 
 /* misc */
 #define abs(a)   ((a)<0?-(a):(a))

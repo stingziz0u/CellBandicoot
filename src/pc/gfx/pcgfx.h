@@ -21,8 +21,13 @@ typedef struct {
   union {
     void * P32 next;
     struct {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    unsigned int :30;
+    unsigned int type:2;
+#else
       unsigned int type:2;
       unsigned int :30;
+#endif
     };
   };
 } prim_struct;
