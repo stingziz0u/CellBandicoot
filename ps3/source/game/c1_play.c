@@ -219,3 +219,25 @@ void C1P_DrawShade(int x, int y, int w, int h, int r, int g, int b, int a)
 {
     fill_rect(x, y, w, h, r, g, b, a, C1_BLEND_ALPHA);
 }
+
+/* A character of the game's own font (c1_menu.c): its texture from
+ * TextureLoad, the quad x0,y0 - x1,y1 of the frame (y down: uv 0,1 at the
+ * top, 2,3 at the bottom, as GfxTransformFontChar's quads come out), the
+ * colour 128 = as the font is. */
+void C1P_DrawGlyph(float x0, float y0, float x1, float y1, int texid, const fvec *uv, int r, int g, int b)
+{
+    c1_dvert_t v[6];
+    const int corner[6] = { 0, 1, 3, 3, 2, 0 };
+    float xs[4], ys[4];
+    int i;
+
+    xs[0] = x0; ys[0] = y0;  xs[1] = x1; ys[1] = y0;
+    xs[2] = x0; ys[2] = y1;  xs[3] = x1; ys[3] = y1;
+    for (i = 0; i < 6; i++) {
+        int c = corner[i];
+        v[i].x = xs[c] - 256.0f; v[i].y = ys[c] - 120.0f;
+        v[i].u = uv[c].x;        v[i].v = uv[c].y;
+        v[i].r = (uint8_t)r; v[i].g = (uint8_t)g; v[i].b = (uint8_t)b; v[i].a = 255;
+    }
+    PS3_Rsx_Draw(v, 6, texid > 0 ? texid : 0, C1_BLEND_ALPHA, C1_SHADE_TEX2X);
+}

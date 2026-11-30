@@ -32,6 +32,7 @@
 #include "title.h"
 #include "level.h"
 #include "globals.h"
+#include "pc/gfx/tex.h"
 
 #include "ps3_game.h"
 #include "ps3_draw.h"
@@ -45,6 +46,8 @@ void C1P_DrawRect(int x, int y, int w, int h, int r, int g, int b);
 void C1P_DrawShade(int x, int y, int w, int h, int r, int g, int b, int a);
 void C1P_DrawTextScaled(float x, float y, const char *str, float px, float py, int r, int g, int b);
 void C1P_DrawText(int x, int y, const char *str, int r, int g, int b);
+void C1P_DrawGlyph(float x0, float y0, float x1, float y1, int texid, const fvec *uv, int r, int g, int b);
+int C1_FontGlyph(void *font, int c, texinfo *info, int *width);
 
 /* gool.c: the game's text objects are not drawn while this is set */
 int c1_menu_hide_text = 0;
@@ -169,6 +172,7 @@ static void slots_scan(void)
         }
         fclose(f);
     }
+    { int n = 0; for (i = 0; i < SLOTS; i++) n += s_slots[i].used; C1_Log("[menu] %s: %d of %d slots used", C1_SaveDir(), n, SLOTS); }
 }
 
 static int slot_write(int i)
@@ -199,8 +203,9 @@ static int slot_write(int i)
     mkdir(C1_SaveDir(), 0777);
     slot_path(i, path, sizeof(path));
     f = fopen(path, "wb");
-    if (!f) return -1;
+    if (!f) { C1_Log("[menu] *** cannot write %s ***", path); return -1; }
     k = fwrite(b, 1, sizeof(b), f) == sizeof(b);
+    C1_Log("[menu] slot %02d saved: %s (%s)", i + 1, k ? "ok" : "short write", path);
     fclose(f);
     slots_scan();
     return k ? 0 : -1;
@@ -245,18 +250,86 @@ static void fmt_time(uint32_t t, char *buf, size_t n)
 /* ------------------------------------------------------------------ */
 /* drawing                                                             */
 
-#define FONT_PX 1.0f        /* a font pixel: 1 frame pixel wide (1.9 on screen) */
-#define FONT_PY 0.75f       /* and 0.75 high (2.25 on screen): 8 x 12 per letter */
+#define FONT_PX 1.0f        /* our 8x16 font (no game font yet): 8 x 12 per letter */
+#define FONT_PY 0.75f
 #define LINE_H  14
+#define GLYPH_H 11.0f       /* the game's font: letters 11 frame pixels high */
 
-static void text(int x, int y, const char *s, int r, int g, int b)
+/* The game's own fonts, as its text objects draw them (gool.c): the one with
+ * the narrowest letters, from the screen the menu is over. Its data belongs
+ * to that screen, so a new screen starts over. */
+static void *s_font = NULL;
+static int s_font_w = 0, s_font_key = -1;
+
+static int screen_key(void)
 {
-    C1P_DrawTextScaled((float)x, (float)y, s, FONT_PX, FONT_PY, r, g, b);
+    return (int)ns.ldat->lid * 64 + (title ? title->state : 0);
 }
 
-static void text_center(int y, const char *s, int r, int g, int b)
+void C1_MenuSeeFont(void *font)
 {
-    text(256 - (int)strlen(s) * 4, y, s, r, g, b);
+    texinfo info;
+    int w, key = screen_key();
+
+    if (key != s_font_key) { s_font = NULL; s_font_w = 0; s_font_key = key; }
+    if (((unsigned char *)font)[2] < 'Z' - 0x20 + 1) return;    /* no letters: a counter's digits */
+    if (!C1_FontGlyph(font, 'A', &info, &w) || w <= 0) return;
+    if (!s_font || w < s_font_w) { s_font = font; s_font_w = w; }
+}
+
+static int game_font(void)
+{
+    if (s_font_key != screen_key()) s_font = NULL;
+    return s_font != NULL;
+}
+
+/* the width of a line, in frame pixels */
+static float text_width(const char *s)
+{
+    float x = 0;
+    if (!game_font()) return (float)strlen(s) * 8.0f * FONT_PX;
+    for (; *s; s++) {
+        texinfo info;
+        int w, c = *s >= 'a' && *s <= 'z' ? *s - 32 : *s;
+        C1_FontGlyph(s_font, c, &info, &w);
+        x += w > 0 ? GLYPH_H * w / (float)s_font_w : GLYPH_H * 0.6f;
+    }
+    return x;
+}
+
+enum { ST_TITLE, ST_SEL, ST_NORM, ST_DIM, ST_HINT, ST_WARN };
+/* the game's font: 128 = its own colours; ours: the colours themselves */
+static const unsigned char k_game_col[][3] = { {128,128,128}, {170,170,150}, {120,120,120}, {80,80,80}, {100,100,100}, {170,110,90} };
+static const unsigned char k_own_col[][3]  = { {255,200,40}, {255,230,80}, {220,200,170}, {220,200,120}, {170,150,120}, {255,120,80} };
+
+static void text(int x, int y, const char *s, int st)
+{
+    float cx = (float)x;
+    int r = k_game_col[st][0], g = k_game_col[st][1], b = k_game_col[st][2];
+
+    if (!game_font()) {
+        C1P_DrawTextScaled((float)x, (float)y, s, FONT_PX, FONT_PY, k_own_col[st][0], k_own_col[st][1], k_own_col[st][2]);
+        return;
+    }
+    for (; *s; s++) {
+        texinfo info;
+        fvec uv[4];
+        int w, texid, c = *s >= 'a' && *s <= 'z' ? *s - 32 : *s;
+        float adv;
+        int has = C1_FontGlyph(s_font, c, &info, &w);
+        adv = w > 0 ? GLYPH_H * w / (float)s_font_w : GLYPH_H * 0.6f;
+        if (has) {
+            texid = TextureLoad(&info, &uv);
+            if (texid > 0)
+                C1P_DrawGlyph(cx, (float)y, cx + GLYPH_H, (float)y + GLYPH_H, texid, uv, r, g, b);
+        }
+        cx += adv;
+    }
+}
+
+static void text_center(int y, const char *s, int st)
+{
+    text(256 - (int)(text_width(s) / 2), y, s, st);
 }
 
 /* the frozen game frame, dimmed, with a panel */
@@ -316,27 +389,21 @@ static int run_items(const char *title_text, item_t *items, int n, int *first)
         unsigned e;
         backdrop(*first);
         *first = 0;
-        text_center(30, title_text, 255, 200, 40);
+        text_center(30, title_text, ST_TITLE);
         for (i = 0, y = 56; i < n; i++, y += LINE_H) {
             int sel = i == cur;
-            int r = sel ? 255 : 220, g = sel ? 230 : 200, b = sel ? 80 : 170;
+            line[0] = 0;
             if (items[i].value) {
                 if (items[i].names)
-                    snprintf(line, sizeof(line), "%-22s %s", items[i].label, items[i].names[*items[i].value]);
-                else {
-                    char bar[16];
-                    int k;
-                    for (k = 0; k < 10; k++) bar[k] = k < *items[i].value ? '#' : '-';
-                    bar[10] = 0;
-                    snprintf(line, sizeof(line), "%-22s [%s] %d", items[i].label, bar, *items[i].value);
-                }
+                    snprintf(line, sizeof(line), "%s", items[i].names[*items[i].value]);
+                else
+                    snprintf(line, sizeof(line), "%d / 10", *items[i].value);
             }
-            else
-                snprintf(line, sizeof(line), "%s", items[i].label);
-            if (sel) text(60, y, ">", 255, 230, 80);
-            text(72, y, line, r, g, b);
+            if (sel) text(60, y, ">", ST_SEL);
+            text(72, y, items[i].label, sel ? ST_SEL : ST_NORM);
+            if (line[0]) text(300, y, line, sel ? ST_SEL : ST_NORM);
         }
-        text_center(200, "X: choose   O: back   Left/Right: change", 170, 150, 120);
+        text_center(204, "X CHOOSE  O BACK  LEFT/RIGHT CHANGE", ST_HINT);
         bars_and_show();
 
         e = menu_frame();
@@ -367,24 +434,31 @@ static int run_slots(int saving, int *first)
         unsigned e;
         backdrop(*first);
         *first = 0;
-        text_center(26, saving ? "SAVE GAME" : "LOAD GAME", 255, 200, 40);
+        text_center(26, saving ? "SAVE GAME" : "LOAD GAME", ST_TITLE);
         for (i = 0, y = 40; i < SLOTS; i++, y += 11) {
             int sel = i == cur;
-            if (s_slots[i].used) {
-                fmt_time(s_slots[i].s.time, when, sizeof(when));
-                snprintf(line, sizeof(line), "%02d  %3u%%  gems %-2u keys %u  %s", i + 1,
-                         (unsigned)s_slots[i].s.sv_percent_complete, (unsigned)s_slots[i].s.sv_gem_count,
-                         (unsigned)s_slots[i].s.sv_key_count, when);
+            {
+                char num[8];
+                int st = sel ? ST_SEL : (s_slots[i].used ? ST_NORM : ST_DIM);
+                snprintf(num, sizeof(num), "%02d", i + 1);
+                if (sel) text(52, y, ">", ST_SEL);
+                text(64, y, num, st);
+                if (s_slots[i].used) {
+                    fmt_time(s_slots[i].s.time, when, sizeof(when));
+                    snprintf(line, sizeof(line), "%u%%", (unsigned)s_slots[i].s.sv_percent_complete);
+                    text(96, y, line, st);
+                    snprintf(line, sizeof(line), "GEMS %u  KEYS %u", (unsigned)s_slots[i].s.sv_gem_count, (unsigned)s_slots[i].s.sv_key_count);
+                    text(150, y, line, st);
+                    text(300, y, when, st);
+                }
+                else
+                    text(96, y, "EMPTY", st);
             }
-            else
-                snprintf(line, sizeof(line), "%02d  - empty -", i + 1);
-            if (sel) text(52, y, ">", 255, 230, 80);
-            text(64, y, line, sel ? 255 : 220, sel ? 230 : 200, sel ? 80 : (s_slots[i].used ? 170 : 120));
         }
         if (confirm >= 0)
-            text_center(208, "Overwrite this slot?  X: yes   O: no", 255, 120, 80);
+            text_center(210, "OVERWRITE THIS SLOT?  X YES  O NO", ST_WARN);
         else
-            text_center(208, saving ? "X: save here   O: back" : "X: load   O: back", 170, 150, 120);
+            text_center(210, saving ? "X SAVE HERE  O BACK" : "X LOAD  O BACK", ST_HINT);
         bars_and_show();
 
         e = menu_frame();
@@ -413,7 +487,7 @@ static void message(const char *msg, int *first)
     for (t = 0; t < 45 && !s_quit; t++) {
         backdrop(*first);
         *first = 0;
-        text_center(110, msg, 255, 230, 80);
+        text_center(110, msg, ST_SEL);
         bars_and_show();
         menu_frame();
     }
@@ -479,6 +553,7 @@ static int run_options(int in_game, int *first)
 
 enum { PEND_NONE, PEND_OPTIONS, PEND_LOAD };
 static int s_pending = PEND_NONE;
+static int s_load_done = 0;          /* this visit to the screen is handled */
 static unsigned s_game_prev;
 static unsigned long long s_fps_t0;
 static int s_fps_frames, s_fps;
@@ -510,7 +585,10 @@ void C1_MenuFrame(void)
             title_state = 14;
             s_pending = PEND_OPTIONS;
         }
-        else if (title_state == 14 && title->next_state != 14 && globals.dword_80061890 == 4   /* LOAD GAME (PASSWORD: 3) */ && !s_pending)
+        /* LOAD GAME: the load/password screen in mode 4 (PASSWORD: 3); the
+         * mode is set by then, not always at the request */
+        if (title->state != 14) s_load_done = 0;
+        else if (!s_pending && !s_load_done && globals.dword_80061890 == 4)
             s_pending = PEND_LOAD;
         c1_menu_hide_text = s_pending != PEND_NONE && title->state == 14;
         if (s_pending && title->state == 14 && title->transition_state == 3) {
@@ -524,6 +602,8 @@ void C1_MenuFrame(void)
             else
                 loaded = run_options(0, &first);
             s_pending = PEND_NONE;
+            s_load_done = 1;
+            C1_Log("[menu] title menu closed: %s", loaded ? "slot loaded, to the map" : "back to the main menu");
             title_state = loaded ? 15 : 5;        /* the island map, or the main menu */
             modal_end();
         }
@@ -571,5 +651,20 @@ void C1_MenuTestLoad(void)
            (unsigned)s_slots[0].s.sv_percent_complete);
     slot_apply(0);
     title_state = 15;
+}
+#endif
+
+#ifdef C1_HOSTTEST
+/* hosttest MENUPROBE: what the console's menus would find on this frame */
+void C1_MenuProbe(void)
+{
+    texinfo info;
+    fvec uv[4];
+    int w = 0, has = 0, texid = -1;
+    if (game_font()) { has = C1_FontGlyph(s_font, 'A', &info, &w); if (has) texid = TextureLoad(&info, &uv); }
+    printf("MENUPROBE state %d mode %u font %p A: has %d w %d texid %d uv %.3f,%.3f-%.3f,%.3f load-screen %d\n",
+           title ? title->state : -1, (unsigned)globals.dword_80061890, s_font, has, w, texid,
+           has ? uv[0].x : 0, has ? uv[0].y : 0, has ? uv[3].x : 0, has ? uv[3].y : 0,
+           title && title->state == 14 && globals.dword_80061890 == 4);
 }
 #endif

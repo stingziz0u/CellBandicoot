@@ -66,6 +66,7 @@ void C1_MenuFrame(void);
 void C1_MenuInit(void);
 const char *C1_SaveDir(void);                /* USRDIR/saves */
 unsigned long long C1_LocalTime(void);       /* seconds since 1970, local time */
+void C1_Log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* logs.txt */
 
 /* the audio recording (USRDIR/audiodump.txt, R3): each effect's key on goes
  * in the recording's .txt (ps3_audio.c); not with C1_AudioLock held */

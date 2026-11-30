@@ -211,6 +211,26 @@ void GoolSwapAnim(void *anim) {
 #define GoolSwapGlyph(g)   ((void)0)
 #endif
 
+#ifndef PSX
+/* CellBandicoot (c1_menu.c): a character of one of the game's fonts, from
+   the player's own data: its texture and advance; 0 if the font has none */
+int C1_FontGlyph(void *font_p, int c, texinfo *info, int *width) {
+  gool_font *font = (gool_font*)font_p;
+  gool_glyph *glyph;
+  /* only the glyphs the font has (its length): beyond it is other data,
+     which a swap here would spoil on big-endian */
+  if (!font || c < 0x20 || c >= 0x20 + 63 || c - 0x20 >= ((uint8_t*)font)[2]) { return 0; }
+  glyph = &font->glyphs[c - 0x20];
+  GoolSwapGlyph(glyph);
+  *width = glyph->width;
+  if (!glyph->has_texture) { return 0; }
+  info->colinfo = glyph->texinfo.colinfo;
+  info->rgninfo = glyph->texinfo.rgninfo;
+  info->tpage = font->tpage;
+  return 1;
+}
+#endif
+
 //----- (8001AAD8) --------------------------------------------------------
 int GoolInitAllocTable() {
   gool_handle *handle; // $v1
@@ -1745,10 +1765,6 @@ void GoolTextObjectTransform(gool_object *obj, gool_text *text, int terms_skip, 
   int32_t arg;
   int i, j, res, start;
 
-#ifndef PSX
-  { extern int c1_menu_hide_text; /* CellBandicoot: a menu over this screen */
-    if (c1_menu_hide_text) { return; } }
-#endif
   size = abs(obj->scale.x) / 27279; /* scale ignores flip */
 #ifdef PSX
   res = RGteCalcSpriteRotMatrix(
@@ -1783,6 +1799,13 @@ void GoolTextObjectTransform(gool_object *obj, gool_text *text, int terms_skip, 
   else
     font = (gool_font*)&anims[font_offset*4];
   GoolSwapFont(font);
+#ifndef PSX
+  { /* CellBandicoot: the game's fonts for its menus (c1_menu.c); hidden
+       while a menu uses this screen as its backdrop */
+    extern void C1_MenuSeeFont(void *font); extern int c1_menu_hide_text;
+    C1_MenuSeeFont(font);
+    if (c1_menu_hide_text) { return; } }
+#endif
   sprintf(buf, &str[i], obj->sp[-2], obj->sp[-3], obj->sp[-4], obj->sp[-5]);
   i = start = 0; /* buf holds only the selected term: index it from 0 */
   while(buf[i++] != 0); /* skip to first null term char */

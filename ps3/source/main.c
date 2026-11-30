@@ -22,6 +22,7 @@
  */
 
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -120,6 +121,16 @@ void C1_ApplyOptions(const c1_options *o)
 }
 
 const char *C1_SaveDir(void) { return PS3_USRDIR "/saves"; }
+
+void C1_Log(const char *fmt, ...)
+{
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    ps3_log(buf);
+}
 
 /* the saves' date: the clock plus the console's time zone and summer time */
 unsigned long long C1_LocalTime(void)

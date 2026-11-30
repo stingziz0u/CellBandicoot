@@ -330,6 +330,7 @@ void GLUpdate(void)
     if (!paused && (cur_display_flags & 0x1000))
         draw_count++;
 #ifdef C1_HOSTTEST
+    { extern void C1_MenuProbe(void); char *m = getenv("MENUPROBE"); if (m && frame == atoi(m)) C1_MenuProbe(); }
     { extern void C1_MenuTestLoad(void); char *m = getenv("MAPTEST"); if (m && frame == atoi(m)) C1_MenuTestLoad(); }
 #endif
     AudioUpdate();
