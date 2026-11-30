@@ -682,15 +682,30 @@ void AudioUpdate() {
     voice = &voices[i];
     if (!(voice->flags & 8)) { continue; } /* skip inactive/free voices */
     if (voice->flags & 0x10) { /* delayed voice? */
+#ifdef PSX
       if (--voice->delay_counter == 0) { /* decrement delay; has countdown finished? */
         voice->flags &= ~0x10; /* clear key triggered status */
-#ifdef PSX
         SpuSetKey(SPU_ON, 1<<i); /* set key on */
+      }
 #else
+      /* CellBandicoot: op 7's argument (case7val) is the delay, in frames:
+         the intro creates its four dialogue lines on its first frame with
+         case7val 147, 450, 585 and 816, and each line ends as the next one
+         starts (114492 samples at 0x400 = 10.4 s from frame 147, and so on).
+         Counting delay_counter (1, or 0 = 256 frames) they all started at
+         once: the whole dialogue in a few seconds. Without case7val, the
+         delay_counter as before. */
+      int due;
+      if (voice->case7val)
+        due = (--voice->case7val == 0);
+      else
+        due = (--voice->delay_counter == 0);
+      if (due) {
+        voice->flags &= ~0x10; /* clear key triggered status */
         SwNoteOn(i);
         keys_status[i] = KEYS_STATUS_ON; /* CellBandicoot: on from now (the status was read before) */
-#endif
       }
+#endif
     }
     if (keys_status[i] == KEYS_STATUS_ON) {
       if (--voice->sustain_counter != 0) {/* decrement sustain; still sustaining? */

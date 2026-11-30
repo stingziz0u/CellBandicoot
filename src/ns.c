@@ -806,8 +806,15 @@ int NSTexturePageFree(int idx) {
 #ifdef PSX
     ns.page_map[ps->pgid >> 1] = (page_struct*)NULL_PAGE;
 #else
-    /* page contents are kept in memory on pc,
-       so keep the ps for the tpage data */
+    /* page contents are kept in memory on pc. CellBandicoot: upstream also
+       kept the page map pointing at this texture page slot, which is freed
+       to be reused: reopened later, the page counted as loaded while the
+       slot held another texture page, and it was never copied in again (the
+       main menu after Options: textures white for good). The map goes back
+       to the page in memory, translated (4): reopening it copies it into a
+       slot again (NSPagePhysical -> NSPageUpdateEntries). */
+    ns.page_map[ps->pgid >> 1] = &ns.physical_pages[ps->pgid >> 1];
+    ns.physical_pages[ps->pgid >> 1].state = 4;
 #endif
     ps->state = 1;
   }
