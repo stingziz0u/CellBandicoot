@@ -26,6 +26,12 @@ title_struct *title;                           /* 800566E0; gp[0xB9] */
 #ifndef PSX
 uint8_t image[512*256*2];
 uint32_t image_cvt[512*240];
+#ifndef PSX
+extern uint32_t pixel_5551_8888(uint16_t p, int mode);
+#ifdef __PS3__
+extern void C1_PresentNow(void);
+#endif
+#endif
 uint16_t *cluts[480];
 #endif
 
@@ -321,7 +327,23 @@ int TitleLoading(lid_t lid, uint8_t *image_data, nsd *nsd) {
   rect.y = context.draw_clip.y - (h/2) + 108;
   rect.w = w; rect.h = h;
   // TextureCopy((uint8_t*)src, (uint8_t*)dst, &rect.dim, 0, 0, 0, palette, 2, 2, 3);
+  /* CellBandicoot: the conversion was left out, so this drew whatever
+     image_cvt last held (the previous screen, e.g. the island map) at full
+     brightness in the middle of a fade to black. The loading image is a
+     256-colour palette then w x h indices, as the PSX branch reads it. */
+  {
+    uint16_t *pal = (uint16_t*)&image_data[0];
+    uint8_t *idx = &image_data[512];
+    uint32_t cvt[256], n;
+    for (n=0;n<256;n++)
+      cvt[n] = pixel_5551_8888(pal[n], 3);
+    for (n=0;n<w*h && n<512*240;n++)
+      image_cvt[n] = cvt[idx[n]];
+  }
   GLDrawImage(&rect.dim, (uint8_t*)image_cvt, &rect.loc);
+#ifdef __PS3__
+  C1_PresentNow(); /* on screen for the whole load, as the PSX shows it */
+#endif
 #endif
   ns.draw_skip_counter = 2;
   free(buf);

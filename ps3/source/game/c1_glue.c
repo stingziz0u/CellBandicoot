@@ -500,3 +500,10 @@ int C1_RunHeadless(const c1_run_t *run, c1_report_fn fn, int every_n, int verbos
     _kill();
     return frame;
 }
+
+/* title.c TitleLoading: the loading image on screen now, for the whole load
+ * (the PSX swaps its buffers there too) */
+void C1_PresentNow(void)
+{
+    if (s_play) PS3_Rsx_EndFrame();
+}

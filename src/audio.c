@@ -708,6 +708,16 @@ void AudioUpdate() {
 #endif
     }
     if (keys_status[i] == KEYS_STATUS_ON) {
+#ifndef PSX
+      /* CellBandicoot: on the PSX this status is SPU_ON_ENV_OFF, the key
+         still on after the sound has ended: the sustain counts the frames the
+         voice stays reserved after that. Here 'on' means still playing, so
+         every sound was cut after 128 frames (4.3 s): the Naughty Dog logo
+         sound before its barks (8.8 s in), the intro's 10 s lines. A playing
+         sound plays to its end; an ended one is freed below. */
+      if (1) {}
+      else
+#endif
       if (--voice->sustain_counter != 0) {/* decrement sustain; still sustaining? */
 #ifdef PSX
         SpuSetKey(SPU_ON, 1<<i); /* keep key on */

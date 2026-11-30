@@ -5,7 +5,11 @@
 
 pad pads[2];
 int pad_count;
-int pad_lock;
+/* CellBandicoot: the playback state itself (globals). As a variable of
+   its own nothing ever set it to 2: a demo started (pbak_state 2) but its
+   recorded input never played and it never ended, the title's demo a
+   softlock. */
+#define pad_lock pbak_state
 
 extern pbak_header *cur_pbak_header;
 extern pbak_frame *cur_pbak_frame;
@@ -59,7 +63,10 @@ static inline void PadUpdatePbak(pad *pad) {
     ++cur_pbak_frame;
     count = cur_pbak_header->frame_count;
     if (held & 0x9F0 || (cur_pbak_frame >= &cur_pbak_header->frames[count])) { /* X, [], /\, O, start, or select pressed? */
-      if (island_cam_rot_x) {
+      /* CellBandicoot: inverted. As decompiled, a level's demo set 0 at its
+         end and never went back to the title; the caption gets the event
+         (fade out, back to the title) when the island map is not shown. */
+      if (!island_cam_rot_x) {
         arg = 0;
         GoolSendEvent(0, caption_obj, 0xE00, 1, &arg);
         pad_lock = 3;
