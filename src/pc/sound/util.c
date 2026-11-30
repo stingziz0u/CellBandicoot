@@ -303,6 +303,22 @@ typedef struct {
   VagBody *waves[16];
 } VabProg;
 
+/* CellBandicoot: the VAB's volumes (tone x program x bank, 0-127 each, as
+   libsnd multiplies them) as the initialAttenuation; they were left out,
+   every instrument at full. In TinySoundFont's units (c1_synth.c): it reads
+   the generator as 1/100 dB, up to 14.4 dB, not the SF2's centibels. No libm
+   here (src/math.h). */
+static int16_t VabAttenuation(int tone_vol, int prog_vol, int bank_vol) {
+  double v;
+  int cb;
+
+  v = ((double)tone_vol / 127.0) * ((double)prog_vol / 127.0) * ((double)bank_vol / 127.0);
+  if (v <= 0.0) { return 1440; }
+  for (cb = 0; v < 1.0 && cb < 144; cb++)
+    v *= 1.0115794542598986; /* 10^(1/200): one centibel */
+  return (int16_t)(cb * 10);
+}
+
 size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
   VabProg *prog, progs[128];
   VagBody *wave;
@@ -498,6 +514,9 @@ size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
       Sf2Next(sf2, sfInstGenList, hrc.igen);
       hrc.igen->sfGenOper = pan;
       hrc.igen->genAmount.shAmount = ((atr->pan-64)*500)/64;
+      Sf2Next(sf2, sfInstGenList, hrc.igen);
+      hrc.igen->sfGenOper = initialAttenuation;
+      hrc.igen->genAmount.shAmount = VabAttenuation(atr->vol, prog->atr->mvol, va->hdr.mvol);
       Sf2Next(sf2, sfInstGenList, hrc.igen);
       hrc.igen->sfGenOper = overridingRootKey;
       hrc.igen->genAmount.shAmount = atr->center;

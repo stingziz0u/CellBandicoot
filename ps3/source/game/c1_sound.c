@@ -265,6 +265,9 @@ void SwLoadSample(int voice_idx, uint8_t *data, size_t size)
     C1_AudioLock();
     old = svoices[voice_idx].sampler.sample;
     svoices[voice_idx].sampler.sample = sample;
+    svoices[voice_idx].on = 0;            /* a new sound: the old one stops */
+    svoices[voice_idx].sampler.t = 0;
+    svoices[voice_idx].sampler.done = 0;
     C1_AudioUnlock();
     if (old) free(old);
 }
@@ -284,15 +287,16 @@ void SwNoteOn(int voice_idx)
 {
     svoice_t *v = &svoices[voice_idx];
 
+    /* Key on restarts the sound, as the SPU does (upstream: only if the voice
+     * was off; a stolen voice played its new sample from where the old one
+     * was, cut short or garbled). */
     C1_AudioLock();
-    if (!v->on) {
-        v->on = 1;
-        v->sampler.done = 0;
-        v->sampler.t = 0;
-        v->sampler.amp[0] = (double)v->vol[0] / SVOICE_VOL_BASE;
-        v->sampler.amp[1] = (double)v->vol[1] / SVOICE_VOL_BASE;
-        v->sampler.freq = step_of(v->pitch);
-    }
+    v->on = 1;
+    v->sampler.done = 0;
+    v->sampler.t = 0;
+    v->sampler.amp[0] = (double)v->vol[0] / SVOICE_VOL_BASE;
+    v->sampler.amp[1] = (double)v->vol[1] / SVOICE_VOL_BASE;
+    v->sampler.freq = step_of(v->pitch);
     C1_AudioUnlock();
 }
 
@@ -485,10 +489,12 @@ void SwSepPlay(int san, int seq_num, int mode, int loops)
 
     (void)san;
     C1_AudioLock();
-    c->loops = mode == 1 ? -1 : loops;
+    /* SsSepPlay(access, seq, play_mode, l_count): play_mode 1 = SSPLAY_PLAY
+     * (0 = SSPLAY_PAUSE, ready but paused); l_count 0 = SSPLAY_INFINITY */
+    c->loops = loops == 0 ? -1 : loops;
     c->next = c->song;           /* seek 0 */
     c->ms = 0;
-    c->playing = c->song != NULL;
+    c->playing = c->song != NULL && mode == 1;
     C1_AudioUnlock();
 }
 
@@ -607,9 +613,11 @@ void SwMidiProcess(int ch, float amp[2], float freq, int len, int16_t *data)
         c = &midi_contexts[i];
         if (c->fading) {
             int ticks = GetTicksElapsed() / 34 - c->fade_start;
+            if (ticks >= c->fade_len) { ticks = c->fade_len; c->fading = 0; }
             c->vol[0] = c->fade_vol[0] + (float)ticks * c->fade_rate;
             c->vol[1] = c->fade_vol[1] + (float)ticks * c->fade_rate;
-            if (ticks > c->fade_len) c->fading = 0;
+            if (c->vol[0] < 0) c->vol[0] = 0;     /* not past silence, inverted */
+            if (c->vol[1] < 0) c->vol[1] = 0;
         }
         player_render(c, len, buf16);
         for (j = 0; j < len; j++) {

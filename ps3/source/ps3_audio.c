@@ -27,6 +27,7 @@
 #include <sys/event_queue.h>
 #include <sys/thread.h>
 #include <sys/mutex.h>
+#include <sys/systime.h>
 
 #include "ps3_log.h"
 #include "ps3_audio.h"
@@ -49,6 +50,8 @@ static sys_mutex_t s_lock;
 static volatile unsigned long long s_blocks = 0;
 static float s_peak = 0;
 static volatile float s_music_vol = 1.0f, s_sfx_vol = 1.0f;
+static unsigned s_laps = 0;                   /* the hardware caught up: audio lost */
+static unsigned long long s_mix_max_us = 0;   /* slowest block to mix */
 
 void PS3_Audio_SetVolume(float music, float sfx)
 {
@@ -63,16 +66,21 @@ void C1_AudioUnlock(void) { if (s_lock_ok) sysMutexUnlock(s_lock); }
 static void fill_block(float *dst, int frames)
 {
     float peak;
+    unsigned long long t0 = sysGetSystemTime(), dt;
 
     C1_AudioLock();
     peak = C1_AudioMixFloat(dst, frames, s_music_vol, s_sfx_vol);
     C1_AudioUnlock();
+    dt = sysGetSystemTime() - t0;
+    if (dt > s_mix_max_us) s_mix_max_us = dt;
     if (peak > s_peak) s_peak = peak;
     s_blocks++;
     if ((s_blocks % 1875) == 0) {              /* every 10 s */
-        ps3_logf("[audio] %llu blocks, peak %d%% of full scale (gain x%d)",
-                 s_blocks, (int)(s_peak * 100.0f + 0.5f), (int)C1_OUTPUT_GAIN);
+        /* a block lasts 5333 us; 4 queued: a mix past ~20 ms loses audio */
+        ps3_logf("[audio] %llu blocks, peak %d%% of full scale (gain x%d), slowest mix %llu us, %u dropouts",
+                 s_blocks, (int)(s_peak * 100.0f + 0.5f), (int)C1_OUTPUT_GAIN, s_mix_max_us, s_laps);
         s_peak = 0;
+        s_mix_max_us = 0;
     }
 }
 
@@ -97,6 +105,7 @@ static void audio_thread(void *arg)
         if (next_fill == playing || queued > LEAD_BLOCKS) {
             next_fill = (playing + 1) % num_blocks;   /* the hardware lapped us */
             queued = 0;
+            if (s_blocks > 0) s_laps++;
         }
         while (queued < LEAD_BLOCKS) {
             fill_block(data + next_fill * AUDIO_BLOCK_SAMPLES * ch, AUDIO_BLOCK_SAMPLES);

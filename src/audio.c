@@ -68,6 +68,16 @@ extern uint32_t init_vol;
 extern uint32_t fade_vol;
 extern int32_t fade_vol_step;
 extern int max_midi_voices;
+/* CellBandicoot: the first voice for sound effects. The PlayStation keeps
+   voices 0..max_midi_voices-1 for the music (SpuVmSetMaxVoice), which can
+   leave Papu Papu 3 voices for effects: sounds were dropped or stole one
+   another. Here the music is one voice (0, SwMidiProcess), so the effects
+   get 1..23. */
+#ifdef PSX
+#define SFX_FIRST_VOICE max_midi_voices
+#else
+#define SFX_FIRST_VOICE 1
+#endif
 extern uint32_t seq2_vol;
 
 /* note: return types for AudioInit and AudioKill are void in orig impl;
@@ -243,7 +253,7 @@ void AudioVoiceFree(gool_object *obj) {
   int i;
 
   if (!obj) { return; }
-  for (i=max_midi_voices;i<24;i++) {
+  for (i=SFX_FIRST_VOICE;i<24;i++) {
     voice = &voices[i];
     if ((voice->flags & 8) && voice->obj == obj) {
       ramp_rate = 9;
@@ -282,7 +292,7 @@ int AudioVoiceAlloc() {
 
   min_ttl = 255;
   min_vol = 0x3FFF;
-  for (i=max_midi_voices;i<24;i++) { /* find a free voice (has flag bit 4 clear) and return its idx */
+  for (i=SFX_FIRST_VOICE;i<24;i++) { /* find a free voice (has flag bit 4 clear) and return its idx */
     voice = &voices[i];
     if (voice->sustain_counter < min_ttl)
       min_ttl = voice->sustain_counter; /* also keep track of shortest remaining lifetime */
@@ -291,7 +301,7 @@ int AudioVoiceAlloc() {
   }
   /* no such voice was found if this point is reached */
   if (min_ttl > voice_params.sustain_counter) { return -1; } /* return error if min rem. lifetime too high */
-  for (i=max_midi_voices;i<24;i++) { /* if more than one voice has the shortest remaining lifetime, find the quietest one */
+  for (i=SFX_FIRST_VOICE;i<24;i++) { /* if more than one voice has the shortest remaining lifetime, find the quietest one */
     voice = &voices[i];
     if (voice->sustain_counter == min_ttl) {
 #ifdef PSX
@@ -424,10 +434,13 @@ int AudioVoiceCreate(gool_object *obj, eid_t *eid, int vol) {
   if (!(voice->flags & 0x10)) /* non-delayed voice? */
     SpuSetKey(SPU_ON, attr.voice); /* turn key on immediately */
 #else
-  if (!(voice->flags & 0x10)) /* non-delayed voice? */
-    SwNoteOn(idx); /* turn key on immediately */
+  /* CellBandicoot: volume and pitch first, then the key, as the PSX does
+     (attr, then SpuSetKey): the audio thread can mix in between, and played
+     the start of the sound with the previous one's pitch and volume */
   SwVoiceSetVolume(idx, volume.left, volume.right);
   SwVoiceSetPitch(idx, voice->pitch);
+  if (!(voice->flags & 0x10)) /* non-delayed voice? */
+    SwNoteOn(idx); /* turn key on immediately */
 #endif
   voice->id = ++voice_id_ctr; /* allocate next id for the voice */
   voice->flags |= 8; /* set 'used' flag */
@@ -489,7 +502,7 @@ void AudioControl(int id, int op, generic *arg, gool_object *obj) {
   vec v; // [sp+90h] [-28h] BYREF
   int i;
 
-  for (i=max_midi_voices;i<24;i++) {
+  for (i=SFX_FIRST_VOICE;i<24;i++) {
     if (id && ((id == -1 && voices[i].obj != obj) /* id is -1 and voice i does not have the specified obj? */
       || voices[i].id != id)) /* ...or id is nonzero and voice i does not have this id? */
       continue; /* skip the voice */
@@ -665,7 +678,7 @@ void AudioUpdate() {
   SwGetAllKeysStatus((uint8_t*)keys_status);
 #endif
   flag=0;
-  for (i=max_midi_voices;i<24;i++) {
+  for (i=SFX_FIRST_VOICE;i<24;i++) {
     voice = &voices[i];
     if (!(voice->flags & 8)) { continue; } /* skip inactive/free voices */
     if (voice->flags & 0x10) { /* delayed voice? */
@@ -675,6 +688,7 @@ void AudioUpdate() {
         SpuSetKey(SPU_ON, 1<<i); /* set key on */
 #else
         SwNoteOn(i);
+        keys_status[i] = KEYS_STATUS_ON; /* CellBandicoot: on from now (the status was read before) */
 #endif
       }
     }
@@ -701,8 +715,12 @@ void AudioUpdate() {
       }
     }
 #ifndef PSX
-    else {
+    /* the sound has ended: free the voice. CellBandicoot: not a delayed voice,
+       whose key is not on yet: it was freed before it played, and the next
+       sound took its voice while it played */
+    else if (!(voice->flags & 0x10)) {
       voice->flags &= ~8;
+      continue;
     }
 #endif
 #ifdef PSX
