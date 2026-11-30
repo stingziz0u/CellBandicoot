@@ -277,6 +277,7 @@ void CoreLoop(lid_t lid) {
 #ifdef CFLAGS_EXTENSIONS
     CamExRestore();
     /* TODO: move these out of main.c */
+#if !defined(__PS3__) && !defined(C1_HOSTTEST) /* CellBandicoot: L2/R2/L1/R1 are the game's */
     if (pads[0].tapped & 1)
       ext_config.show_objbounds = !ext_config.show_objbounds;
     if (pads[0].tapped & 2)
@@ -285,6 +286,7 @@ void CoreLoop(lid_t lid) {
        ext_config.show_octrees = !ext_config.show_octrees;
     if (pads[0].tapped & 8)
       ext_config.show_wallmap = !ext_config.show_wallmap;
+#endif
     if (ext_config.show_octrees)
       SwTransformZoneQuery(&cur_zone_query, ot, GLGetPrimsTail());
     if (ext_config.show_wallmap)

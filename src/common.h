@@ -147,7 +147,9 @@
 #define LID_GAMEWIN           0x39
 
 /* timing precision */
-#ifndef CFLAGS_EXTENSIONS
+/* CellBandicoot: C1_PSX_EXACT keeps them whole with the extensions too
+   (the objects' steps round as on the PSX) */
+#if !defined(CFLAGS_EXTENSIONS) || defined(C1_PSX_EXACT)
 typedef int32_t ticks_t;
 #else
 typedef double ticks_t;

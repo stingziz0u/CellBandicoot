@@ -41,7 +41,7 @@ void PS3_Rsx_Shutdown(void) { }
 void PS3_Rsx_BeginFrame(void) { }
 void PS3_Rsx_EndFrame(void) { }
 void PS3_Rsx_SetFrameRate(int fps) { (void)fps; }
-void PS3_Rsx_SetDisplay(int filter, int wide) { (void)filter; (void)wide; }
+void PS3_Rsx_SetDisplay(int filter, int wide, int res) { (void)filter; (void)wide; (void)res; }
 void C1_ApplyOptions(const c1_options *o) { (void)o; }
 const char *C1_SaveDir(void) { return "/tmp/c1saves"; }
 unsigned long long C1_LocalTime(void) { return (unsigned long long)time(NULL); }

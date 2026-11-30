@@ -68,7 +68,7 @@ int c1_menu_hide_text = 0;
 /* ------------------------------------------------------------------ */
 /* options                                                             */
 
-static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0 };
+static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0, 0, C1_RES_720 };
 static int s_inited = 0;
 
 static const struct { const char *name; int *v; } s_cfg[] = {
@@ -76,6 +76,7 @@ static const struct { const char *name; int *v; } s_cfg[] = {
     { "mono", &s_opt.mono_sound },   { "filter", &s_opt.filter },
     { "wide", &s_opt.wide },         { "show_fps", &s_opt.show_fps },
     { "stick", &s_opt.stick },       { "jump_circle", &s_opt.jump_circle },
+    { "fps60", &s_opt.fps60 },       { "resolution", &s_opt.res },
 };
 #define NCFG (int)(sizeof(s_cfg) / sizeof(s_cfg[0]))
 
@@ -104,7 +105,12 @@ static void options_load(void)
     fclose(f);
     if (s_opt.music < 0 || s_opt.music > 10) s_opt.music = 10;
     if (s_opt.sfx < 0 || s_opt.sfx > 10) s_opt.sfx = 10;
+    if (s_opt.res < C1_RES_240 || s_opt.res > C1_RES_720) s_opt.res = C1_RES_720;
+    s_opt.fps60 = s_opt.fps60 != 0;
+    s_opt.wide = s_opt.wide != 0;
 }
+
+int C1_MenuFps60(void) { return s_opt.fps60; }
 
 static void options_save(void)
 {
@@ -361,7 +367,9 @@ typedef struct {
 enum { ACT_NONE, ACT_BACK, ACT_DISPLAY, ACT_AUDIO, ACT_CONTROLS, ACT_SAVE, ACT_LOAD };
 
 static const char *const k_offon[] = { "Off", "On" };
-static const char *const k_aspect[] = { "4:3", "16:9 (stretched)" };
+static const char *const k_aspect[] = { "4:3", "16:9" };
+static const char *const k_fps[] = { "30", "60" };
+static const char *const k_res[] = { "240p", "480p", "720p" };
 static const char *const k_sound[] = { "Stereo", "Mono" };
 static const char *const k_jump[] = { "Cross", "Circle" };
 
@@ -511,12 +519,14 @@ static int run_options(int in_game, int *first)
         if (s_quit || act == ACT_BACK) break;
         if (act == ACT_DISPLAY) {
             item_t it[] = {
-                { "Smooth textures", &s_opt.filter, 0, 1, k_offon, 0 },
+                { "Frame rate", &s_opt.fps60, 0, 1, k_fps, 0 },
+                { "Resolution", &s_opt.res, C1_RES_240, C1_RES_720, k_res, 0 },
                 { "Screen", &s_opt.wide, 0, 1, k_aspect, 0 },
+                { "Smooth textures", &s_opt.filter, 0, 1, k_offon, 0 },
                 { "Show frame rate", &s_opt.show_fps, 0, 1, k_offon, 0 },
                 { "Back", NULL, 0, 0, NULL, ACT_BACK },
             };
-            run_items("DISPLAY / PERFORMANCE", it, 4, first);
+            run_items("DISPLAY / PERFORMANCE", it, 6, first);
         }
         else if (act == ACT_AUDIO) {
             item_t it[] = {
@@ -558,6 +568,21 @@ static unsigned s_game_prev;
 static unsigned long long s_fps_t0;
 static int s_fps_frames, s_fps;
 
+/* title.c, as TitleUpdate takes a request of the GOOL menu (title_state):
+ * OPTIONS (6) goes to the load/password screen instead, with CellBandicoot's
+ * Options over it. Here, before the request is taken: by C1_MenuFrame the
+ * old Options screen was already on its way. */
+int C1_TitleRequest(int req, int cur)
+{
+    if (req == 6 && cur != 6) {
+        s_pending = PEND_OPTIONS;
+        globals.dword_80061890 = 4;      /* the screen as LOAD GAME sets it up */
+        C1_Log("[menu] OPTIONS: CellBandicoot's Options instead of the game's");
+        return 14;
+    }
+    return req;
+}
+
 static void modal_begin(void)
 {
     s_prev = C1_PadRead();          /* the button that opened it is not a press */
@@ -581,10 +606,6 @@ void C1_MenuFrame(void)
 
     /* the title: OPTIONS and LOAD GAME go to the load/password screen */
     if (at_title) {
-        if (title_state == 6 && title->next_state != 6) {
-            title_state = 14;
-            s_pending = PEND_OPTIONS;
-        }
         /* LOAD GAME: the load/password screen in mode 4 (PASSWORD: 3); the
          * mode is set by then, not always at the request */
         if (title->state != 14) s_load_done = 0;

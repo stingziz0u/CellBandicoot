@@ -52,7 +52,7 @@ LD := ppu-gcc
 
 # Goes up by one with every patch; first line of the log, VERSION.TXT and
 # the header of autotest_result.txt.
-PATCHLEVEL := 14
+PATCHLEVEL := 15
 VERSION    := 0.2
 OUT_PKG    := cellbandicoot-$(VERSION).pkg
 
@@ -85,13 +85,19 @@ PLAT_OBJS := $(PLAT_SRCS:%.c=$(OBJ)/plat/%.o) $(OBJ)/plat/ps3_stack.o
 # -fplan9-extensions    the decompilation uses anonymous struct members.
 # -O1                   what hosttest/ checks against the PC; the same flags
 #                       are in hosttest/build.sh and must stay equal.
+# -DCFLAGS_EXTENSIONS   upstream's PC build has them: the 60 fps support
+#                       (source/game/c1_ext.c stands in for src/ext).
+# -DC1_PSX_EXACT        with the extensions, 30 fps exactly as without them
+#                       (as on the PSX): whole ticks (with doubles the
+#                       objects' steps round otherwise and the demos drift)
+#                       and the PSX's polygon list sizes (hosttest/).
 #----------------------------------------------------------------------------
 GAME_CFLAGS := -O1 -std=gnu11 -mcpu=cell -mminimal-toc -fplan9-extensions -fsigned-char -fwrapv
 GAME_CFLAGS += -ffp-contract=off -fno-strict-aliasing -MMD -MP
-GAME_CFLAGS += -D__PS3__ -I$(ROOT)/src -Isource/game
+GAME_CFLAGS += -D__PS3__ -DCFLAGS_EXTENSIONS -DC1_PSX_EXACT -I$(ROOT)/src -Isource/game
 
 GAME_SRCS := $(notdir $(wildcard $(ROOT)/src/*.c)) pc/math.c pc/gfx/soft.c pc/gfx/tex.c pc/sound/util.c
-GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o $(OBJ)/game/c1_play.o $(OBJ)/game/c1_menu.o $(OBJ)/game/c1_sound.o $(OBJ)/game/c1_synth.o
+GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o $(OBJ)/game/c1_play.o $(OBJ)/game/c1_menu.o $(OBJ)/game/c1_ext.o $(OBJ)/game/c1_sound.o $(OBJ)/game/c1_synth.o
 
 OBJS := $(PLAT_OBJS) $(GAME_OBJS)
 
@@ -145,6 +151,10 @@ $(OBJ)/game/c1_play.o: source/game/c1_play.c
 	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
 
 $(OBJ)/game/c1_menu.o: source/game/c1_menu.c
+	@mkdir -p $(dir $@)
+	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
+
+$(OBJ)/game/c1_ext.o: source/game/c1_ext.c
 	@mkdir -p $(dir $@)
 	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
 

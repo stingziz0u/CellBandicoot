@@ -283,6 +283,45 @@ void PS3_Video_Clear(u32 color)
                            GCM_CLEAR_A | GCM_CLEAR_S | GCM_CLEAR_Z);
 }
 
+/* Drawing into another colour surface in RSX memory (the game's picture at
+ * a lower resolution, ps3_rsx.c), then back to this frame's framebuffer. */
+void PS3_Video_UseSurface(u32 offset, u32 pitch, u32 w, u32 h)
+{
+    gcmSurface sf;
+    int i;
+
+    if (!s_ready) return;
+    memset(&sf, 0, sizeof(sf));
+    sf.colorFormat      = GCM_SURFACE_A8R8G8B8;
+    sf.colorTarget      = GCM_SURFACE_TARGET_0;
+    sf.colorLocation[0] = GCM_LOCATION_RSX;
+    sf.colorOffset[0]   = offset;
+    sf.colorPitch[0]    = pitch;
+    for (i = 1; i < 4; i++) {
+        sf.colorLocation[i] = GCM_LOCATION_RSX;
+        sf.colorOffset[i]   = offset;
+        sf.colorPitch[i]    = 64;
+    }
+    sf.depthFormat   = GCM_SURFACE_ZETA_Z24S8;
+    sf.depthLocation = GCM_LOCATION_RSX;
+    sf.depthOffset   = s_depth_offset;       /* the screen's: at least as big */
+    sf.depthPitch    = s_width * 4;
+    sf.type      = GCM_SURFACE_TYPE_LINEAR;
+    sf.antiAlias = GCM_SURFACE_CENTER_1;
+    sf.width  = w;
+    sf.height = h;
+    sf.x = 0;
+    sf.y = 0;
+    rsxSetSurface(s_ctx, &sf);
+    s_cur_rt = -2;                           /* the framebuffer is set again after this */
+}
+
+void PS3_Video_UseScreen(void)
+{
+    if (!s_ready) return;
+    set_render_target(s_cur_fb);
+}
+
 void PS3_Video_SetFrameRate(int fps)
 {
     s_frame_rate = fps >= 60 ? 60 : 30;

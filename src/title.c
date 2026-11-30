@@ -487,6 +487,13 @@ int TitleUpdate(void *ot) {
 #endif
     TitleLoadState(); /* load the next state */
   }
+#ifndef PSX
+  { /* CellBandicoot: the menus may redirect a request (OPTIONS) */
+    extern int C1_TitleRequest(int req, int cur);
+    if (title->next_state != title_state)
+      title_state = C1_TitleRequest(title_state, title->next_state);
+  }
+#endif
   if (title->next_state != title_state) { /* pending request to change (to next) state? */
     fade_counter = -256; /* reset fade counter */
     title->next_state = title_state; /* set the next state */

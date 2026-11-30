@@ -12,7 +12,10 @@ int SlstInit() {
   size_t size;
   int poly_id_count;
 
-#ifndef CFLAGS_EXTENSIONS
+/* CellBandicoot: C1_PSX_EXACT keeps the PSX's sizes with the extensions;
+   other sizes move what malloc returns after, and the game's objects
+   started otherwise in some levels (hosttest/) */
+#if !defined(CFLAGS_EXTENSIONS) || defined(C1_PSX_EXACT)
   if (cur_lid == LID_TITLE || cur_lid == LID_INTRO)
     poly_id_count = 2610;
   else

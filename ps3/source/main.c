@@ -115,7 +115,8 @@ static int s_opt_stick = 1, s_opt_jump_circle = 0;
 void C1_ApplyOptions(const c1_options *o)
 {
     PS3_Audio_SetVolume(o->music / 10.0f, o->sfx / 10.0f);
-    PS3_Rsx_SetDisplay(o->filter, o->wide);
+    PS3_Rsx_SetDisplay(o->filter, o->wide, o->res);
+    PS3_Rsx_SetFrameRate(o->fps60 ? 60 : 30);
     s_opt_stick = o->stick;
     s_opt_jump_circle = o->jump_circle;
 }

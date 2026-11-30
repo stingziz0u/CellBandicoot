@@ -3,8 +3,8 @@
 Crash Bandicoot (1996) for PS3 homebrew, built from the
 [wurlyfox/c1](https://github.com/wurlyfox/c1) decompilation with PSL1GHT.
 
-Picture (RSX, straight at 720p), sound with music, pad and the game's own
-Options screen, at 30 fps.
+Picture (RSX, 720p output), sound with music, pad, saves and CellBandicoot's
+own Options, at 30 or 60 fps.
 
 ## Build
 
@@ -46,8 +46,9 @@ The decompilation has no memory card, so CellBandicoot has its own saves:
 - **LOAD GAME** on the title lists the 15 slots; a slot goes to the island
   map with its progress.
 - **OPTIONS** on the title, or **R1** while paused in a level or on the map:
-  - Display / Performance: smooth textures, 4:3 or 16:9 (stretched), frame
-    rate on screen;
+  - Display / Performance: 30 or 60 fps; resolution 240p (the PSX's
+    512x240), 480p or 720p, scaled to the screen; 4:3 or 16:9 (a wider view,
+    not stretched); smooth textures; frame rate on screen;
   - Audio: music and effects volume, stereo or mono;
   - Controls: the left stick, jump on Cross or Circle;
   - Save game (in a level or on the map): the progress into a slot.

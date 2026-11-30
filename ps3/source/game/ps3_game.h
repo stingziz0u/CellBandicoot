@@ -53,11 +53,18 @@ typedef struct {
     int music, sfx;          /* 0..10 */
     int mono_sound;          /* the game's own stereo/mono */
     int filter;              /* smooth (bilinear) textures */
-    int wide;                /* 16:9: the picture stretched to the whole screen */
+    int wide;                /* 16:9: the view widened, more of the world at the sides */
     int show_fps;
     int stick;               /* the left stick moves Crash too */
     int jump_circle;         /* jump on circle, spin on cross */
+    int fps60;               /* 60 fps (the extensions' fps_mode 1) */
+    int res;                 /* drawn at 0: 240, 1: 480, 2: 720 lines, scaled to the screen */
 } c1_options;
+#define C1_RES_240 0
+#define C1_RES_480 1
+#define C1_RES_720 2
+/* the Options' 60 fps (c1_menu.c), for GLUpdate */
+int C1_MenuFps60(void);
 /* the console's side of them: audio volumes, RSX, pad (main.c) */
 void C1_ApplyOptions(const c1_options *o);
 /* the menus (c1_menu.c): called by GLUpdate each play-mode frame, after the

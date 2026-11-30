@@ -495,7 +495,10 @@ static void CamFollow(gool_object *obj, uint32_t flag) {
 #ifndef CFLAGS_EXTENSIONS
     CamAdjustProgress(cam_speed, cam_nearest);
 #else
-    CamAdjustProgress(cam_speed * context.ticks_per_frame / 34, cam_nearest);
+    /* CellBandicoot: scaled at 60 fps only; at 30 as on the PSX (the frame
+       after a load is longer than 34 ticks) */
+    CamAdjustProgress(ext_config.fps_mode ? cam_speed * context.ticks_per_frame / 34
+                                          : cam_speed, cam_nearest);
 #endif
   }
 }
@@ -778,7 +781,7 @@ int CamDeath(int *count) {
   if (*count < 9) {
     if (*count == 0
 #ifdef CFLAGS_EXTENSIONS
-        && *count != hq.i_death_cam_prev
+        && (!ext_config.fps_mode || *count != hq.i_death_cam_prev)
 #endif
     ) /* calculate delta xz angle between transformed vertex and camera, for 9 iterations */
       dcam_angvel = GoolAngDiff(cam_rot.x, ang_xz) / 9;
@@ -790,10 +793,22 @@ int CamDeath(int *count) {
     cam_rot.x += dcam_angvel; /* rotate cam in xz plane towards the vertex */
     (*count)++;
 #else
-    cam_rot.x += dcam_angvel * (context.ticks_per_frame / 34);
-    hq.d_death_cam += context.ticks_per_frame / 34;
-    hq.i_death_cam_prev = *count;
-    *count = (int)(hq.d_death_cam);
+    /* CellBandicoot: at 30 fps as on the PSX; at 60 the count follows the
+       game's own reset at each death (it went on from the last death) */
+    if (!ext_config.fps_mode) {
+      hq.i_death_cam_prev = *count;
+      cam_rot.x += dcam_angvel;
+      (*count)++;
+      hq.d_death_cam = *count;
+    }
+    else {
+      if ((int)hq.d_death_cam != *count)
+        hq.d_death_cam = *count;
+      cam_rot.x += dcam_angvel * (context.ticks_per_frame / 34.0);
+      hq.d_death_cam += context.ticks_per_frame / 34.0;
+      hq.i_death_cam_prev = *count;
+      *count = (int)(hq.d_death_cam);
+    }
 #endif
   }
   /* calculate the angle in the yz plane */
@@ -809,9 +824,10 @@ int CamDeath(int *count) {
 #define STEP_ZOOM dcam_zoom_speed
 #define STEP_19000 0x19000
 #else
-#define STEP_ACCEL (dcam_accel * (context.ticks_per_frame / 34))
-#define STEP_ZOOM (dcam_zoom_speed * (context.ticks_per_frame / 34))
-#define STEP_19000 (0x19000 * (context.ticks_per_frame / 34))
+#define DCAM_SCALE (ext_config.fps_mode ? context.ticks_per_frame / 34.0 : 1.0)
+#define STEP_ACCEL (dcam_accel * DCAM_SCALE)
+#define STEP_ZOOM (dcam_zoom_speed * DCAM_SCALE)
+#define STEP_19000 (0x19000 * DCAM_SCALE)
 #endif
   if (cur_display_flags & GOOL_FLAG_SPIN_ACCEL) {
     dcam_rot_y1 += STEP_ACCEL; /* accelerate?? no further usage of this value... */

@@ -14,9 +14,9 @@
  *                          this same file, so their checkpoints must match
  *                          line for line.
  *
- * GLUpdate is upstream's gl.c GLUpdate (without the extensions) for both:
- * the frame timing, the playback demos' clock, the fades and the black bars
- * run the same way; only the drawing differs.
+ * GLUpdate is upstream's gl.c GLUpdate for both: the frame timing (30 fps,
+ * or 60 with the extensions' fps_mode 1), the playback demos' clock, the
+ * fades and the black bars run the same way; only the drawing differs.
  *
  * No sound yet. Compiled with the game's headers (src/), never with PSL1GHT's.
  */
@@ -38,6 +38,9 @@
 #include "audio.h"
 #include "pbak.h"
 #include "globals.h"
+#ifdef CFLAGS_EXTENSIONS
+#include "ext/ext.h"
+#endif
 
 #include "ps3_game.h"
 #include "ps3_draw.h"
@@ -141,7 +144,11 @@ int init(void)
 int _kill(void) { return SUCCESS; }
 
 /* A tick is 963765 ns (pc/time.c): 34 ticks are one PSX frame at 30 fps. */
+#if defined(CFLAGS_EXTENSIONS) && !defined(C1_PSX_EXACT)
+static ticks_t RealTicks(void) { return (double)C1_TimeUs() * (1000.0 / 963765.0); }
+#else
 static ticks_t RealTicks(void) { return (ticks_t)(C1_TimeUs() * 1000ull / 963765ull); }
+#endif
 
 void SetTicksElapsed(ticks_t t)
 {
@@ -198,9 +205,12 @@ void GLDrawImage(dim2 *d, uint8_t *b, pnt2 *l)
     else HashWords(-1, l ? l->x : 0, l ? l->y : 0, d->w, d->h, b);
 }
 
-/* gl.c GLRoundTicks, without the extensions */
+/* gl.c GLRoundTicks */
 static ticks_t RoundTicks(ticks_t t)
 {
+#ifdef CFLAGS_EXTENSIONS
+    if (ext_config.fps_mode) return t;
+#endif
     if (t < 0)  return 34;
     if (t < 19) return 17;    /* 1/2 frame */
     if (t < 36) return 34;    /* 1 frame */
@@ -318,6 +328,66 @@ static void TestAudioFrame(void)
     for (i = 0; i < frames * 2; i++) snd_hash = H(snd_hash, (uint16_t)pcm[i]);
 }
 
+/* gl.c GLTickMult, GLWaitTime, GLDrawTick, GLFadeStep: at 30 fps (fps_mode
+ * 0, target 30.5) one PSX frame per frame, as without the extensions; at 60
+ * (fps_mode 1) half of one, the remainders carried over */
+#ifdef CFLAGS_EXTENSIONS
+static double TickMult(void) { return 30.5 / ext_config.target_fps; }
+static ticks_t WaitTime(void) { return 34.0 * TickMult(); }
+static void DrawTick(void)
+{
+    if ((int)hq.draw_count != draw_count) hq.draw_count = draw_count;
+    hq.draw_count += TickMult();
+    draw_count = (int)hq.draw_count;
+}
+static int FadeStep(void)
+{
+    int step;
+    hq.fade_rem += fade_step * TickMult();
+    step = (int)hq.fade_rem;
+    hq.fade_rem -= step;
+    return step;
+}
+#else
+static ticks_t WaitTime(void) { return 34; }
+static void DrawTick(void) { draw_count++; }
+static int FadeStep(void) { return fade_step; }
+#endif
+
+/* 60 fps: the Options (play), FPS60=1 (hosttest); not in the demos */
+static int s_fps60_test;
+
+static void FrameRate(void)
+{
+#ifdef C1_HOSTTEST
+    static int init;
+    if (!init) { char *e = getenv("FPS60"); s_fps60_test = e && atoi(e); init = 1; }
+#endif
+#ifdef CFLAGS_EXTENSIONS
+    /* the demos play recorded PSX frames, one per frame: at 30 */
+    int want = (s_play ? C1_MenuFps60() : s_fps60_test) && pbak_state == 0;
+    ext_config.fps_mode = want ? 1 : 0;
+    ext_config.target_fps = want ? 60.0 : 30.5;
+#endif
+}
+
+/* AudioUpdate counts PSX frames (the music's MIDI events, the volume fades,
+ * the delayed voices): at 60 fps once per 34 ticks, not per frame */
+static void SoundTick(void)
+{
+#ifdef CFLAGS_EXTENSIONS
+    static double acc = 0;
+    if (ext_config.fps_mode) {
+        acc += context.ticks_per_frame;           /* the last frame's */
+        if (acc > 102) acc = 102;
+        while (acc >= 34) { AudioUpdate(); acc -= 34; }
+        return;
+    }
+    acc = 0;
+#endif
+    AudioUpdate();
+}
+
 void GLUpdate(void)
 {
     char line[160];
@@ -325,23 +395,24 @@ void GLUpdate(void)
     uint32_t hp = 0, ho = 2166136261u;
     ticks_t te, since;
 
+    FrameRate();
     cur_display_flags = next_display_flags;
     sky_color = next_sky_color;
     if (!paused && (cur_display_flags & 0x1000))
-        draw_count++;
+        DrawTick();
 #ifdef C1_HOSTTEST
     { extern void C1_MenuProbe(void); char *m = getenv("MENUPROBE"); if (m && frame == atoi(m)) C1_MenuProbe(); }
     { extern void C1_MenuTestLoad(void); char *m = getenv("MAPTEST"); if (m && frame == atoi(m)) C1_MenuTestLoad(); }
 #endif
-    AudioUpdate();
-    if (!s_play) ticks += 34;                     /* test: one frame of the fixed clock */
+    SoundTick();
+    if (!s_play) ticks += WaitTime();             /* test: one frame of the fixed clock */
     te = GetTicksElapsed();
     context.sync_stamp = te;
     if (pbak_state == 0)
         ticks_cur_frame = te - context.draw_stamp; /* between this sync and the last draw */
     else
         ticks_cur_frame = 17;
-    while (s_play && te - context.draw_stamp < 34) {   /* no faster than the PSX */
+    while (s_play && te - context.draw_stamp < WaitTime()) {   /* no faster than 30 (60) fps */
         C1_SleepUs(500);
         te = GetTicksElapsed();
     }
@@ -386,7 +457,7 @@ void GLUpdate(void)
     }
     ResetPrims();
     if (fade_counter != 0) {                      /* brightness */
-        step = fade_step;
+        step = FadeStep();
         if (fade_counter < -2) {
             fade_counter += step;
             GLDrawOverlay(fade_counter + 256);

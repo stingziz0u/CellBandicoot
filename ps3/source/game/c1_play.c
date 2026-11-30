@@ -117,6 +117,9 @@ static void fill_rect(int x, int y, int w, int h, int r, int g, int b, int a, in
     float x0 = (float)(x - 256), y0 = (float)(y - 120), x1 = x0 + w, y1 = y0 + h;
     int i;
 
+    /* the whole width of the frame (the sky and ground, the fade, the black
+     * bars): at 16:9 the whole width of the screen, -341..341 */
+    if (x <= 0 && x + w >= 512) { x0 = -384.0f; x1 = 384.0f; }
     for (i = 0; i < 6; i++) {
         v[i].u = v[i].v = 0.0f;
         v[i].r = (uint8_t)r; v[i].g = (uint8_t)g; v[i].b = (uint8_t)b; v[i].a = (uint8_t)a;
