@@ -16,6 +16,10 @@ void PS3_Test_Step(void);
 
 int  PS3_ExitRequested(void);     /* main.c: the PS button "Quit Game" */
 
+/* Called by the game every frame of a run: redraws the progress screen
+ * now and then. Does nothing outside a test run. */
+void PS3_Test_Progress(int frame, int frames);
+
 /* ps3_stack.S: fn(arg) on another stack (the game's, below 2 GB). */
 void ps3_call_on_stack(void (*fn)(void *), void *arg, void *stack_top);
 

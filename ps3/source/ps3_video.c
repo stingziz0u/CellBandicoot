@@ -205,6 +205,14 @@ void PS3_Video_Shutdown(void)
     if (!s_ready) return;
     ps3_log("[video] shutdown");
 
+    /* Every queued flip shown before the handler goes (at most ~0.5 s). */
+    {
+        int waited = 0;
+        while (s_flip_completed != s_flip_queued && ++waited < 5000) usleep(100);
+        if (s_flip_completed != s_flip_queued)
+            ps3_log("[video] WARNING: flips still pending at shutdown");
+    }
+
     /* ORDEN OBLIGATORIO: primero desenganchar el flip handler. */
     gcmSetFlipHandler(NULL);
 

@@ -54,6 +54,8 @@ int C1_CountLevels(const char *datadir, int *title);
 /* ---- provided by the platform (source/ or hosttest/) ---- */
 
 const char *C1_DataDir(void);  /* the folder that holds streams/, ending in '/' */
-int C1_FrameHook(void);        /* once per frame; nonzero = stop (quit requested) */
+/* Once per frame, with the frames run so far and the frames of the run;
+ * nonzero = stop (quit requested). */
+int C1_FrameHook(int frame, int frames);
 
 #endif /* PS3_GAME_H */

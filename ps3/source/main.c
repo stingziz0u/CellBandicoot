@@ -15,7 +15,7 @@
  *                                           button restarts the console
  *   [3] USRDIR and streams/
  *   [4] pad
- *   [5] video (not in test mode: only for a screen, see ps3_test.c)
+ *   [5] video (in test mode ps3_test.c brings it up for its screens)
  *   [6] the game data
  *   [7] memory probe
  *   [8] test mode or the status screen
@@ -53,9 +53,10 @@ int PS3_ExitRequested(void) { return s_exit_requested; }
 /* ---- what the game side asks of the platform (game/ps3_game.h) ---- */
 const char *C1_DataDir(void) { return PS3_USRDIR "/"; }
 
-int C1_FrameHook(void)
+int C1_FrameHook(int frame, int frames)
 {
     sysUtilCheckCallback();          /* without pumping the queue the event never arrives */
+    PS3_Test_Progress(frame, frames);
     return s_exit_requested;
 }
 
@@ -166,7 +167,7 @@ static void game_thread(void *arg)
 
     test = PS3_Test_Requested();
     if (test)
-        ps3_log("[5] video: not in test mode");
+        ps3_log("[5] video: brought up by the test");
     else {
         ps3_log("[5] video");
         if (PS3_Video_Init() < 0) {

@@ -220,7 +220,7 @@ void GLUpdate(void)
         snprintf(line, sizeof(line), "C %d lid %d %08x", frame, lid, (unsigned)run_hash);
         report(line);
     }
-    if (C1_FrameHook()) {
+    if (C1_FrameHook(frame, max_frames)) {
         snprintf(line, sizeof(line), "Q %d lid %d %08x (stopped)", frame, lid, (unsigned)run_hash);
         report(line);
         done = 1;

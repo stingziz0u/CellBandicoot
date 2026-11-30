@@ -23,7 +23,7 @@
 static const char *s_datadir = "./";
 
 const char *C1_DataDir(void) { return s_datadir; }
-int C1_FrameHook(void) { return 0; }
+int C1_FrameHook(int frame, int frames) { (void)frame; (void)frames; return 0; }
 
 static void report(const char *line) { puts(line); }
 
