@@ -2,10 +2,10 @@
  *
  * CellBandicoot -- Crash Bandicoot (wurlyfox/c1 decompilation) for PS3 homebrew.
  *
- * Stage 1: no picture and no sound yet. With USRDIR/logs.txt and
- * USRDIR/autotest.txt the game runs headless and checks itself against the
- * PC (ps3_test.c); otherwise a screen says what was found and how to start
- * the test.
+ * Stage 2: the game with picture and pad (no sound yet), straight at 720p
+ * at 30 fps. With USRDIR/logs.txt and USRDIR/autotest.txt the game runs
+ * headless instead and checks itself against the PC (ps3_test.c). Without
+ * the game data a screen says what to copy.
  *
  * Every link that has broken before without any error leaves a line in the
  * log (only with logs.txt), in order:
@@ -18,7 +18,7 @@
  *   [5] video (in test mode ps3_test.c brings it up for its screens)
  *   [6] the game data
  *   [7] memory probe
- *   [8] test mode or the status screen
+ *   [8] the game, test mode, or the screen asking for the data
  *   [9] clean shutdown
  */
 
@@ -40,6 +40,9 @@
 #include "ps3_pad.h"
 #include "ps3_test.h"
 #include "game/ps3_game.h"
+#include "game/ps3_draw.h"
+
+#include <lv2/systime.h>
 
 /* The loader reads this ELF section to size the primary thread's stack. */
 SYS_PROCESS_PARAM(1001, 0x100000);
@@ -53,11 +56,58 @@ int PS3_ExitRequested(void) { return s_exit_requested; }
 /* ---- what the game side asks of the platform (game/ps3_game.h) ---- */
 const char *C1_DataDir(void) { return PS3_USRDIR "/"; }
 
+static int s_playing = 0;
+
 int C1_FrameHook(int frame, int frames)
 {
     sysUtilCheckCallback();          /* without pumping the queue the event never arrives */
-    PS3_Test_Progress(frame, frames);
+    if (s_playing) PS3_Pad_Frame();
+    else PS3_Test_Progress(frame, frames);
     return s_exit_requested;
+}
+
+unsigned long long C1_TimeUs(void) { return sysGetSystemTime(); }
+void C1_SleepUs(unsigned us) { usleep(us); }
+
+/* The DualShock's buttons are the PSX's, bit for bit; the left stick works
+ * as the d-pad (the game knows nothing of analog). */
+unsigned C1_PadRead(void)
+{
+    unsigned b = PS3_Pad_Buttons();
+    int lx = PS3_Pad_LeftX(), ly = PS3_Pad_LeftY();
+
+    if (lx < -64) b |= PAD_LEFT;
+    if (lx >  64) b |= PAD_RIGHT;
+    if (ly < -64) b |= PAD_UP;
+    if (ly >  64) b |= PAD_DOWN;
+    return b;
+}
+
+/* ---- the game, on its own stack below 2 GB (it keeps addresses in 32 bits) ---- */
+#define GAME_STACK (8 * 1024 * 1024)
+
+static void game_on_stack(void *arg)
+{
+    (void)arg;
+    C1_RunGame();
+}
+
+static void play(void)
+{
+    void *stack;
+
+    if (PS3_Rsx_Init() < 0) {
+        ps3_log("[8] FATAL: the RSX backend did not start");
+        return;
+    }
+    PS3_Rsx_SetFrameRate(30);
+    stack = malloc(GAME_STACK);
+    if (!stack) { ps3_log("[8] FATAL: no memory for the game stack"); return; }
+    ps3_logf("[8] game stack %p, starting the game", stack);
+    s_playing = 1;
+    ps3_call_on_stack(game_on_stack, NULL, (char *)stack + GAME_STACK);
+    s_playing = 0;
+    ps3_log("[8] the game returned");
 }
 
 static void sysutil_callback(u64 status, u64 param, void *userdata)
@@ -118,20 +168,11 @@ static void status_screen(int levels, int title)
 
     snprintf(l_found, sizeof(l_found), "Levels found: %d%s", levels,
              title ? " (title screen included)." : ", but not the title screen (S0000019).");
-    if (!title) {
-        lines[n++] = "No Crash Bandicoot (USA) data found.";
-        lines[n++] = l_found;
-        lines[n++] = "Copy every S00000NN.NSD and S00000NN.NSF of your disc";
-        lines[n++] = "(from all of its S0..S3 folders) to";
-        lines[n++] = PS3_USRDIR "/streams";
-    }
-    else {
-        lines[n++] = l_found;
-        lines[n++] = "";
-        lines[n++] = "Stage 1: no picture or sound yet. This build runs the";
-        lines[n++] = "self test: put logs.txt and autotest.txt in";
-        lines[n++] = PS3_USRDIR;
-    }
+    lines[n++] = "No Crash Bandicoot (USA) data found.";
+    lines[n++] = l_found;
+    lines[n++] = "Copy every S00000NN.NSD and S00000NN.NSF of your disc";
+    lines[n++] = "(from all of its S0..S3 folders) to";
+    lines[n++] = PS3_USRDIR "/streams";
     lines[n++] = "";
     lines[n++] = "START: quit.";
 
@@ -188,8 +229,12 @@ static void game_thread(void *arg)
         ps3_log("[8] test mode (logs.txt + autotest.txt)");
         PS3_Test_Step();
     }
+    else if (title) {
+        ps3_log("[8] game");
+        play();
+    }
     else {
-        ps3_log("[8] status screen");
+        ps3_log("[8] no game data: status screen");
         if (PS3_Video_Init() < 0) {          /* test mode without data: not up yet */
             ps3_log("[8] FATAL: could not start the RSX");
             goto done;
@@ -200,6 +245,7 @@ static void game_thread(void *arg)
 done:
     ps3_log("[9] shutdown");
     PS3_Video_Shutdown();
+    PS3_Rsx_Shutdown();
     PS3_Pad_Shutdown();
     sysUtilUnregisterCallback(0);
     ps3_log("[9] shutdown complete");

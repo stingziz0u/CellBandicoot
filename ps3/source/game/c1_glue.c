@@ -1,15 +1,24 @@
-/* c1_glue.c -- the game's platform functions for the headless stage.
+/* c1_glue.c -- the game's platform functions.
  *
  * CellBandicoot -- Crash Bandicoot (wurlyfox/c1 decompilation) for PS3 homebrew.
  *
- * Replaces src/pc/init.c, time.c, pad.c, gfx/gl.c and sound/ for stage 1:
- * no picture, no sound, a fixed 34 ticks per frame, scripted input. What the
- * game would draw (the primitives in the ordering table, the textures it
- * uploads, the title images) and the state of every object are hashed each
- * frame. The console and the PC (hosttest/) build this same file, so their
- * checkpoints must match line for line.
+ * Replaces src/pc/init.c, time.c, pad.c, gfx/gl.c and sound/. Two modes:
  *
- * Compiled with the game's headers (src/), never with PSL1GHT's.
+ *   play (C1_RunGame)      the real game: real time, the pad, the picture
+ *                          through c1_play.c and the RSX backend.
+ *   test (C1_RunHeadless)  no picture, a fixed 34 ticks per frame, scripted
+ *                          input. What the game would draw (the ordering
+ *                          table, the textures, the title images, the sky
+ *                          and the fades) and every object are hashed each
+ *                          frame. The console and the PC (hosttest/) build
+ *                          this same file, so their checkpoints must match
+ *                          line for line.
+ *
+ * GLUpdate is upstream's gl.c GLUpdate (without the extensions) for both:
+ * the frame timing, the playback demos' clock, the fades and the black bars
+ * run the same way; only the drawing differs.
+ *
+ * No sound yet. Compiled with the game's headers (src/), never with PSL1GHT's.
  */
 
 #include "common.h"
@@ -25,9 +34,11 @@
 #include "pc/sound/audio.h"
 #include "pc/sound/midi.h"
 #include "audio.h"
+#include "pbak.h"
 #include "globals.h"
 
 #include "ps3_game.h"
+#include "ps3_draw.h"
 
 gl_context context;
 extern ns_struct ns;
@@ -35,7 +46,20 @@ extern int done, paused, use_cd;
 extern rgb8 sky_color, next_sky_color;
 extern gool_handle handles[8];
 extern gool_object *objects;
+extern int draw_count;
+extern entry *cur_zone;
+extern pbak_frame *cur_pbak_frame;
 extern void CoreLoop(lid_t lid);
+
+/* c1_play.c */
+void C1P_DrawOT(void);
+void C1P_DrawRect(int x, int y, int w, int h, int r, int g, int b);
+void C1P_DrawOverlay(int brightness);
+void C1P_Clear(void);
+void C1P_DrawImage(dim2 *dim, uint8_t *buf, pnt2 *loc);
+
+static int s_play;       /* 1: the real game, 0: the headless test */
+static ticks_t s_tick_base;
 
 static ticks_t ticks;
 static int frame, max_frames, input_mode, demo_mode, every, verbose;
@@ -72,21 +96,42 @@ static void HashWords(int id, int x, int y, int w, int h, uint8_t *b)
     if (p && w > 0 && h > 0 && w <= 2048 && h <= 2048)
         for (i = 0; i < w * h; i++) tex_hash = H(tex_hash, p[i]);
 }
-static int  TexCreate(dim2 d, uint8_t *b) { HashWords(next_tex, 0, 0, d.w, d.h, b); return next_tex++; }
-static void TexDelete(int id) { (void)id; }
-static void TexSub(int id, rect2 r, uint8_t *b) { HashWords(id, r.x, r.y, r.w, r.h, b); }
+static int TexCreate(dim2 d, uint8_t *b)
+{
+    if (s_play) return PS3_Rsx_TexCreate(d.w, d.h, (const uint32_t *)b);
+    HashWords(next_tex, 0, 0, d.w, d.h, b);
+    return next_tex++;
+}
+static void TexDelete(int id)
+{
+    if (s_play) PS3_Rsx_TexDelete(id);
+}
+static void TexSub(int id, rect2 r, uint8_t *b)
+{
+    if (s_play) PS3_Rsx_TexSub(id, r.x, r.y, r.w, r.h, (const uint32_t *)b);
+    else HashWords(id, r.x, r.y, r.w, r.h, b);
+}
 
 /* ---- pc/init.c, pc/time.c ---- */
 int init(void)
 {
-    TexturesInit(TexCreate, TexDelete, TexSub, 16384);
+    /* 4096 is the RSX's largest texture and the height of tex.c's shared
+     * atlas (2048x4096): both modes take the shared atlas path. */
+    TexturesInit(TexCreate, TexDelete, TexSub, s_play ? 4096 : 16384);
     return SUCCESS;
 }
 int _kill(void) { return SUCCESS; }
 
-void SetTicksElapsed(ticks_t t) { ticks = t; }
-ticks_t GetTicksElapsed(void) { return ticks; }
-ticks_t GetTicksMonotonic(void) { return ticks; }
+/* A tick is 963765 ns (pc/time.c): 34 ticks are one PSX frame at 30 fps. */
+static ticks_t RealTicks(void) { return (ticks_t)(C1_TimeUs() * 1000ull / 963765ull); }
+
+void SetTicksElapsed(ticks_t t)
+{
+    if (s_play) s_tick_base = RealTicks() - t;
+    else ticks = t;
+}
+ticks_t GetTicksElapsed(void) { return s_play ? RealTicks() - s_tick_base : ticks; }
+ticks_t GetTicksMonotonic(void) { return s_play ? RealTicks() : ticks; }
 
 /* ---- pc/gfx/gl.c ---- */
 static void ResetPrims(void)
@@ -106,9 +151,44 @@ int GLSetupPrims(void)
 }
 int GLKill(void) { return SUCCESS; }
 void * P32 *GLGetPrimsTail(void) { return &context.prims_tail; }
-void GLClear(void) { }
-void GLDrawOverlay(int b) { (void)b; }
-void GLDrawImage(dim2 *d, uint8_t *b, pnt2 *l) { HashWords(-1, l ? l->x : 0, l ? l->y : 0, d->w, d->h, b); }
+
+void GLClear(void)
+{
+    zone_header *header;
+
+    if (s_play) { C1P_Clear(); return; }
+    /* test: what the sky and ground fill would use */
+    tex_hash = H(tex_hash, 0xC1EA0000u | (cur_display_flags & 0x82000));
+    if (!(cur_display_flags & 0x80000) && cur_zone && (cur_display_flags & 0x2000)) {
+        header = (zone_header *)cur_zone->items[0];
+        tex_hash = H(tex_hash, header->sky_color_fill_height);
+        tex_hash = H(tex_hash, sky_color.r | (sky_color.g << 8) | (sky_color.b << 16));
+        tex_hash = H(tex_hash, header->ground_color.r | (header->ground_color.g << 8) |
+                               (header->ground_color.b << 16));
+    }
+}
+
+void GLDrawOverlay(int b)
+{
+    if (s_play) C1P_DrawOverlay(b);
+    else if (b) tex_hash = H(tex_hash, 0x0FAD0000u | (uint32_t)b);
+}
+
+void GLDrawImage(dim2 *d, uint8_t *b, pnt2 *l)
+{
+    if (s_play) C1P_DrawImage(d, b, l);
+    else HashWords(-1, l ? l->x : 0, l ? l->y : 0, d->w, d->h, b);
+}
+
+/* gl.c GLRoundTicks, without the extensions */
+static ticks_t RoundTicks(ticks_t t)
+{
+    if (t < 0)  return 34;
+    if (t < 19) return 17;    /* 1/2 frame */
+    if (t < 36) return 34;    /* 1 frame */
+    if (t < 53) return 51;    /* 1 1/2 frames */
+    return t;
+}
 
 static void HashPrims(int *count, uint32_t *hash)
 {
@@ -177,22 +257,43 @@ static void HashObj(gool_object *o, int *n, uint32_t *h, int depth)
 void GLUpdate(void)
 {
     char line[160];
-    int np, no = 0, i, lid;
-    uint32_t hp, ho = 2166136261u;
+    int np = 0, no = 0, i, lid, step;
+    uint32_t hp = 0, ho = 2166136261u;
+    ticks_t te, since;
 
     cur_display_flags = next_display_flags;
     sky_color = next_sky_color;
+    if (!paused && (cur_display_flags & 0x1000))
+        draw_count++;
     AudioUpdate();
-    ticks += 34;
-    context.sync_stamp = ticks;
-    context.draw_stamp = ticks;
-    context.ticks_per_frame = 34;
+    if (!s_play) ticks += 34;                     /* test: one frame of the fixed clock */
+    te = GetTicksElapsed();
+    context.sync_stamp = te;
+    if (pbak_state == 0)
+        ticks_cur_frame = te - context.draw_stamp; /* between this sync and the last draw */
+    else
+        ticks_cur_frame = 17;
+    while (s_play && te - context.draw_stamp < 34) {   /* no faster than the PSX */
+        C1_SleepUs(500);
+        te = GetTicksElapsed();
+    }
+    if (pbak_state == 2)
+        SetTicksElapsed(cur_pbak_frame->ticks_elapsed);
+    te = GetTicksElapsed();
+    since = te - context.draw_stamp;
+    context.draw_stamp = te;
+    context.ticks_per_frame = RoundTicks(since);
     TexturesUpdate();
     if (ns.draw_skip_counter > 0) ns.draw_skip_counter--;
+    if (s_play) {
+        if (ns.draw_skip_counter == 0) C1P_DrawOT();
+    }
+    else {
 #ifdef C1_HOSTTEST
-    { char *e = getenv("DUMP"); dumping = e && atoi(e) == frame; }
+        { char *e = getenv("DUMP"); dumping = e && atoi(e) == frame; }
 #endif
-    HashPrims(&np, &hp);
+        HashPrims(&np, &hp);
+    }
     for (i = 0; i < 8; i++) {
         gool_object *c;
         int g = 0;
@@ -209,7 +310,32 @@ void GLUpdate(void)
     run_hash = H(run_hash, tex_n); run_hash = H(run_hash, tex_hash);
     run_hash = H(run_hash, pbak_state);
     ResetPrims();
-    if (fade_counter) fade_counter = 0;
+    if (fade_counter != 0) {                      /* brightness */
+        step = fade_step;
+        if (fade_counter < -2) {
+            fade_counter += step;
+            GLDrawOverlay(fade_counter + 256);
+            if (fade_counter == 0 && !(cur_display_flags & 0x200000))
+                fade_counter = -2;
+        }
+        else if (fade_counter < 0) {
+            GLDrawOverlay(256);
+            fade_counter = -1;
+        }
+        else {
+            fade_counter -= step;
+            GLDrawOverlay(fade_counter);
+        }
+    }
+    if (s_play) {
+        /* the draw area of the original is 216 lines: 12 black at each end */
+        C1P_DrawRect(0, 0, 512, 12, 0, 0, 0);
+        C1P_DrawRect(0, 228, 512, 12, 0, 0, 0);
+        PS3_Rsx_EndFrame();
+        ++frame;
+        if (C1_FrameHook(frame, 0)) done = 1;
+        return;
+    }
     ++frame;
     if (frame >= max_frames) {
         snprintf(line, sizeof(line), "E %d lid %d %08x", frame, lid, (unsigned)run_hash);
@@ -231,6 +357,8 @@ void GLUpdate(void)
 uint32_t SwPadRead(int idx)
 {
     uint32_t b = 0;
+
+    if (s_play) return idx == 0 ? C1_PadRead() << 16 : 0;
 
     /* pad 1 goes in the high half, as in pc/pad.c (PadUpdate shifts it down) */
     if (idx != 0 || !input_mode || frame <= 60) return 0;
@@ -276,6 +404,16 @@ void __wrap_NSInit(ns_struct *nss, uint32_t lid)
 {
     if (demo_mode) game_state = GAME_STATE_TITLE;
     __real_NSInit(nss, lid);
+}
+
+int C1_RunGame(void)
+{
+    s_play = 1;
+    use_cd = 0;
+    init();
+    CoreLoop(LID_BOOTLEVEL);
+    _kill();
+    return frame;
 }
 
 int C1_RunHeadless(const c1_run_t *run, c1_report_fn fn, int every_n, int verbose_on)

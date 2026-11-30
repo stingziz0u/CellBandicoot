@@ -1,0 +1,172 @@
+/* c1_play.c -- what upstream's pc/gfx/gl.c draws, without OpenGL.
+ *
+ * CellBandicoot -- Crash Bandicoot (wurlyfox/c1 decompilation) for PS3 homebrew.
+ *
+ * The game builds its frame as the PSX did: polygons already transformed to
+ * the screen (pc/gfx/soft.c), linked into an ordering table of 2048 buckets,
+ * far to near. This file walks that table in order and hands the triangles to
+ * the RSX backend (ps3_draw.h) in batches of the same texture and blend,
+ * keeping the order: there is no depth buffer, the PSX drew back to front.
+ *
+ * The GL states of gl.c, one by one:
+ *   texture      GL_COMBINE MODULATE with RGB_SCALE 2   -> C1_SHADE_TEX2X
+ *   no texture   the vertex colour                       -> C1_SHADE_COLOR
+ *   flags & 3    0,3 SRC_ALPHA/ONE_MINUS_SRC_ALPHA       -> C1_BLEND_ALPHA
+ *                1   ONE/ONE                             -> C1_BLEND_ADD
+ *                2   REVERSE_SUBTRACT ONE/ONE_MINUS_SRC_COLOR -> C1_BLEND_SUB
+ *   colours      GL_UNSIGNED_INT, the byte in the top 8 bits; alpha 1
+ *   quads        two triangles, vertices 0 1 3 and 3 2 0
+ *   rectangles   the sky/ground fill, the fade and the 12-line black bars
+ *                (opaque, or alpha for the fade)
+ *   images       title screens, RGB_SCALE 1, opaque
+ *
+ * Compiled with the game's headers.
+ */
+
+#include "common.h"
+#include "ns.h"
+#include "gfx.h"
+#include "formats/zdat.h"
+#include "pc/gfx/gl.h"
+#include "pc/gfx/pcgfx.h"
+#include "globals.h"
+
+#include "ps3_draw.h"
+
+extern gl_context context;
+extern entry *cur_zone;
+extern rgb8 sky_color;
+
+#define BATCH_MAX 8190       /* vertices, a multiple of 3 */
+
+static c1_dvert_t s_batch[BATCH_MAX];
+static int s_n, s_tex = -1, s_blend = -1, s_shade = -1;
+
+static void flush(void)
+{
+    if (s_n) PS3_Rsx_Draw(s_batch, s_n, s_tex, s_blend, s_shade);
+    s_n = 0;
+}
+
+static void use(int tex, int blend, int shade)
+{
+    if (tex != s_tex || blend != s_blend || shade != s_shade || s_n + 3 > BATCH_MAX) {
+        flush();
+        s_tex = tex;
+        s_blend = blend;
+        s_shade = shade;
+    }
+}
+
+static void vert(const vec *v, const rgba *c, const fvec *uv)
+{
+    c1_dvert_t *o = &s_batch[s_n++];
+
+    o->x = (float)v->x;
+    o->y = (float)v->y;
+    o->u = uv->x;
+    o->v = uv->y;
+    o->r = (uint8_t)(c->r >> 24);
+    o->g = (uint8_t)(c->g >> 24);
+    o->b = (uint8_t)(c->b >> 24);
+    o->a = 255;
+}
+
+static int blend_of(int flags)
+{
+    switch (flags & 3) {
+    case 1:  return C1_BLEND_ADD;
+    case 2:  return C1_BLEND_SUB;
+    default: return C1_BLEND_ALPHA;
+    }
+}
+
+/* GLDraw: the ordering table, in order. */
+void C1P_DrawOT(void)
+{
+    static const int quad[6] = { 0, 1, 3, 3, 2, 0 };
+    prim_struct *prim = (prim_struct *)context.ot;
+    int guard = 0, i;
+
+    s_n = 0;
+    s_tex = s_blend = s_shade = -1;
+    while (prim && guard++ < 400000) {
+        if (prim->type == 1) {
+            poly3i *p = (poly3i *)prim;
+            int tex = p->texid > 0 ? p->texid : 0;
+            use(tex, blend_of(p->flags), tex ? C1_SHADE_TEX2X : C1_SHADE_COLOR);
+            for (i = 0; i < 3; i++) vert(&p->verts[i], &p->colors[i], &p->uvs[i]);
+        }
+        else if (prim->type >= 2) {
+            poly4i *p = (poly4i *)prim;
+            int tex = (prim->type == 2 && p->texid > 0) ? p->texid : 0;   /* type 3: no texture */
+            use(tex, blend_of(p->flags), tex ? C1_SHADE_TEX2X : C1_SHADE_COLOR);
+            for (i = 0; i < 6; i++) vert(&p->verts[quad[i]], &p->colors[quad[i]], &p->uvs[quad[i]]);
+        }
+        /* links are 32 bits: everything lives below 4 GB */
+        prim = (prim_struct *)(uintptr_t)((uint32_t)prim->next & ~3u);
+    }
+    flush();
+}
+
+/* GLDrawRect: x, y in the 512x240 frame (0,0 top left). */
+static void fill_rect(int x, int y, int w, int h, int r, int g, int b, int a, int blend)
+{
+    c1_dvert_t v[6];
+    float x0 = (float)(x - 256), y0 = (float)(y - 120), x1 = x0 + w, y1 = y0 + h;
+    int i;
+
+    for (i = 0; i < 6; i++) {
+        v[i].u = v[i].v = 0.0f;
+        v[i].r = (uint8_t)r; v[i].g = (uint8_t)g; v[i].b = (uint8_t)b; v[i].a = (uint8_t)a;
+    }
+    v[0].x = x0; v[0].y = y0;   v[1].x = x1; v[1].y = y0;   v[2].x = x1; v[2].y = y1;
+    v[3].x = x1; v[3].y = y1;   v[4].x = x0; v[4].y = y1;   v[5].x = x0; v[5].y = y0;
+    PS3_Rsx_Draw(v, 6, 0, blend, C1_SHADE_COLOR);
+}
+
+void C1P_DrawRect(int x, int y, int w, int h, int r, int g, int b)
+{
+    fill_rect(x, y, w, h, r, g, b, 255, C1_BLEND_NONE);
+}
+
+/* GLDrawOverlay: the fade, black with an alpha from a table. */
+void C1P_DrawOverlay(int brightness)
+{
+    static const int adj[16] = { 12, 25, 38, 51, 64, 77, 91, 105,
+                                 120, 135, 151, 167, 185, 203, 225, 255 };
+    if (!brightness) return;
+    brightness = limit(brightness >> 4, 1, 16) - 1;
+    fill_rect(0, 0, 512, 240, 0, 0, 0, adj[brightness], C1_BLEND_ALPHA);
+}
+
+/* GLClear: black, then the sky and ground colours of the zone. */
+void C1P_Clear(void)
+{
+    zone_header *header;
+    rgb8 fill;
+    int fh;
+
+    PS3_Rsx_BeginFrame();
+    if (cur_display_flags & 0x80000) return;
+    if (!cur_zone) return;
+    header = (zone_header *)cur_zone->items[0];
+    fh = (int)header->sky_color_fill_height;
+    if (cur_display_flags & 0x2000) {
+        fill = sky_color;
+        C1P_DrawRect(0, 12, 512, fh, fill.r, fill.g, fill.b);              /* top colour */
+        fill = header->ground_color;
+        C1P_DrawRect(0, 12 + fh, 512, 216 - fh, fill.r, fill.g, fill.b);   /* bottom colour */
+    }
+    else
+        C1P_DrawRect(0, 12, 512, 216, 0, 0, 0);
+}
+
+/* GLDrawImage: centred when loc is NULL. */
+void C1P_DrawImage(dim2 *dim, uint8_t *buf, pnt2 *loc)
+{
+    int x = loc ? loc->x : -(int)dim->w / 2;
+    int y = loc ? loc->y : -(int)dim->h / 2;
+
+    PS3_Rsx_Image(dim->w, dim->h, (const uint32_t *)buf, x, y);
+}

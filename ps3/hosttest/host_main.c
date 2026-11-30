@@ -19,11 +19,30 @@
 #include <string.h>
 
 #include "ps3_game.h"
+#include "ps3_draw.h"
 
 static const char *s_datadir = "./";
 
 const char *C1_DataDir(void) { return s_datadir; }
 int C1_FrameHook(int frame, int frames) { (void)frame; (void)frames; return 0; }
+
+/* Only the test mode runs on the host: the play mode's services are empty. */
+unsigned long long C1_TimeUs(void) { return 0; }
+void C1_SleepUs(unsigned us) { (void)us; }
+unsigned C1_PadRead(void) { return 0; }
+int  PS3_Rsx_Init(void) { return 0; }
+void PS3_Rsx_Shutdown(void) { }
+void PS3_Rsx_BeginFrame(void) { }
+void PS3_Rsx_EndFrame(void) { }
+void PS3_Rsx_SetFrameRate(int fps) { (void)fps; }
+int  PS3_Rsx_TexCreate(int w, int h, const uint32_t *pix) { (void)w; (void)h; (void)pix; return 0; }
+void PS3_Rsx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix)
+{ (void)id; (void)x; (void)y; (void)w; (void)h; (void)pix; }
+void PS3_Rsx_TexDelete(int id) { (void)id; }
+void PS3_Rsx_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade)
+{ (void)v; (void)n; (void)tex; (void)blend; (void)shade; }
+void PS3_Rsx_Image(int w, int h, const uint32_t *pix, int x, int y)
+{ (void)w; (void)h; (void)pix; (void)x; (void)y; }
 
 static void report(const char *line) { puts(line); }
 

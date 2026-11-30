@@ -1,0 +1,19 @@
+// CellBandicoot fragment program: upstream gl.c's texture environment.
+//
+//   par.x  1 = textured, 0 = the colour alone
+//   par.y  1 = texel * colour * 2 (GL_RGB_SCALE 2: PSX colour 128 = 1.0),
+//          0 = texel * colour (the title images)
+// The alpha is texel alpha * colour alpha, not scaled (GL_COMBINE_ALPHA
+// MODULATE). Only COLOR0, COLOR1 and TEXCOORD0.xy are used: on the console
+// the w of the other texture coordinates did not arrive (ssb64-ps3).
+float4 main(float4 col : COLOR0,
+            float4 par : COLOR1,
+            float2 uv  : TEXCOORD0,
+            uniform sampler2D tex : TEXUNIT0) : COLOR
+{
+    float4 t = lerp(float4(1.0, 1.0, 1.0, 1.0), tex2D(tex, uv), par.x);
+    float4 o;
+    o.rgb = saturate(t.rgb * col.rgb * (1.0 + par.y));
+    o.a = t.a * col.a;
+    return o;
+}

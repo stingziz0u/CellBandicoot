@@ -32,6 +32,10 @@ typedef void (*c1_report_fn)(const char *line);
  * Returns the number of frames run. Call it once per process. */
 int C1_RunHeadless(const c1_run_t *run, c1_report_fn report, int every, int verbose);
 
+/* Runs the real game from the title screen (the platform has brought up the
+ * video and the RSX backend, ps3_draw.h) until it is quit. */
+int C1_RunGame(void);
+
 /* ---- c1_support.c (plain C, shared) ---- */
 
 /* The test list: autotest.txt if it has entries, the default list otherwise.
@@ -57,5 +61,11 @@ const char *C1_DataDir(void);  /* the folder that holds streams/, ending in '/' 
 /* Once per frame, with the frames run so far and the frames of the run;
  * nonzero = stop (quit requested). */
 int C1_FrameHook(int frame, int frames);
+
+unsigned long long C1_TimeUs(void);   /* microseconds, monotonic */
+void C1_SleepUs(unsigned us);
+/* The pad of player 1 as the PSX reads it (pc/pad.h bits: 0x40 cross,
+ * 0x800 start, 0x1000 up...); the left stick works as the d-pad. */
+unsigned C1_PadRead(void);
 
 #endif /* PS3_GAME_H */

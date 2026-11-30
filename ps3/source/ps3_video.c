@@ -51,6 +51,17 @@ static int   s_cur_rt = -1;
 static volatile u32 s_flip_queued    = 0;
 static volatile u32 s_flip_completed = 0;
 
+/* vblanks since the video came up: the frame pacing counts them */
+static volatile u32 s_vblank_count = 0;
+static u32 s_flip_target = 0;
+static int s_frame_rate = 30;
+
+static void vblank_handler(const u32 head)
+{
+    (void)head;
+    s_vblank_count++;
+}
+
 static void flip_handler(const u32 head)
 {
     (void)head;
@@ -191,6 +202,7 @@ int PS3_Video_Init(void)
     s_flip_completed = 0;
 
     gcmSetFlipHandler(flip_handler);
+    gcmSetVBlankHandler(vblank_handler);
     set_render_target(s_cur_fb);
 
     s_ready = 1;
@@ -213,7 +225,9 @@ void PS3_Video_Shutdown(void)
             ps3_log("[video] WARNING: flips still pending at shutdown");
     }
 
-    /* ORDEN OBLIGATORIO: primero desenganchar el flip handler. */
+    /* ORDEN OBLIGATORIO: primero desenganchar los handlers (si quedan
+     * registrados apuntando a un proceso muerto, cuelgan la consola). */
+    gcmSetVBlankHandler(NULL);
     gcmSetFlipHandler(NULL);
 
     rsxFinish(s_ctx, 1);
@@ -269,10 +283,35 @@ void PS3_Video_Clear(u32 color)
                            GCM_CLEAR_A | GCM_CLEAR_S | GCM_CLEAR_Z);
 }
 
+void PS3_Video_SetFrameRate(int fps)
+{
+    s_frame_rate = fps >= 60 ? 60 : 30;
+}
+
+/* 30 fps: every frame stays 2 vblanks on screen (re3-PS3 4.40, 3.152). The
+ * RSX starts on the frame first (flush), then the CPU waits for the vblank
+ * BEFORE the target one; a late frame goes out at the next vblank. 60 fps:
+ * the vsync flip alone. */
+static void pace_flip(void)
+{
+    u32 now, target;
+    int w;
+
+    if (s_frame_rate >= 60) return;
+    rsxFlushBuffer(s_ctx);
+    now = s_vblank_count;
+    target = s_flip_target + 2;
+    if ((int)(target - now) < 1) target = now + 1;
+    for (w = 0; (int)(s_vblank_count - (target - 1)) < 0 && w < 250; w++)
+        usleep(200);
+    s_flip_target = target;
+}
+
 void PS3_Video_EndFrame(void)
 {
     if (!s_ready) return;
 
+    pace_flip();
     gcmSetWaitFlip(s_ctx);
     gcmSetFlip(s_ctx, s_cur_fb);
     rsxFlushBuffer(s_ctx);

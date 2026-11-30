@@ -7,9 +7,12 @@
 #   make check-toolchain
 #   make getlog PS3IP=<ip>   (log and test results by FTP)
 #
-# Stage 1: no picture or sound yet; the game runs headless in test mode
-# (USRDIR/logs.txt + USRDIR/autotest.txt) and checks itself against the PC
-# build of the same code (hosttest/).
+# Stage 2: picture (RSX, straight at 720p) and pad, 30 fps, no sound yet.
+# Test mode (USRDIR/logs.txt + USRDIR/autotest.txt): the game runs headless
+# and checks itself against the PC build of the same code (hosttest/).
+#
+# The shaders are precompiled in source/ps3_shader_data.h (shaders/
+# build_shaders.sh rebuilds it; only needed when a shader changes).
 #
 # The packaging (.elf -> .self -> .pkg) is done by ppu_rules with its own
 # pattern rules. Do NOT do it by hand: that skips the strip + sprxlinker
@@ -49,8 +52,8 @@ LD := ppu-gcc
 
 # Goes up by one with every patch; first line of the log, VERSION.TXT and
 # the header of autotest_result.txt.
-PATCHLEVEL := 3
-VERSION    := 0.1
+PATCHLEVEL := 4
+VERSION    := 0.2
 OUT_PKG    := cellbandicoot-$(VERSION).pkg
 
 ROOT := ..
@@ -68,7 +71,7 @@ PLAT_CFLAGS += -Isource $(LIBPSL1GHT_INC)
 # breaks their resolution at link time.
 PLAT_CFLAGS_VIDEO := $(filter-out -O2,$(PLAT_CFLAGS)) -O1 -fno-inline
 
-PLAT_SRCS := main.c ps3_log.c ps3_pad.c ps3_video.c ps3_test.c game/c1_support.c
+PLAT_SRCS := main.c ps3_log.c ps3_pad.c ps3_video.c ps3_rsx.c ps3_test.c game/c1_support.c
 PLAT_OBJS := $(PLAT_SRCS:%.c=$(OBJ)/plat/%.o) $(OBJ)/plat/ps3_stack.o
 
 #----------------------------------------------------------------------------
@@ -88,7 +91,7 @@ GAME_CFLAGS += -ffp-contract=off -fno-strict-aliasing -MMD -MP
 GAME_CFLAGS += -D__PS3__ -I$(ROOT)/src -Isource/game
 
 GAME_SRCS := $(notdir $(wildcard $(ROOT)/src/*.c)) pc/math.c pc/gfx/soft.c pc/gfx/tex.c
-GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o
+GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o $(OBJ)/game/c1_play.o
 
 OBJS := $(PLAT_OBJS) $(GAME_OBJS)
 
@@ -134,6 +137,10 @@ $(OBJ)/game/%.o: $(ROOT)/src/%.c
 	$(CC) $(GAME_CFLAGS) -w -c $< -o $@
 
 $(OBJ)/game/c1_glue.o: source/game/c1_glue.c
+	@mkdir -p $(dir $@)
+	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
+
+$(OBJ)/game/c1_play.o: source/game/c1_play.c
 	@mkdir -p $(dir $@)
 	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
 

@@ -12,6 +12,7 @@ void PS3_Video_Shutdown(void);
 
 void PS3_Video_BeginFrame(void);
 void PS3_Video_EndFrame(void);
+void PS3_Video_SetFrameRate(int fps);   /* 30 (default) or 60: EndFrame paces the flips */
 void PS3_Video_Reflip(void);        /* the last frame again (one flip per retrace) */
 
 /* Pinta el framebuffer entero. color = 0xAARRGGBB */
