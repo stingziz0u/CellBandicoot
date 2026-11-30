@@ -373,8 +373,13 @@ void GLUpdate(void)
     run_hash = H(run_hash, no);    run_hash = H(run_hash, ho);
     run_hash = H(run_hash, tex_n); run_hash = H(run_hash, tex_hash);
     run_hash = H(run_hash, pbak_state);
-    TestAudioFrame();
-    run_hash = H(run_hash, snd_hash);
+    /* test only: in play mode the audio thread mixes (ps3_audio.c). Mixed
+     * here too, the effects' samplers advanced twice: a frame's worth of each
+     * sound skipped now and then, effects about twice as fast (patch 11) */
+    if (!s_play) {
+        TestAudioFrame();
+        run_hash = H(run_hash, snd_hash);
+    }
     ResetPrims();
     if (fade_counter != 0) {                      /* brightness */
         step = fade_step;
