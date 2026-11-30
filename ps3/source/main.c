@@ -15,7 +15,7 @@
  *                                           button restarts the console
  *   [3] USRDIR and streams/
  *   [4] pad
- *   [5] video
+ *   [5] video (not in test mode: only for a screen, see ps3_test.c)
  *   [6] the game data
  *   [7] memory probe
  *   [8] test mode or the status screen
@@ -148,7 +148,7 @@ static void status_screen(int levels, int title)
 
 static void game_thread(void *arg)
 {
-    int levels, title;
+    int levels, title, test;
 
     (void)arg;
     ps3_log("[1] game thread started");
@@ -164,12 +164,17 @@ static void game_thread(void *arg)
     if (PS3_Pad_Init() < 0)
         ps3_log("[4] WARNING: ioPadInit failed, going on without a pad");
 
-    ps3_log("[5] video");
-    if (PS3_Video_Init() < 0) {
-        ps3_log("[5] FATAL: could not start the RSX");
-        goto done;
+    test = PS3_Test_Requested();
+    if (test)
+        ps3_log("[5] video: not in test mode");
+    else {
+        ps3_log("[5] video");
+        if (PS3_Video_Init() < 0) {
+            ps3_log("[5] FATAL: could not start the RSX");
+            goto done;
+        }
+        ps3_logf("[5] video %ux%u", (unsigned)PS3_Video_Width(), (unsigned)PS3_Video_Height());
     }
-    ps3_logf("[5] video %ux%u", (unsigned)PS3_Video_Width(), (unsigned)PS3_Video_Height());
 
     ps3_log("[6] game data");
     levels = C1_CountLevels(PS3_USRDIR "/", &title);
@@ -178,12 +183,16 @@ static void game_thread(void *arg)
     ps3_log("[7] memory probe");
     probe_memory();
 
-    if (title && PS3_Test_Requested()) {
+    if (title && test) {
         ps3_log("[8] test mode (logs.txt + autotest.txt)");
         PS3_Test_Step();
     }
     else {
         ps3_log("[8] status screen");
+        if (PS3_Video_Init() < 0) {          /* test mode without data: not up yet */
+            ps3_log("[8] FATAL: could not start the RSX");
+            goto done;
+        }
         status_screen(levels, title);
     }
 
@@ -191,6 +200,7 @@ done:
     ps3_log("[9] shutdown");
     PS3_Video_Shutdown();
     PS3_Pad_Shutdown();
+    sysUtilUnregisterCallback(0);
     ps3_log("[9] shutdown complete");
     ps3_log_shutdown();
     sysThreadExit(0);

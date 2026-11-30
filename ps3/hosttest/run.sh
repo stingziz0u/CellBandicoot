@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # run.sh -- the stage 1 test on the host.
 #
 #   run.sh <datadir> [autotest.txt]       every run of the list on x86 and on

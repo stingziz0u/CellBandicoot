@@ -43,3 +43,11 @@ To compare the console's results with the PC, use `hosttest/`:
 ```
 ./build.sh x86 && ./run.sh <dir with streams/> check autotest_result.txt
 ```
+
+## Credits
+
+- **wurlyfox**, for the [c1](https://github.com/wurlyfox/c1) decompilation
+  this port is built on.
+- **Mayo1970**, for the XMB icon.
+- Crash Bandicoot © Sony Interactive Entertainment. This is an unofficial
+  fan project. No game data is included: you need your own disc.

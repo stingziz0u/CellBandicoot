@@ -49,7 +49,7 @@ LD := ppu-gcc
 
 # Goes up by one with every patch; first line of the log, VERSION.TXT and
 # the header of autotest_result.txt.
-PATCHLEVEL := 1
+PATCHLEVEL := 2
 VERSION    := 0.1
 OUT_PKG    := cellbandicoot-$(VERSION).pkg
 
@@ -164,8 +164,8 @@ $(PKGFILES)/USRDIR/RELOAD.SELF: $(TARGET).self
 pkgdirs:
 	@for d in $(PKG_DIRS); do mkdir -p "$(PKGFILES)/$$d"; done
 
-# XMB icon (320x176 PNG). If it is missing, a plain one is generated so the
-# build does not stop.
+# XMB icon (320x176 PNG) by Mayo1970. If it is missing, a plain one is
+# generated so the build does not stop.
 $(ICON0):
 	@echo "No ICON0.PNG, generating a 320x176 placeholder..."
 	@python3 -c "import zlib,struct;w,h=320,176;\

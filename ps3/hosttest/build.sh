@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # build.sh x86|ppu -- host test binaries (see run.sh).
 #
 #   x86: the reference, 32-bit little-endian like the PSX and the upstream PC build.

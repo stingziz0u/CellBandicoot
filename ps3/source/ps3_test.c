@@ -19,6 +19,13 @@
  * Without the state file the test starts from the first run. When the list
  * is finished the state file is removed; quitting with the PS button also
  * ends the test (the next start begins again).
+ *
+ * The runs start no video at all: the RSX is only brought up for a screen
+ * that waits for START (the end, or an error). Patch 1 brought it up and
+ * down in every process and the console hung for good in the 38th spawn,
+ * with the new process never reaching main(); the teardown of the RSX just
+ * before sysProcessExitSpawn2 is the prime suspect. Each run also writes an
+ * "M" line (free memory, time) so a leak across spawns would show.
  */
 
 #include <stdio.h>
@@ -31,6 +38,7 @@
 #include <sys/process.h>
 #include <sysutil/sysutil.h>
 #include <lv2/systime.h>
+#include <ppu-lv2.h>
 
 #include "ps3_log.h"
 #include "ps3_video.h"
@@ -100,10 +108,15 @@ static void resultf(const char *fmt, ...)
     result(buf);
 }
 
-/* ---- screens ---- */
+/* ---- screens: the only time the RSX is brought up in test mode ---- */
 static void screen_until_start(const char *const *lines, int n)
 {
     int armed = 0;
+
+    if (PS3_Video_Init() < 0) {
+        ps3_log("[test] no video for the screen: quitting");
+        return;
+    }
 
     while (!PS3_ExitRequested()) {
         u16 b;
@@ -129,7 +142,7 @@ static void run_on_game_stack(void *arg)
 
 void PS3_Test_Step(void)
 {
-    static char l1[96], l2[96], l3[96], err[160];
+    static char l1[96], err[160];
     const char *lines[6];
     char desc[64];
     int n, i, running;
@@ -180,11 +193,6 @@ void PS3_Test_Step(void)
 
     s_cur = s_runs[i];
     C1_RunDesc(&s_cur, desc, sizeof(desc));
-    snprintf(l1, sizeof(l1), "Run %d of %d: %s", i + 1, n, desc);
-    snprintf(l2, sizeof(l2), "No picture: the game runs headless and writes");
-    snprintf(l3, sizeof(l3), "a checkpoint every %d frames to autotest_result.txt.", CHECK_EVERY);
-    lines[0] = l1; lines[1] = ""; lines[2] = l2; lines[3] = l3;
-    PS3_Video_TextScreen(TITLE, lines, 4, (i * 100) / n);
 
     /* below 2 GB, like the host test: the game keeps addresses in 32 bits */
     stack = malloc(GAME_STACK);
@@ -195,8 +203,13 @@ void PS3_Test_Step(void)
     resultf("RUN %s", desc);
     t0 = sysGetSystemTime();
     ps3_call_on_stack(run_on_game_stack, NULL, (char *)stack + GAME_STACK);
-    ps3_logf("[test] run %d: %d frames in %.1f s", i + 1, s_frames_run,
-             (double)(sysGetSystemTime() - t0) / 1000000.0);
+    {
+        struct { u32 total; u32 avail; } mem = { 0, 0 };
+        double secs = (double)(sysGetSystemTime() - t0) / 1000000.0;
+        lv2syscall1(352, (u64)(unsigned long)&mem);
+        ps3_logf("[test] run %d: %d frames in %.1f s", i + 1, s_frames_run, secs);
+        resultf("M run %d free %u KB of %u KB, %.1f s", i, mem.avail / 1024, mem.total / 1024, secs);
+    }
 
     if (PS3_ExitRequested()) {
         resultf("ABORTED at run %d (Quit Game)", i);
@@ -217,9 +230,11 @@ void PS3_Test_Step(void)
         return;
     }
     ps3_log("[test] next run in a fresh process (RELOAD.SELF)");
-    PS3_Video_Shutdown();
+    PS3_Video_Shutdown();                /* not up in a run: nothing to do */
     PS3_Pad_Shutdown();
+    sysUtilUnregisterCallback(0);
     ps3_log_shutdown();
+    usleep(100000);
     sysProcessExitSpawn2(RELOAD_SELF, NULL, NULL, NULL, 0, 1001, SYS_PROCESS_SPAWN_STACK_SIZE_1M);
     /* only reached if the spawn failed: the next start goes on from here */
     exit(0);
