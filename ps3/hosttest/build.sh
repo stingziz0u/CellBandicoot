@@ -25,12 +25,13 @@ fi
 F="-std=gnu11 -fplan9-extensions -fsigned-char -fwrapv -ffp-contract=off -fno-strict-aliasing -g -O1 -w"
 F="$F -DC1_HOSTTEST -I$ROOT/src -I$ROOT/ps3/source/game"
 cd "$ROOT/src"
-for f in *.c pc/math.c pc/gfx/soft.c pc/gfx/tex.c; do
+for f in *.c pc/math.c pc/gfx/soft.c pc/gfx/tex.c pc/sound/util.c; do
   n=$(echo $f | tr / _); D=; [ $f = main.c ] && D=-Dmain=c1_main
   $CC $F $D -c $f -o "$O/${n%.c}.o"
 done
 $CC $F -c "$ROOT/ps3/source/game/c1_glue.c" -o "$O/c1_glue.o"
 $CC $F -c "$ROOT/ps3/source/game/c1_play.c" -o "$O/c1_play.o"
+$CC $F -c "$ROOT/ps3/source/game/c1_sound.c" -o "$O/c1_sound.o"
 # plain C helpers and the host platform: Linux libc headers
 $HOSTCC -O1 -g -I"$ROOT/ps3/source/game" -c "$ROOT/ps3/source/game/c1_support.c" -o "$O/c1_support.o"
 $HOSTCC -O1 -g -I"$ROOT/ps3/source/game" -c "$HT/host_main.c" -o "$O/host_main.o"

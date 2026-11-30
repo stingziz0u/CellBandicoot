@@ -33,9 +33,15 @@ typedef struct {
   union {
     uint8_t status;
     struct {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+      uint8_t has_status:1;  /* big-endian: bitfields start at the high bit */
+      uint8_t type:3;
+      uint8_t chan:4;
+#else
       uint8_t chan:4;
       uint8_t type:3;
       uint8_t has_status:1;
+#endif
     };
   };
   uint8_t data[];

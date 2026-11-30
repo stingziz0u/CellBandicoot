@@ -52,7 +52,7 @@ LD := ppu-gcc
 
 # Goes up by one with every patch; first line of the log, VERSION.TXT and
 # the header of autotest_result.txt.
-PATCHLEVEL := 5
+PATCHLEVEL := 6
 VERSION    := 0.2
 OUT_PKG    := cellbandicoot-$(VERSION).pkg
 
@@ -71,7 +71,7 @@ PLAT_CFLAGS += -Isource $(LIBPSL1GHT_INC)
 # breaks their resolution at link time.
 PLAT_CFLAGS_VIDEO := $(filter-out -O2,$(PLAT_CFLAGS)) -O1 -fno-inline
 
-PLAT_SRCS := main.c ps3_log.c ps3_pad.c ps3_video.c ps3_rsx.c ps3_test.c game/c1_support.c
+PLAT_SRCS := main.c ps3_log.c ps3_pad.c ps3_video.c ps3_rsx.c ps3_audio.c ps3_test.c game/c1_support.c
 PLAT_OBJS := $(PLAT_SRCS:%.c=$(OBJ)/plat/%.o) $(OBJ)/plat/ps3_stack.o
 
 #----------------------------------------------------------------------------
@@ -90,15 +90,15 @@ GAME_CFLAGS := -O1 -std=gnu11 -mcpu=cell -mminimal-toc -fplan9-extensions -fsign
 GAME_CFLAGS += -ffp-contract=off -fno-strict-aliasing -MMD -MP
 GAME_CFLAGS += -D__PS3__ -I$(ROOT)/src -Isource/game
 
-GAME_SRCS := $(notdir $(wildcard $(ROOT)/src/*.c)) pc/math.c pc/gfx/soft.c pc/gfx/tex.c
-GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o $(OBJ)/game/c1_play.o
+GAME_SRCS := $(notdir $(wildcard $(ROOT)/src/*.c)) pc/math.c pc/gfx/soft.c pc/gfx/tex.c pc/sound/util.c
+GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o $(OBJ)/game/c1_play.o $(OBJ)/game/c1_sound.o
 
 OBJS := $(PLAT_OBJS) $(GAME_OBJS)
 
 # -lrt and -llv2 are MANDATORY: without them the binary links with no errors,
 # the PKG installs, and opening it gives a black screen and back to the XMB
 # without ever reaching main().
-LIBS := gcm_sys rsx sysutil io rt lv2 m
+LIBS := gcm_sys rsx sysutil io audio rt lv2 m
 
 .PHONY: all clean check-toolchain getlog pkgdirs
 
@@ -143,6 +143,11 @@ $(OBJ)/game/c1_glue.o: source/game/c1_glue.c
 $(OBJ)/game/c1_play.o: source/game/c1_play.c
 	@mkdir -p $(dir $@)
 	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
+
+# tsf.h and tml.h (MIT, third party) come in with it: their warnings off.
+$(OBJ)/game/c1_sound.o: source/game/c1_sound.c source/game/tsf.h source/game/tml.h
+	@mkdir -p $(dir $@)
+	$(CC) $(GAME_CFLAGS) -w -c $< -o $@
 
 # --wrap=NSInit: demo runs enter the level as from the main menu (c1_glue.c).
 $(TARGET).elf: $(OBJS)

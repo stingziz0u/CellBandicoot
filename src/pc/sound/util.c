@@ -80,12 +80,17 @@ size_t ADPCMToPCM16(uint8_t *adpcm, size_t size, uint8_t *pcm, int *loop) {
   return size;
 }
 
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+/* the MIDI file is big-endian: nothing to swap */
+#define SwapEndian(d,f) (d)
+#else
 #define MB(d,i) ((d)&(255<<((i)*8)))
 #define SB(d,a,b) ((MB(d,a)<<(b*8))|(MB(d,a+b)>>(b*8)))
 #define SwapEndian(d,f) \
 (sizeof(f)==2?SB(d,0,1): \
  sizeof(f)==4?(SB(d,0,3)|SB(d,1,1)): \
  d)
+#endif
 
 #define SeqNext(s,t,d) Next(s,t,d)
 #define MidNext(m,t,d) Next(m,t,d)
@@ -204,6 +209,91 @@ Sf2Next(s,t,d)
 Sf2NextCk(s,c,n); \
 c->ckSize = setnc((char*)s,a); \
 s += c->ckSize
+
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+/*
+ * Big-endian (PS3): the VAB comes from the disc little-endian, the SF2 must
+ * be little-endian (TinySoundFont reads it as a file), the MIDI big-endian.
+ * VabToNative turns the fields VabToSf2 reads into native order (MidiGetVab
+ * calls it once per bank); VabToSf2 writes the SF2 natively and Sf2ToLE
+ * then turns the whole bank into the file layout.
+ */
+static void swap16(uint8_t *p) { uint8_t t = p[0]; p[0] = p[1]; p[1] = t; }
+static void swap32(uint8_t *p) { uint8_t t = p[0]; p[0] = p[3]; p[3] = t; t = p[1]; p[1] = p[2]; p[2] = t; }
+
+void VabToNative(uint8_t *vab) {
+  VabA *va;
+  VabB *vb;
+  uint8_t *p;
+  int i, j;
+
+  va = (VabA*)vab;
+  p = (uint8_t*)&va->hdr;
+  swap32(p+4); swap32(p+8); swap32(p+12);          /* ver, id, fsize */
+  swap16(p+16); swap16(p+18); swap16(p+20); swap16(p+22); /* reserved0, ps, ts, vs */
+  swap32(p+28);
+  for (i=0;i<128;i++) {
+    p = (uint8_t*)&va->atrs[i];
+    swap16(p+6); swap32(p+8); swap32(p+12);        /* attr, reserved1, reserved2 */
+  }
+  for (i=0;i<va->hdr.ps;i++) {
+    for (j=0;j<16;j++) {
+      p = (uint8_t*)&va->vagatrs[i][j];
+      swap16(p+16); swap16(p+18);                  /* adsr1, adsr2 */
+      swap16(p+20); swap16(p+22);                  /* prog, vag */
+      swap16(p+24); swap16(p+26); swap16(p+28); swap16(p+30);
+    }
+  }
+  vb = (VabB*)&va->vagatrs[va->hdr.ps];
+  p = (uint8_t*)vb;
+  for (i=0;i<256;i++) swap16(p+i*2);               /* unk, wave_sizes[255] */
+}
+
+static void Sf2ChunksToLE(uint8_t *p, uint8_t *end) {
+  uint32_t size, i, oper;
+  uint8_t *d;
+
+  while (p + 8 <= end) {
+    size = *(uint32_t*)(p+4);
+    d = p + 8;
+    if (!memcmp(p, "RIFF", 4) || !memcmp(p, "LIST", 4))
+      Sf2ChunksToLE(d + 4, d + size);
+    else if (!memcmp(p, "phdr", 4)) {
+      for (i=0;i+38<=size;i+=38) {
+        swap16(d+i+20); swap16(d+i+22); swap16(d+i+24);
+        swap32(d+i+26); swap32(d+i+30); swap32(d+i+34);
+      }
+    }
+    else if (!memcmp(p, "inst", 4)) {
+      for (i=0;i+22<=size;i+=22) swap16(d+i+20);
+    }
+    else if (!memcmp(p, "shdr", 4)) {
+      for (i=0;i+46<=size;i+=46) {
+        swap32(d+i+20); swap32(d+i+24); swap32(d+i+28); swap32(d+i+32); swap32(d+i+36);
+        swap16(d+i+42); swap16(d+i+44);
+      }
+    }
+    else if (!memcmp(p, "pgen", 4) || !memcmp(p, "igen", 4)) {
+      for (i=0;i+4<=size;i+=4) {
+        oper = *(uint16_t*)(d+i);
+        swap16(d+i);
+        if (oper != keyRange && oper != velRange) /* those two are a pair of bytes */
+          swap16(d+i+2);
+      }
+    }
+    else if (memcmp(p, "isng", 4) && memcmp(p, "INAM", 4)) {
+      /* ifil, smpl, pbag, pmod, ibag, imod: all 16-bit */
+      for (i=0;i+2<=size;i+=2) swap16(d+i);
+    }
+    swap32(p+4);
+    p = d + size + (size & 1);
+  }
+}
+
+static void Sf2ToLE(uint8_t *sf2, size_t size) {
+  Sf2ChunksToLE(sf2, sf2 + size);
+}
+#endif
 
 #define VabNext(v,t,d) Next(v,t,d)
 
@@ -446,5 +536,8 @@ size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
   ck1->ckSize = (sf2 - (uint8_t*)ck1) - 8;
   ck0->ckSize = (sf2 - (uint8_t*)ck0) - 8;
   size = ck0->ckSize + 8;  
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  Sf2ToLE((uint8_t*)ck0, size);
+#endif
   return size;
 }

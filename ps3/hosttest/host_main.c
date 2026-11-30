@@ -30,6 +30,8 @@ int C1_FrameHook(int frame, int frames) { (void)frame; (void)frames; return 0; }
 unsigned long long C1_TimeUs(void) { return 0; }
 void C1_SleepUs(unsigned us) { (void)us; }
 unsigned C1_PadRead(void) { return 0; }
+void C1_AudioLock(void) { }
+void C1_AudioUnlock(void) { }
 int  PS3_Rsx_Init(void) { return 0; }
 void PS3_Rsx_Shutdown(void) { }
 void PS3_Rsx_BeginFrame(void) { }

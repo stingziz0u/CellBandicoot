@@ -271,6 +271,52 @@ static void HashObj(gool_object *o, int *n, uint32_t *h, int depth)
         HashObj(c, n, h, depth + 1);
 }
 
+/* ---- sound: c1_sound.c. The test hashes what the sound code is given
+ * and makes (exactly: the SoundFont and MIDI built from the disc, the
+ * decoded samples, the effects mix); the music synthesizer's output is
+ * floating point through libm and is compared apart (hosttest AUDIO_DUMP). */
+static uint32_t snd_hash = 2166136261u;
+
+void C1_TestHash(uint32_t tag, const void *data, size_t bytes)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    size_t i;
+
+    if (s_play) return;
+    snd_hash = H(snd_hash, tag);
+    snd_hash = H(snd_hash, (uint32_t)bytes);
+    for (i = 0; i < bytes; i++) snd_hash = (snd_hash ^ p[i]) * 16777619u;
+}
+
+void C1_TestHash16(uint32_t tag, const int16_t *data, size_t count)
+{
+    size_t i;
+
+    if (s_play) return;
+    snd_hash = H(snd_hash, tag);
+    snd_hash = H(snd_hash, (uint32_t)count);
+    for (i = 0; i < count; i++) snd_hash = H(snd_hash, (uint16_t)data[i]);   /* values: endian neutral */
+}
+
+static void TestAudioFrame(void)
+{
+    static int16_t pcm[C1_AUDIO_RATE / 30 * 2];
+    int frames = C1_AUDIO_RATE / 30, i, music = 0;
+#ifdef C1_HOSTTEST
+    static FILE *dump;
+    char *e = getenv("AUDIO_DUMP");
+    if (e && !dump) dump = fopen(e, "wb");
+    music = dump != NULL;
+#endif
+    C1_AudioLock();
+    C1_AudioMix(pcm, frames, music);
+    C1_AudioUnlock();
+#ifdef C1_HOSTTEST
+    if (dump) fwrite(pcm, 2, frames * 2, dump);   /* native int16 */
+#endif
+    for (i = 0; i < frames * 2; i++) snd_hash = H(snd_hash, (uint16_t)pcm[i]);
+}
+
 void GLUpdate(void)
 {
     char line[160];
@@ -326,6 +372,8 @@ void GLUpdate(void)
     run_hash = H(run_hash, no);    run_hash = H(run_hash, ho);
     run_hash = H(run_hash, tex_n); run_hash = H(run_hash, tex_hash);
     run_hash = H(run_hash, pbak_state);
+    TestAudioFrame();
+    run_hash = H(run_hash, snd_hash);
     ResetPrims();
     if (fade_counter != 0) {                      /* brightness */
         step = fade_step;
@@ -388,31 +436,6 @@ uint32_t SwPadRead(int idx)
     return b << 16;
 }
 
-/* ---- pc/sound: silent for now ---- */
-void SwAudioInit(void) { }
-void SwAudioKill(void) { }
-void SwSetMVol(uint32_t v) { (void)v; }
-void SwLoadSample(int i, uint8_t *d, size_t s) { (void)i; (void)d; (void)s; }
-void SwUnloadSample(int i) { (void)i; }
-void SwNoteOn(int i) { (void)i; }
-void SwNoteOff(int i) { (void)i; }
-void SwVoiceSetVolume(int i, uint32_t l, uint32_t r) { (void)i; (void)l; (void)r; }
-void SwVoiceSetPitch(int i, uint32_t p) { (void)i; (void)p; }
-void SwGetAllKeysStatus(uint8_t *s) { memset(s, 0, 24); }
-void SwVoiceSetCallback(int i, svoice_callback_t c) { (void)i; (void)c; }
-void SwVoiceSetGain(int i, float g) { (void)i; (void)g; }
-void SwMidiInit(void) { }
-void SwMidiKill(void) { }
-int16_t SwSepOpen(uint8_t *s, int v, int c) { (void)s; (void)v; (void)c; return 0; }
-void SwSepClose(void) { }
-void SwSepSetVol(int a, int b, uint32_t c, uint32_t d) { (void)a; (void)b; (void)c; (void)d; }
-void SwSepPlay(int a, int b, int c, int d) { (void)a; (void)b; (void)c; (void)d; }
-void SwSepStop(int a, int b) { (void)a; (void)b; }
-void SwSepPause(int a, int b) { (void)a; (void)b; }
-void SwSepReplay(int a, int b) { (void)a; (void)b; }
-void SwSepSetCrescendo(int a, int b, uint32_t c, int d) { (void)a; (void)b; (void)c; (void)d; }
-void SwSepSetDecrescendo(int a, int b, uint32_t c, int d) { (void)a; (void)b; (void)c; (void)d; }
-void SwMidiProcess(int c, float a[2], float f, int l, int16_t *d) { (void)c; (void)a; (void)f; (void)l; (void)d; }
 
 /* ---- demo runs: enter the level as if coming from the main menu, which
  * makes LdatInit pick a playback demo (linked with --wrap=NSInit) ---- */

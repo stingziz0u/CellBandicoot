@@ -1,4 +1,7 @@
 #include "midi.h"
+#ifndef PSX
+#include "pc/sound/util.h"
+#endif
 #include "globals.h"
 #include "level.h"
 
@@ -212,6 +215,9 @@ static inline int MidiGetVab(entry *midi) {
     for (ii=0;ii<i_header->len;ii++)
       *(vd++) = *(vb++);
   }
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  VabToNative(vab); /* the bank header comes little-endian from the disc */
+#endif
   for (i=0;i<16;i++) {
     if (vabs[i]) { continue; }
     vabs[i] = vab;

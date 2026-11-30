@@ -39,10 +39,18 @@ typedef struct {
   uint8_t data[];
 } __attribute__((packed)) SMev;
 
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+/* big-endian: init_tempo (a 24-bit field) holds the 3 file bytes in order */
+#define set3b(d,v) \
+(d)[0]=((v)&0xFF0000)>>16; \
+(d)[1]=((v)&0xFF00)>>8; \
+(d)[2]=((v)&0xFF)
+#else
 #define set3b(d,v) \
 (d)[0]=((v)&0xFF); \
 (d)[1]=((v)&0xFF00)>>8; \
 (d)[2]=((v)&0xFF0000)>>16
+#endif
 
 static inline void set4c(char *dst, const char *src) {
   *((uint32_t*)dst) = *((uint32_t*)src);
@@ -146,6 +154,15 @@ typedef struct {
 typedef uint8_t VagBody;
 
 typedef struct {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  uint8_t predict:4;     /* big-endian: bitfields start at the high bit */
+  uint8_t factor:4;
+  uint8_t flags;
+  struct {
+    uint8_t adh:4;
+    uint8_t adl:4;
+  } data[14];
+#else
   uint8_t factor:4;
   uint8_t predict:4;
   uint8_t flags;
@@ -153,6 +170,7 @@ typedef struct {
     uint8_t adl:4;
     uint8_t adh:4;
   } data[14];
+#endif
 } VagLine;
 
 #endif /* _F_PSX_H_ */

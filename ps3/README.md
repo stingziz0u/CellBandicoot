@@ -3,8 +3,7 @@
 Crash Bandicoot (1996) for PS3 homebrew, built from the
 [wurlyfox/c1](https://github.com/wurlyfox/c1) decompilation with PSL1GHT.
 
-**Stage 1:** no picture or sound yet. The game runs headless and checks
-itself against the PC build of the same code.
+Picture (RSX, straight at 720p), sound and pad, at 30 fps.
 
 ## Build
 
@@ -49,5 +48,7 @@ To compare the console's results with the PC, use `hosttest/`:
 - **wurlyfox**, for the [c1](https://github.com/wurlyfox/c1) decompilation
   this port is built on.
 - **Mayo1970**, for the XMB icon.
+- **Bernhard Schelling**, for TinySoundFont and TinyMidiLoader (MIT), which
+  play the music.
 - Crash Bandicoot © Sony Interactive Entertainment. This is an unofficial
   fan project. No game data is included: you need your own disc.

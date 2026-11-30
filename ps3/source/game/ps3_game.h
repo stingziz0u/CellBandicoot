@@ -12,6 +12,8 @@
 #define PS3_GAME_H
 
 #include <stdio.h>
+#include <stdint.h>
+#include <stddef.h>
 
 /* One headless run of the game (stage 1 test mode). */
 typedef struct {
@@ -35,6 +37,15 @@ int C1_RunHeadless(const c1_run_t *run, c1_report_fn report, int every, int verb
 /* Runs the real game from the title screen (the platform has brought up the
  * video and the RSX backend, ps3_draw.h) until it is quit. */
 int C1_RunGame(void);
+
+/* ---- sound (game/c1_sound.c) ---- */
+#define C1_AUDIO_RATE 48000
+/* frames of stereo int16 at C1_AUDIO_RATE; with_music 0 leaves the music
+ * voice out. Call with C1_AudioLock held. */
+void C1_AudioMix(int16_t *out, int frames, int with_music);
+/* test mode: hash data the sound code builds (nothing in play mode) */
+void C1_TestHash(uint32_t tag, const void *data, size_t bytes);
+void C1_TestHash16(uint32_t tag, const int16_t *data, size_t count);   /* by value */
 
 /* ---- c1_support.c (plain C, shared) ---- */
 
@@ -67,5 +78,8 @@ void C1_SleepUs(unsigned us);
 /* The pad of player 1 as the PSX reads it (pc/pad.h bits: 0x40 cross,
  * 0x800 start, 0x1000 up...); the left stick works as the d-pad. */
 unsigned C1_PadRead(void);
+/* the lock between the game thread and the audio thread */
+void C1_AudioLock(void);
+void C1_AudioUnlock(void);
 
 #endif /* PS3_GAME_H */

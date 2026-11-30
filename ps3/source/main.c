@@ -2,8 +2,7 @@
  *
  * CellBandicoot -- Crash Bandicoot (wurlyfox/c1 decompilation) for PS3 homebrew.
  *
- * Stage 2: the game with picture and pad (no sound yet), straight at 720p
- * at 30 fps. With USRDIR/logs.txt and USRDIR/autotest.txt the game runs
+ * The game with picture, sound and pad, straight at 720p at 30 fps. With USRDIR/logs.txt and USRDIR/autotest.txt the game runs
  * headless instead and checks itself against the PC (ps3_test.c). Without
  * the game data a screen says what to copy.
  *
@@ -39,6 +38,7 @@
 #include "ps3_video.h"
 #include "ps3_pad.h"
 #include "ps3_test.h"
+#include "ps3_audio.h"
 #include "game/ps3_game.h"
 #include "game/ps3_draw.h"
 
@@ -101,6 +101,8 @@ static void play(void)
         return;
     }
     PS3_Rsx_SetFrameRate(30);
+    if (PS3_Audio_Init() < 0)
+        ps3_log("[8] WARNING: no sound");
     stack = malloc(GAME_STACK);
     if (!stack) { ps3_log("[8] FATAL: no memory for the game stack"); return; }
     ps3_logf("[8] game stack %p, starting the game", stack);
@@ -108,6 +110,7 @@ static void play(void)
     ps3_call_on_stack(game_on_stack, NULL, (char *)stack + GAME_STACK);
     s_playing = 0;
     ps3_log("[8] the game returned");
+    PS3_Audio_Shutdown();
 }
 
 static void sysutil_callback(u64 status, u64 param, void *userdata)
