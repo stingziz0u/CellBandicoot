@@ -676,7 +676,11 @@ gool_object *GoolObjectSpawn(entry *zone, int entity_idx) {
   is_main = entity->group == 3 && (entity->type == 0
              || (entity->id > 0 && entity->id < 5)
              || (entity->type == 0x2C && entity->subtype == 0)
-             || entity->type == 0x30);
+             || (entity->type == 0x30 && ns.ldat->lid != LID_TITLE));
+  /* CellBandicoot patch 7: on the title, type 0x30 is the Options screen,
+     four entities of group 3 (sound fx, music, stereo/mono, exit). As
+     'main' objects only the first spawned (one main object), the screen
+     came up empty and no input reached it. Elsewhere it stays as it was. */
   // if (!is_main) { return ERROR; }
   if (is_main && main_obj) /* trying to spawn the main obj (crash, etc.) but already spawned? */
     return (gool_object*)ERROR; /* return error */
@@ -2793,6 +2797,19 @@ void GoolOp2225unnamed(gool_object *obj, uint32_t instruction) {
     GoolObjectPush(obj, 0);
 }
 
+/* A link that is NULL. On the PlayStation a NULL object pointer reads (and
+ * writes) the start of RAM, so the game gets away with it: the Options
+ * menu's items read their interrupter's memory[1] one frame before they set
+ * it (GOOL code: the trans block runs before the code block that does
+ * GLBR -> interrupter). Here that segfaulted, back to the XMB (CellBandicoot
+ * patch 7). A NULL link reads a zeroed stand-in object instead. */
+static gool_object null_link;
+
+static gool_object *GoolMiscLink(gool_object *obj, int link_idx) {
+  gool_object *link = obj->links[link_idx];
+  return link ? link : &null_link;
+}
+
 static inline
 void GoolOpMisc(gool_object *obj, uint32_t instruction) {
   uint32_t sop1, *ptr;
@@ -2824,7 +2841,7 @@ void GoolOpMisc(gool_object *obj, uint32_t instruction) {
   case 6: { /* [euclidian or manhattan] distance from vec(src) to link(dst) */
     vec tmp[2];
     link_idx = (instruction >> 12) & 7;
-    link = obj->links[link_idx];
+    link = GoolMiscLink(obj, link_idx);
     if (sop1 == 6)
       src_trans = (vec*)ptr; // ?
     else
@@ -2848,7 +2865,7 @@ void GoolOpMisc(gool_object *obj, uint32_t instruction) {
     uint32_t ang_xz;
     int32_t lang_xz;
     link_idx = (instruction >> 12) & 7;
-    link = obj->links[link_idx];
+    link = GoolMiscLink(obj, link_idx);
     src_trans = &obj->trans;
     dst_trans = &link->trans;
     ang_xz = AngDistXZ(src_trans, dst_trans); /* angleXZ(src_trans, dst_trans); */
@@ -2860,7 +2877,7 @@ void GoolOpMisc(gool_object *obj, uint32_t instruction) {
   }
   case 2: { /* angle between vec and link vec */
     link_idx = (instruction >> 12) & 7;
-    link = obj->links[link_idx];
+    link = GoolMiscLink(obj, link_idx);
     src_trans = &link->trans;
     dst_trans = (vec*)ptr;
     if (obj->status_b & 0x200200)
@@ -2872,7 +2889,7 @@ void GoolOpMisc(gool_object *obj, uint32_t instruction) {
   case 3: { /* load link register */
     uint32_t reg_idx, data;
     link_idx = (instruction >> 12) & 7;
-    link = obj->links[link_idx];
+    link = GoolMiscLink(obj, link_idx);
     reg_idx = *(ptr) >> 8;
     data = link->regs[reg_idx];
     GoolObjectPush(obj, data);
@@ -2881,7 +2898,7 @@ void GoolOpMisc(gool_object *obj, uint32_t instruction) {
   case 4: { /* set link register */
     uint32_t reg_idx, data;
     link_idx = (instruction >> 12) & 7;
-    link = obj->links[link_idx];
+    link = GoolMiscLink(obj, link_idx);
     reg_idx = *(ptr) >> 8;
     data = GoolObjectPop(obj);
     link->regs[reg_idx] = data;
@@ -2933,7 +2950,7 @@ void GoolOpMisc(gool_object *obj, uint32_t instruction) {
       zone = cur_zone;
     if (ISSUCCESSCODE(zone)) {
       link_idx = (instruction >> 12) & 7;
-      link = obj->links[link_idx];
+      link = GoolMiscLink(obj, link_idx);
       link->zone = zone;
     }
     break;
@@ -3076,7 +3093,7 @@ void GoolOpMisc(gool_object *obj, uint32_t instruction) {
     case 8: {
       int32_t disty, distxz, atan;
       link_idx = (instruction >> 12) & 7;
-      link = obj->links[link_idx];
+      link = GoolMiscLink(obj, link_idx);
       src_trans = (vec*)ptr;
       dst_trans = &link->trans;
       disty  = dst_trans->y - src_trans->y;
@@ -3136,7 +3153,7 @@ void GoolOpMisc(gool_object *obj, uint32_t instruction) {
     pnt *test;
     int res;
     link_idx = (instruction >> 12) & 7;
-    link = obj->links[link_idx];
+    link = GoolMiscLink(obj, link_idx);
     bound.p1.x = link->trans.x + link->bound.p1.x;
     bound.p1.y = link->trans.y + link->bound.p1.y;
     bound.p1.z = link->trans.z + link->bound.p1.z;

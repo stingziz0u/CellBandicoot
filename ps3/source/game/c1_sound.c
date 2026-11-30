@@ -31,9 +31,7 @@
 #include "pc/sound/util.h"
 #include "pc/sound/formats/psx.h"
 
-#define TSF_IMPLEMENTATION
-#include "tsf.h"
-#define TML_IMPLEMENTATION
+#include "tsf.h"                       /* the implementations: c1_synth.c */
 #include "tml.h"
 
 #include "ps3_game.h"
@@ -114,42 +112,96 @@ static void SampleNext(sampler_t *sampler, int len, int16_t *data)
     for (; i < len; i++) { *(p++) = 0; *(p++) = 0; }
 }
 
-/* The game's audio: frames of stereo int16 at C1_AUDIO_RATE. with_music 0
- * leaves the music voice out (the test hashes the rest exactly; the
- * synthesizer's floating point may differ in the last bit between libms).
- * Called with C1_AudioLock held. */
-void C1_AudioMix(int16_t *out, int frames, int with_music)
+/* Sums the voices of len frames (len <= MIX_MAX): the sound effects into
+ * sfx, the music voice into music (NULL: left out; the test hashes the rest
+ * exactly, the synthesizer's floating point may differ in the last bit
+ * between libms). Called with C1_AudioLock held. */
+static void mix_voices(int32_t *sfx, int32_t *music, int len)
 {
-    static int32_t buf32[MIX_MAX * 2];
     static int16_t buf16[MIX_MAX * 2];
     svoice_t *v;
-    int i, j, len;
+    int32_t *dst;
+    int i, j;
+
+    memset(sfx, 0, len * 2 * sizeof(int32_t));
+    if (music) memset(music, 0, len * 2 * sizeof(int32_t));
+    for (i = 0; s_audio_up && i < 24; i++) {
+        v = &svoices[i];
+        if (!v->on) continue;
+        if (!v->callback) {
+            SampleNext(&v->sampler, len, buf16);
+            if (v->sampler.done) v->on = 0;
+            dst = sfx;
+        }
+        else {
+            float amp[2], freq;
+            if (!music) continue;
+            amp[0] = (float)((double)v->vol[0] / SVOICE_VOL_BASE);
+            amp[1] = (float)((double)v->vol[1] / SVOICE_VOL_BASE);
+            freq = (float)((double)v->pitch / SVOICE_PITCH_BASE);
+            v->callback(i, amp, freq, len, buf16);
+            dst = music;
+        }
+        for (j = 0; j < len * 2; j++)
+            dst[j] += (int32_t)(buf16[j] * v->gain);
+    }
+}
+
+/* The game's audio as upstream mixes it: frames of stereo int16 at
+ * C1_AUDIO_RATE, the voices' sum / 24 (what the test hashes). */
+void C1_AudioMix(int16_t *out, int frames, int with_music)
+{
+    static int32_t sfx[MIX_MAX * 2], music[MIX_MAX * 2];
+    int j, len;
 
     while (frames > 0) {
         len = frames > MIX_MAX ? MIX_MAX : frames;
-        memset(buf32, 0, len * 2 * sizeof(int32_t));
-        for (i = 0; s_audio_up && i < 24; i++) {
-            v = &svoices[i];
-            if (!v->on) continue;
-            if (!v->callback) {
-                SampleNext(&v->sampler, len, buf16);
-                if (v->sampler.done) v->on = 0;
-            }
-            else {
-                float amp[2], freq;
-                if (!with_music) continue;
-                amp[0] = (float)((double)v->vol[0] / SVOICE_VOL_BASE);
-                amp[1] = (float)((double)v->vol[1] / SVOICE_VOL_BASE);
-                freq = (float)((double)v->pitch / SVOICE_PITCH_BASE);
-                v->callback(i, amp, freq, len, buf16);
-            }
-            for (j = 0; j < len * 2; j++)
-                buf32[j] += (int32_t)(buf16[j] * v->gain);
-        }
-        for (j = 0; j < len * 2; j++) out[j] = (int16_t)(buf32[j] / 24);
+        mix_voices(sfx, with_music ? music : NULL, len);
+        for (j = 0; j < len * 2; j++)
+            out[j] = (int16_t)((sfx[j] + (with_music ? music[j] : 0)) / 24);
         out += len * 2;
         frames -= len;
     }
+}
+
+/* Above the knee the peaks bend smoothly towards full scale instead of
+ * clipping (a sound effect on top of the music). */
+static float soft_clip(float x)
+{
+    const float knee = 0.75f;
+    float a = x < 0 ? -x : x, t;
+
+    if (a <= knee) return x;
+    /* t / (1 + t): no libm here (src/math.h shadows <math.h>, c1_synth.c) */
+    t = (a - knee) / (1.0f - knee);
+    a = knee + (1.0f - knee) * (t / (1.0f + t));
+    return x < 0 ? -a : a;
+}
+
+/* The console's output: float32 stereo -1..1. Upstream's sum / 24 peaks
+ * near -24 dBFS; C1_OUTPUT_GAIN brings it up, music_gain and sfx_gain
+ * (0..1, Options) scale each part. Returns the block's peak, 0..1+. */
+float C1_AudioMixFloat(float *out, int frames, float music_gain, float sfx_gain)
+{
+    static int32_t sfx[MIX_MAX * 2], music[MIX_MAX * 2];
+    const float base = C1_OUTPUT_GAIN / (24.0f * 32768.0f);
+    const float gs = base * sfx_gain, gm = base * music_gain;
+    float peak = 0, x, a;
+    int j, len;
+
+    while (frames > 0) {
+        len = frames > MIX_MAX ? MIX_MAX : frames;
+        mix_voices(sfx, music, len);
+        for (j = 0; j < len * 2; j++) {
+            x = (float)sfx[j] * gs + (float)music[j] * gm;
+            a = x < 0 ? -x : x;
+            if (a > peak) peak = a;
+            out[j] = soft_clip(x);
+        }
+        out += len * 2;
+        frames -= len;
+    }
+    return peak;
 }
 
 static const svoice_t def_svoice = {

@@ -426,6 +426,29 @@ uint32_t SwPadRead(int idx)
     if (s_play) return idx == 0 ? C1_PadRead() << 16 : 0;
 
     /* pad 1 goes in the high half, as in pc/pad.c (PadUpdate shifts it down) */
+#ifdef C1_HOSTTEST
+    /* PADSCRIPT="frame:buttons,...": each press held 2 frames; buttons from
+     * X O S T U D L R s(tart) e(select) (menu walks, e.g. the Options) */
+    if (idx == 0 && getenv("PADSCRIPT")) {
+        const char *p = getenv("PADSCRIPT");
+        while (*p) {
+            int f = (int)strtol(p, (char **)&p, 10);
+            uint32_t m = 0;
+            if (*p == ':') p++;
+            for (; *p && *p != ','; p++)
+                switch (*p) {
+                case 'X': m |= PAD_CROSS; break;    case 'O': m |= PAD_CIRCLE; break;
+                case 'S': m |= PAD_SQUARE; break;   case 'T': m |= PAD_TRIANGLE; break;
+                case 'U': m |= PAD_UP; break;       case 'D': m |= PAD_DOWN; break;
+                case 'L': m |= PAD_LEFT; break;     case 'R': m |= PAD_RIGHT; break;
+                case 's': m |= PAD_START; break;    case 'e': m |= PAD_SELECT; break;
+                }
+            if (*p == ',') p++;
+            if (frame >= f && frame < f + 2) b |= m;
+        }
+        return b << 16;
+    }
+#endif
     if (idx != 0 || !input_mode || frame <= 60) return 0;
     if (input_mode > 0) return frame % input_mode < 2 ? PAD_CROSS << 16 : 0;
     /* walk forward, strafe now and then, jump and spin */

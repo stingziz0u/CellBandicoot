@@ -43,6 +43,11 @@ int C1_RunGame(void);
 /* frames of stereo int16 at C1_AUDIO_RATE; with_music 0 leaves the music
  * voice out. Call with C1_AudioLock held. */
 void C1_AudioMix(int16_t *out, int frames, int with_music);
+/* The console's output (float32 stereo -1..1): C1_OUTPUT_GAIN times
+ * upstream's mix, music and effects scaled apart (0..1), the peaks soft
+ * clipped. Returns the peak before the clipping. Call with C1_AudioLock held. */
+#define C1_OUTPUT_GAIN 12.0f
+float C1_AudioMixFloat(float *out, int frames, float music_gain, float sfx_gain);
 /* test mode: hash data the sound code builds (nothing in play mode) */
 void C1_TestHash(uint32_t tag, const void *data, size_t bytes);
 void C1_TestHash16(uint32_t tag, const int16_t *data, size_t count);   /* by value */

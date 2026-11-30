@@ -34,10 +34,9 @@
 
 #define LEAD_BLOCKS 4
 
-/* Upstream averages its 24 voices (sum / 24): the mix peaks near -30 dBFS.
- * The console's output is raised by this much, with clipping; the log
- * shows the peak every 10 s to tune it (an Options volume later). */
-#define OUTPUT_GAIN 4
+/* Upstream averages its 24 voices (sum / 24): the mix peaks near -24 dBFS.
+ * C1_AudioMixFloat raises it (C1_OUTPUT_GAIN, soft clipped); the log shows
+ * the peak every 10 s. The volumes: PS3_Audio_SetVolume (Options). */
 
 static u32 s_port;
 static audioPortConfig s_config;
@@ -47,9 +46,15 @@ static sys_ppu_thread_t s_thread;
 static volatile int s_running = 0;
 static int s_lock_ok = 0;
 static sys_mutex_t s_lock;
-static int16_t s_mix[AUDIO_BLOCK_SAMPLES * 2];
 static volatile unsigned long long s_blocks = 0;
-static int s_peak = 0;
+static float s_peak = 0;
+static volatile float s_music_vol = 1.0f, s_sfx_vol = 1.0f;
+
+void PS3_Audio_SetVolume(float music, float sfx)
+{
+    s_music_vol = music;
+    s_sfx_vol = sfx;
+}
 
 /* the game thread and the audio thread (game/ps3_game.h) */
 void C1_AudioLock(void)   { if (s_lock_ok) sysMutexLock(s_lock, 0); }
@@ -57,22 +62,16 @@ void C1_AudioUnlock(void) { if (s_lock_ok) sysMutexUnlock(s_lock); }
 
 static void fill_block(float *dst, int frames)
 {
-    int i;
+    float peak;
 
     C1_AudioLock();
-    C1_AudioMix(s_mix, frames, 1);
+    peak = C1_AudioMixFloat(dst, frames, s_music_vol, s_sfx_vol);
     C1_AudioUnlock();
-    for (i = 0; i < frames * 2; i++) {
-        int v = s_mix[i] * OUTPUT_GAIN;
-        if (v > 32767) v = 32767;
-        if (v < -32768) v = -32768;
-        dst[i] = (float)v * (1.0f / 32768.0f);
-        if (v < 0) v = -v;
-        if (v > s_peak) s_peak = v;
-    }
+    if (peak > s_peak) s_peak = peak;
     s_blocks++;
     if ((s_blocks % 1875) == 0) {              /* every 10 s */
-        ps3_logf("[audio] %llu blocks, peak %d of 32767 (gain x%d)", s_blocks, s_peak, OUTPUT_GAIN);
+        ps3_logf("[audio] %llu blocks, peak %d%% of full scale (gain x%d)",
+                 s_blocks, (int)(s_peak * 100.0f + 0.5f), (int)C1_OUTPUT_GAIN);
         s_peak = 0;
     }
 }

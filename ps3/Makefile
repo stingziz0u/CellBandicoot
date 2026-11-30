@@ -52,7 +52,7 @@ LD := ppu-gcc
 
 # Goes up by one with every patch; first line of the log, VERSION.TXT and
 # the header of autotest_result.txt.
-PATCHLEVEL := 6
+PATCHLEVEL := 7
 VERSION    := 0.2
 OUT_PKG    := cellbandicoot-$(VERSION).pkg
 
@@ -91,7 +91,7 @@ GAME_CFLAGS += -ffp-contract=off -fno-strict-aliasing -MMD -MP
 GAME_CFLAGS += -D__PS3__ -I$(ROOT)/src -Isource/game
 
 GAME_SRCS := $(notdir $(wildcard $(ROOT)/src/*.c)) pc/math.c pc/gfx/soft.c pc/gfx/tex.c pc/sound/util.c
-GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o $(OBJ)/game/c1_play.o $(OBJ)/game/c1_sound.o
+GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o $(OBJ)/game/c1_play.o $(OBJ)/game/c1_sound.o $(OBJ)/game/c1_synth.o
 
 OBJS := $(PLAT_OBJS) $(GAME_OBJS)
 
@@ -144,10 +144,17 @@ $(OBJ)/game/c1_play.o: source/game/c1_play.c
 	@mkdir -p $(dir $@)
 	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
 
-# tsf.h and tml.h (MIT, third party) come in with it: their warnings off.
 $(OBJ)/game/c1_sound.o: source/game/c1_sound.c source/game/tsf.h source/game/tml.h
 	@mkdir -p $(dir $@)
-	$(CC) $(GAME_CFLAGS) -w -c $< -o $@
+	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
+
+# tsf.h and tml.h (MIT, third party): without -I src, whose math.h would
+# shadow the C library's (c1_synth.c); -O2, it runs on the audio thread;
+# their warnings off.
+SYNTH_CFLAGS := -O2 -std=gnu11 -mcpu=cell -mminimal-toc -ffp-contract=off -MMD -MP -D__PS3__
+$(OBJ)/game/c1_synth.o: source/game/c1_synth.c source/game/tsf.h source/game/tml.h
+	@mkdir -p $(dir $@)
+	$(CC) $(SYNTH_CFLAGS) -w -c $< -o $@
 
 # --wrap=NSInit: demo runs enter the level as from the main menu (c1_glue.c).
 $(TARGET).elf: $(OBJS)

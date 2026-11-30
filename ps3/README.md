@@ -3,7 +3,8 @@
 Crash Bandicoot (1996) for PS3 homebrew, built from the
 [wurlyfox/c1](https://github.com/wurlyfox/c1) decompilation with PSL1GHT.
 
-Picture (RSX, straight at 720p), sound and pad, at 30 fps.
+Picture (RSX, straight at 720p), sound with music, pad and the game's own
+Options screen, at 30 fps.
 
 ## Build
 
