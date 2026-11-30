@@ -46,6 +46,7 @@ void PS3_Rsx_Shutdown(void);
 void PS3_Rsx_BeginFrame(void);
 void PS3_Rsx_EndFrame(void);
 void PS3_Rsx_SetFrameRate(int fps);          /* 30 or 60 */
+void PS3_Rsx_SetDisplay(int filter, int wide); /* Options: smooth textures, 16:9 stretch */
 
 /* Textures. Pixels are the game's: one uint32 per pixel, value
  * (a << 24) | (b << 16) | (g << 8) | r. Ids start at 1; 0 = failed. */

@@ -329,6 +329,9 @@ void GLUpdate(void)
     sky_color = next_sky_color;
     if (!paused && (cur_display_flags & 0x1000))
         draw_count++;
+#ifdef C1_HOSTTEST
+    { extern void C1_MenuTestLoad(void); char *m = getenv("MAPTEST"); if (m && frame == atoi(m)) C1_MenuTestLoad(); }
+#endif
     AudioUpdate();
     if (!s_play) ticks += 34;                     /* test: one frame of the fixed clock */
     te = GetTicksElapsed();
@@ -403,6 +406,7 @@ void GLUpdate(void)
         C1P_DrawRect(0, 0, 512, 12, 0, 0, 0);
         C1P_DrawRect(0, 228, 512, 12, 0, 0, 0);
         { const char *n = C1_Notice(); if (n) C1P_DrawText(4, 1, n, 255, 230, 64); }
+        C1_MenuFrame();                           /* Options, saves (c1_menu.c) */
         PS3_Rsx_EndFrame();
         ++frame;
         if (C1_FrameHook(frame, 0)) done = 1;

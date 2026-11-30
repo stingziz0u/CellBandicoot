@@ -137,6 +137,9 @@ void C1P_DrawOverlay(int brightness)
     static const int adj[16] = { 12, 25, 38, 51, 64, 77, 91, 105,
                                  120, 135, 151, 167, 185, 203, 225, 255 };
     if (!brightness) return;
+    /* 255 (title.c, while the next screen loads) is black: from the table it
+     * was 225/255, the previous screen showing through during the load */
+    if (brightness >= 255) { fill_rect(0, 0, 512, 240, 0, 0, 0, 255, C1_BLEND_NONE); return; }
     brightness = limit(brightness >> 4, 1, 16) - 1;
     fill_rect(0, 0, 512, 240, 0, 0, 0, adj[brightness], C1_BLEND_ALPHA);
 }
@@ -172,16 +175,15 @@ void C1P_DrawImage(dim2 *dim, uint8_t *buf, pnt2 *loc)
     PS3_Rsx_Image(dim->w, dim->h, (const uint32_t *)buf, x, y);
 }
 
-/* A line of text in the 8x16 font, each font pixel ~2x2 output pixels (the
- * 512x240 frame is 960x720 on screen), at x, y of the frame; one rectangle
- * per run of lit pixels. For the notices in the top black bar. */
-void C1P_DrawText(int x, int y, const char *str, int r, int g, int b)
+/* A line of text in the 8x16 font: each font pixel px x py frame pixels (the
+ * 512x240 frame is 960x720 on screen, 1.875 x 3), at x, y of the frame; one
+ * rectangle per run of lit pixels. The notices and CellBandicoot's menus. */
+void C1P_DrawTextScaled(float x, float y, const char *str, float px, float py, int r, int g, int b)
 {
-    static c1_dvert_t v[6 * 2048];
-    const float px = 2.0f / 1.875f, py = 2.0f / 3.0f;
+    static c1_dvert_t v[6 * 4096];
     int n = 0, c, gy, gx, run;
 
-    for (c = 0; str[c] && n + 6 * 8 * 16 <= 6 * 2048; c++) {
+    for (c = 0; str[c] && n + 6 * 8 * 16 <= 6 * 4096; c++) {
         unsigned char ch = (unsigned char)str[c];
         if (ch < 32 || ch > 126) ch = '?';
         for (gy = 0; gy < 16; gy++) {
@@ -192,8 +194,8 @@ void C1P_DrawText(int x, int y, const char *str, int r, int g, int b)
                 run = gx + 1;
                 if (!(bits & (0x80u >> gx))) continue;
                 while (run < 8 && (bits & (0x80u >> run))) run++;
-                x0 = (float)(x - 256) + (c * 8 + gx) * px;  x1 = (float)(x - 256) + (c * 8 + run) * px;
-                y0 = (float)(y - 120) + gy * py;            y1 = y0 + py;
+                x0 = (x - 256.0f) + (c * 8 + gx) * px;  x1 = (x - 256.0f) + (c * 8 + run) * px;
+                y0 = (y - 120.0f) + gy * py;            y1 = y0 + py;
                 for (k = 0; k < 6; k++) {
                     v[n + k].u = v[n + k].v = 0.0f;
                     v[n + k].r = (uint8_t)r; v[n + k].g = (uint8_t)g; v[n + k].b = (uint8_t)b; v[n + k].a = 255;
@@ -205,4 +207,15 @@ void C1P_DrawText(int x, int y, const char *str, int r, int g, int b)
         }
     }
     if (n) PS3_Rsx_Draw(v, n, 0, C1_BLEND_NONE, C1_SHADE_COLOR);
+}
+
+void C1P_DrawText(int x, int y, const char *str, int r, int g, int b)
+{
+    C1P_DrawTextScaled((float)x, (float)y, str, 2.0f / 1.875f, 2.0f / 3.0f, r, g, b);
+}
+
+/* A translucent rectangle (the menus' panels). */
+void C1P_DrawShade(int x, int y, int w, int h, int r, int g, int b, int a)
+{
+    fill_rect(x, y, w, h, r, g, b, a, C1_BLEND_ALPHA);
 }

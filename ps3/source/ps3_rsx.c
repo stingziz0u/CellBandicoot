@@ -93,10 +93,19 @@ static u32      s_frames = 0, s_draws = 0, s_verts = 0;
 
 /* ------------------------------------------------------------------ */
 
+static int s_filter = 0, s_wide = 0;     /* Options: smooth textures, 16:9 */
+
+void PS3_Rsx_SetDisplay(int filter, int wide)
+{
+    s_filter = filter;
+    s_wide = wide;
+    s_cur_valid = 0;                    /* the sampler again on the next draw */
+}
+
 static void set_area(u32 W, u32 H)
 {
     s_vh = H;
-    s_vw = (H * 4) / 3;
+    s_vw = s_wide ? W : (H * 4) / 3;
     if (s_vw > W) { s_vw = W; s_vh = (W * 3) / 4; }
     s_vx = (W - s_vw) / 2;
     s_vy = (H - s_vh) / 2;
@@ -337,7 +346,8 @@ static void apply_state(gcmContextData *ctx, rtex_t *tex, int blend)
         }
         rsxLoadTexture(ctx, 0, &tex->gt);
         rsxTextureControl(ctx, 0, GCM_TRUE, 0, 0, GCM_TEXTURE_MAX_ANISO_1);
-        rsxTextureFilter(ctx, 0, 0, GCM_TEXTURE_NEAREST, GCM_TEXTURE_NEAREST,
+        rsxTextureFilter(ctx, 0, 0, s_filter ? GCM_TEXTURE_LINEAR : GCM_TEXTURE_NEAREST,
+                         s_filter ? GCM_TEXTURE_LINEAR : GCM_TEXTURE_NEAREST,
                          GCM_TEXTURE_CONVOLUTION_QUINCUNX);
         rsxTextureWrapMode(ctx, 0, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE,
                            GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_UNSIGNED_REMAP_NORMAL,

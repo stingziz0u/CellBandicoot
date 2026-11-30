@@ -48,6 +48,25 @@ void C1_AudioMix(int16_t *out, int frames, int with_music);
  * clipped. Returns the peak before the clipping. Call with C1_AudioLock held. */
 #define C1_OUTPUT_GAIN 12.0f
 float C1_AudioMixFloat(float *out, int frames, float music_gain, float sfx_gain);
+/* CellBandicoot's Options (game/c1_menu.c keeps them in USRDIR/options.cfg) */
+typedef struct {
+    int music, sfx;          /* 0..10 */
+    int mono_sound;          /* the game's own stereo/mono */
+    int filter;              /* smooth (bilinear) textures */
+    int wide;                /* 16:9: the picture stretched to the whole screen */
+    int show_fps;
+    int stick;               /* the left stick moves Crash too */
+    int jump_circle;         /* jump on circle, spin on cross */
+} c1_options;
+/* the console's side of them: audio volumes, RSX, pad (main.c) */
+void C1_ApplyOptions(const c1_options *o);
+/* the menus (c1_menu.c): called by GLUpdate each play-mode frame, after the
+ * game's frame is drawn and before it is shown */
+void C1_MenuFrame(void);
+void C1_MenuInit(void);
+const char *C1_SaveDir(void);                /* USRDIR/saves */
+unsigned long long C1_LocalTime(void);       /* seconds since 1970, local time */
+
 /* the audio recording (USRDIR/audiodump.txt, R3): each effect's key on goes
  * in the recording's .txt (ps3_audio.c); not with C1_AudioLock held */
 void C1_AudioNote(int voice, unsigned pitch, int len, int loop_idx);

@@ -33,6 +33,7 @@
 #include <sys/process.h>
 #include <sys/memory.h>
 #include <sysutil/sysutil.h>
+#include <sys/systime.h>
 
 #include "ps3_log.h"
 #include "ps3_video.h"
@@ -108,15 +109,44 @@ void C1_SleepUs(unsigned us) { usleep(us); }
 
 /* The DualShock's buttons are the PSX's, bit for bit; the left stick works
  * as the d-pad (the game knows nothing of analog). */
+static int s_opt_stick = 1, s_opt_jump_circle = 0;
+
+void C1_ApplyOptions(const c1_options *o)
+{
+    PS3_Audio_SetVolume(o->music / 10.0f, o->sfx / 10.0f);
+    PS3_Rsx_SetDisplay(o->filter, o->wide);
+    s_opt_stick = o->stick;
+    s_opt_jump_circle = o->jump_circle;
+}
+
+const char *C1_SaveDir(void) { return PS3_USRDIR "/saves"; }
+
+/* the saves' date: the clock plus the console's time zone and summer time */
+unsigned long long C1_LocalTime(void)
+{
+    u64 sec = 0, nsec = 0;
+    s32 tz = 0, dst = 0;
+
+    sysGetCurrentTime(&sec, &nsec);
+    sysUtilGetSystemParamInt(SYSUTIL_SYSTEMPARAM_ID_TIMEZONE, &tz);
+    sysUtilGetSystemParamInt(SYSUTIL_SYSTEMPARAM_ID_SUMMERTIME, &dst);
+    return sec + (long long)tz * 60 + (dst ? 3600 : 0);
+}
+
 unsigned C1_PadRead(void)
 {
     unsigned b = PS3_Pad_Buttons();
     int lx = PS3_Pad_LeftX(), ly = PS3_Pad_LeftY();
 
-    if (lx < -64) b |= PAD_LEFT;
-    if (lx >  64) b |= PAD_RIGHT;
-    if (ly < -64) b |= PAD_UP;
-    if (ly >  64) b |= PAD_DOWN;
+    if (s_opt_stick) {
+        if (lx < -64) b |= PAD_LEFT;
+        if (lx >  64) b |= PAD_RIGHT;
+        if (ly < -64) b |= PAD_UP;
+        if (ly >  64) b |= PAD_DOWN;
+    }
+    if (s_opt_jump_circle && (b & (PAD_CROSS | PAD_CIRCLE)) != (PAD_CROSS | PAD_CIRCLE)
+        && (b & (PAD_CROSS | PAD_CIRCLE)))
+        b ^= PAD_CROSS | PAD_CIRCLE;                  /* swap them */
     return b;
 }
 

@@ -1745,6 +1745,10 @@ void GoolTextObjectTransform(gool_object *obj, gool_text *text, int terms_skip, 
   int32_t arg;
   int i, j, res, start;
 
+#ifndef PSX
+  { extern int c1_menu_hide_text; /* CellBandicoot: a menu over this screen */
+    if (c1_menu_hide_text) { return; } }
+#endif
   size = abs(obj->scale.x) / 27279; /* scale ignores flip */
 #ifdef PSX
   res = RGteCalcSpriteRotMatrix(

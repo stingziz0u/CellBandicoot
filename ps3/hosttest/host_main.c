@@ -15,6 +15,7 @@
  */
 
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -39,6 +40,10 @@ void PS3_Rsx_Shutdown(void) { }
 void PS3_Rsx_BeginFrame(void) { }
 void PS3_Rsx_EndFrame(void) { }
 void PS3_Rsx_SetFrameRate(int fps) { (void)fps; }
+void PS3_Rsx_SetDisplay(int filter, int wide) { (void)filter; (void)wide; }
+void C1_ApplyOptions(const c1_options *o) { (void)o; }
+const char *C1_SaveDir(void) { return "/tmp/c1saves"; }
+unsigned long long C1_LocalTime(void) { return (unsigned long long)time(NULL); }
 int  PS3_Rsx_TexCreate(int w, int h, const uint32_t *pix) { (void)w; (void)h; (void)pix; return 0; }
 void PS3_Rsx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix)
 { (void)id; (void)x; (void)y; (void)w; (void)h; (void)pix; }

@@ -31,6 +31,7 @@ for f in *.c pc/math.c pc/gfx/soft.c pc/gfx/tex.c pc/sound/util.c; do
 done
 $CC $F -c "$ROOT/ps3/source/game/c1_glue.c" -o "$O/c1_glue.o"
 $CC $F -c "$ROOT/ps3/source/game/c1_play.c" -o "$O/c1_play.o"
+$CC $F -c "$ROOT/ps3/source/game/c1_menu.c" -o "$O/c1_menu.o"
 $CC $F -c "$ROOT/ps3/source/game/c1_sound.c" -o "$O/c1_sound.o"
 # the synthesizer without -I src (its math.h shadows the C library's)
 $CC -std=gnu11 -O2 -g -w -ffp-contract=off -c "$ROOT/ps3/source/game/c1_synth.c" -o "$O/c1_synth.o"

@@ -45,14 +45,14 @@ ICON0     := $(CURDIR)/ICON0.PNG
 
 # Folders the PKG creates, empty: the user copies the S00000NN.NSD/.NSF files
 # of their own disc into streams/.
-PKG_DIRS  := USRDIR/streams
+PKG_DIRS  := USRDIR/streams USRDIR/saves
 
 CC := ppu-gcc
 LD := ppu-gcc
 
 # Goes up by one with every patch; first line of the log, VERSION.TXT and
 # the header of autotest_result.txt.
-PATCHLEVEL := 12
+PATCHLEVEL := 13
 VERSION    := 0.2
 OUT_PKG    := cellbandicoot-$(VERSION).pkg
 
@@ -91,7 +91,7 @@ GAME_CFLAGS += -ffp-contract=off -fno-strict-aliasing -MMD -MP
 GAME_CFLAGS += -D__PS3__ -I$(ROOT)/src -Isource/game
 
 GAME_SRCS := $(notdir $(wildcard $(ROOT)/src/*.c)) pc/math.c pc/gfx/soft.c pc/gfx/tex.c pc/sound/util.c
-GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o $(OBJ)/game/c1_play.o $(OBJ)/game/c1_sound.o $(OBJ)/game/c1_synth.o
+GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o $(OBJ)/game/c1_play.o $(OBJ)/game/c1_menu.o $(OBJ)/game/c1_sound.o $(OBJ)/game/c1_synth.o
 
 OBJS := $(PLAT_OBJS) $(GAME_OBJS)
 
@@ -141,6 +141,10 @@ $(OBJ)/game/c1_glue.o: source/game/c1_glue.c
 	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
 
 $(OBJ)/game/c1_play.o: source/game/c1_play.c
+	@mkdir -p $(dir $@)
+	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
+
+$(OBJ)/game/c1_menu.o: source/game/c1_menu.c
 	@mkdir -p $(dir $@)
 	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
 

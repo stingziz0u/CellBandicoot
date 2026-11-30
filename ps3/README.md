@@ -38,6 +38,22 @@ checkpoint is written to `USRDIR/autotest_result.txt`, and the log goes to
 - **Custom list:** write lines like `<lid in hex> <frames>
   idle|walk|tapN|demo` in `autotest.txt` (for example `09 3000 walk`).
 
+## Saves and Options
+
+The decompilation has no memory card, so CellBandicoot has its own saves:
+15 slots in `USRDIR/saves/` (`slot01.sav` ... `slot15.sav`).
+
+- **LOAD GAME** on the title lists the 15 slots; a slot goes to the island
+  map with its progress.
+- **OPTIONS** on the title, or **R1** while paused in a level or on the map:
+  - Display / Performance: smooth textures, 4:3 or 16:9 (stretched), frame
+    rate on screen;
+  - Audio: music and effects volume, stereo or mono;
+  - Controls: the left stick, jump on Cross or Circle;
+  - Save game (in a level or on the map): the progress into a slot.
+
+Options are kept in `USRDIR/options.cfg`.
+
 ## Audio recording
 
 With `USRDIR/audiodump.txt` (it can be empty), **R3** starts recording what
