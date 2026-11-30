@@ -48,6 +48,11 @@ void C1_AudioMix(int16_t *out, int frames, int with_music);
  * clipped. Returns the peak before the clipping. Call with C1_AudioLock held. */
 #define C1_OUTPUT_GAIN 12.0f
 float C1_AudioMixFloat(float *out, int frames, float music_gain, float sfx_gain);
+/* the audio recording (USRDIR/audiodump.txt, R3): each effect's key on goes
+ * in the recording's .txt (ps3_audio.c); not with C1_AudioLock held */
+void C1_AudioNote(int voice, unsigned pitch, int len, int loop_idx);
+/* a line for the top of the screen (the recording's notices), or NULL */
+const char *C1_Notice(void);
 /* test mode: hash data the sound code builds (nothing in play mode) */
 void C1_TestHash(uint32_t tag, const void *data, size_t bytes);
 void C1_TestHash16(uint32_t tag, const int16_t *data, size_t count);   /* by value */

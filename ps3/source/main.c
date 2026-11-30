@@ -58,10 +58,47 @@ const char *C1_DataDir(void) { return PS3_USRDIR "/"; }
 
 static int s_playing = 0;
 
+/* ---- the audio recording: USRDIR/audiodump.txt turns it on, R3 starts and
+ * stops it (as in ssb64-ps3); the notice shows in the top black bar ---- */
+static int s_rec_enabled = 0;
+static char s_notice[64];
+static int s_notice_frames = 0;         /* > 0: the notice still shows */
+
+static void notice(const char *text, int frames)
+{
+    snprintf(s_notice, sizeof(s_notice), "%s", text);
+    s_notice_frames = frames;
+}
+
+const char *C1_Notice(void)
+{
+    if (PS3_Audio_Recording()) {        /* for as long as it records */
+        unsigned t = PS3_Audio_RecSeconds();
+        snprintf(s_notice, sizeof(s_notice), "Audio recording  %u:%02u", t / 60, t % 60);
+        return s_notice;
+    }
+    return s_notice_frames > 0 ? s_notice : NULL;
+}
+
+static void recording_frame(void)
+{
+    if (s_notice_frames > 0) s_notice_frames--;
+    if (!s_rec_enabled) return;
+    if (PS3_Audio_RecFull() && !PS3_Audio_Recording()) {          /* the buffer filled up */
+        notice(PS3_Audio_RecStop() == 0 ? "Finished this audio record (full)" : "Audio record: cannot write", 120);
+        return;
+    }
+    if (!PS3_Pad_Pressed(PAD_R3)) return;
+    if (PS3_Audio_Recording())
+        notice(PS3_Audio_RecStop() == 0 ? "Finished this audio record" : "Audio record: cannot write", 120);
+    else if (PS3_Audio_RecStart() < 0)
+        notice("Audio record: no memory", 120);
+}
+
 int C1_FrameHook(int frame, int frames)
 {
     sysUtilCheckCallback();          /* without pumping the queue the event never arrives */
-    if (s_playing) PS3_Pad_Frame();
+    if (s_playing) { PS3_Pad_Frame(); recording_frame(); }
     else PS3_Test_Progress(frame, frames);
     return s_exit_requested;
 }
@@ -103,6 +140,8 @@ static void play(void)
     PS3_Rsx_SetFrameRate(30);
     if (PS3_Audio_Init() < 0)
         ps3_log("[8] WARNING: no sound");
+    s_rec_enabled = ps3_file_exists(PS3_USRDIR "/audiodump.txt");
+    if (s_rec_enabled) ps3_log("[8] audiodump.txt: R3 records the sound");
     stack = malloc(GAME_STACK);
     if (!stack) { ps3_log("[8] FATAL: no memory for the game stack"); return; }
     ps3_logf("[8] game stack %p, starting the game", stack);
@@ -110,6 +149,7 @@ static void play(void)
     ps3_call_on_stack(game_on_stack, NULL, (char *)stack + GAME_STACK);
     s_playing = 0;
     ps3_log("[8] the game returned");
+    if (PS3_Audio_Recording() || PS3_Audio_RecFull()) PS3_Audio_RecStop();   /* quit while recording */
     PS3_Audio_Shutdown();
 }
 

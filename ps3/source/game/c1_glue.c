@@ -59,6 +59,7 @@ extern void CoreLoop(lid_t lid);
 void C1P_DrawOT(void);
 void C1P_DrawRect(int x, int y, int w, int h, int r, int g, int b);
 void C1P_DrawOverlay(int brightness);
+void C1P_DrawText(int x, int y, const char *str, int r, int g, int b);
 void C1P_Clear(void);
 void C1P_DrawImage(dim2 *dim, uint8_t *buf, pnt2 *loc);
 
@@ -396,6 +397,7 @@ void GLUpdate(void)
         /* the draw area of the original is 216 lines: 12 black at each end */
         C1P_DrawRect(0, 0, 512, 12, 0, 0, 0);
         C1P_DrawRect(0, 228, 512, 12, 0, 0, 0);
+        { const char *n = C1_Notice(); if (n) C1P_DrawText(4, 1, n, 255, 230, 64); }
         PS3_Rsx_EndFrame();
         ++frame;
         if (C1_FrameHook(frame, 0)) done = 1;

@@ -32,6 +32,7 @@
 #include "globals.h"
 
 #include "ps3_draw.h"
+#include "../ps3_font.h"
 
 extern gl_context context;
 extern entry *cur_zone;
@@ -169,4 +170,39 @@ void C1P_DrawImage(dim2 *dim, uint8_t *buf, pnt2 *loc)
     int y = loc ? loc->y : -(int)dim->h / 2;
 
     PS3_Rsx_Image(dim->w, dim->h, (const uint32_t *)buf, x, y);
+}
+
+/* A line of text in the 8x16 font, each font pixel ~2x2 output pixels (the
+ * 512x240 frame is 960x720 on screen), at x, y of the frame; one rectangle
+ * per run of lit pixels. For the notices in the top black bar. */
+void C1P_DrawText(int x, int y, const char *str, int r, int g, int b)
+{
+    static c1_dvert_t v[6 * 2048];
+    const float px = 2.0f / 1.875f, py = 2.0f / 3.0f;
+    int n = 0, c, gy, gx, run;
+
+    for (c = 0; str[c] && n + 6 * 8 * 16 <= 6 * 2048; c++) {
+        unsigned char ch = (unsigned char)str[c];
+        if (ch < 32 || ch > 126) ch = '?';
+        for (gy = 0; gy < 16; gy++) {
+            unsigned bits = ps3_font8x16[ch - 32][gy];
+            for (gx = 0; gx < 8; gx = run) {
+                float x0, y0, x1, y1;
+                int k;
+                run = gx + 1;
+                if (!(bits & (0x80u >> gx))) continue;
+                while (run < 8 && (bits & (0x80u >> run))) run++;
+                x0 = (float)(x - 256) + (c * 8 + gx) * px;  x1 = (float)(x - 256) + (c * 8 + run) * px;
+                y0 = (float)(y - 120) + gy * py;            y1 = y0 + py;
+                for (k = 0; k < 6; k++) {
+                    v[n + k].u = v[n + k].v = 0.0f;
+                    v[n + k].r = (uint8_t)r; v[n + k].g = (uint8_t)g; v[n + k].b = (uint8_t)b; v[n + k].a = 255;
+                }
+                v[n].x = x0; v[n].y = y0;   v[n+1].x = x1; v[n+1].y = y0;   v[n+2].x = x1; v[n+2].y = y1;
+                v[n+3].x = x1; v[n+3].y = y1; v[n+4].x = x0; v[n+4].y = y1; v[n+5].x = x0; v[n+5].y = y0;
+                n += 6;
+            }
+        }
+    }
+    if (n) PS3_Rsx_Draw(v, n, 0, C1_BLEND_NONE, C1_SHADE_COLOR);
 }

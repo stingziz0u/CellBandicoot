@@ -38,6 +38,14 @@ checkpoint is written to `USRDIR/autotest_result.txt`, and the log goes to
 - **Custom list:** write lines like `<lid in hex> <frames>
   idle|walk|tapN|demo` in `autotest.txt` (for example `09 3000 walk`).
 
+## Audio recording
+
+With `USRDIR/audiodump.txt` (it can be empty), **R3** starts recording what
+the console plays ("Audio recording" shows in the top bar, with the time) and
+**R3** again stops it ("Finished this audio record"). Each recording is
+`USRDIR/audiodump_NNN.wav` (48 kHz stereo, up to 2 minutes) plus
+`audiodump_NNN.txt`, the time, pitch and length of every sound effect.
+
 To compare the console's results with the PC, use `hosttest/`:
 
 ```

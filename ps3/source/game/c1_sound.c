@@ -298,6 +298,8 @@ void SwNoteOn(int voice_idx)
     v->sampler.amp[1] = (double)v->vol[1] / SVOICE_VOL_BASE;
     v->sampler.freq = step_of(v->pitch);
     C1_AudioUnlock();
+    C1_AudioNote(voice_idx, (unsigned)v->pitch, v->sampler.sample ? v->sampler.sample->len : 0,
+                 v->sampler.sample ? v->sampler.sample->loop_idx : 0);
 }
 
 void SwNoteOff(int voice_idx)
