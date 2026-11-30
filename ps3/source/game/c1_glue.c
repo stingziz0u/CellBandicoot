@@ -23,6 +23,8 @@
 
 #include "common.h"
 #include "ns.h"
+#include "math.h"
+#include "pad.h"
 #include "gool.h"
 #include "gfx.h"
 #include "formats/zdat.h"
@@ -47,6 +49,8 @@ extern rgb8 sky_color, next_sky_color;
 extern gool_handle handles[8];
 extern gool_object *objects;
 extern int draw_count;
+extern eid_t insts[8];
+extern page_struct texture_pages[16];
 extern entry *cur_zone;
 extern pbak_frame *cur_pbak_frame;
 extern void CoreLoop(lid_t lid);
@@ -113,11 +117,24 @@ static void TexSub(int id, rect2 r, uint8_t *b)
 }
 
 /* ---- pc/init.c, pc/time.c ---- */
+/* pc/init.c init(), without SDL: the two joypads (without PadInit the game
+ * reads no pad at all), the clock, the textures (GLInit), the random seed
+ * and the empty instrument and texture page slots. */
 int init(void)
 {
+    int i;
+
+    PadInit(2);
+    SetTicksElapsed(0);
     /* 4096 is the RSX's largest texture and the height of tex.c's shared
      * atlas (2048x4096): both modes take the shared atlas path. */
     TexturesInit(TexCreate, TexDelete, TexSub, s_play ? 4096 : 16384);
+    sranda2();
+    for (i = 1; i < 4; i++)
+        insts[i] = EID_NONE;
+    for (i = 0; i < 16; i++)
+        texture_pages[i].eid = EID_NONE;
+    ns.draw_skip_counter = 0;
     return SUCCESS;
 }
 int _kill(void) { return SUCCESS; }

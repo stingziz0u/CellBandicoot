@@ -115,6 +115,7 @@ static void SwapEntry(uint8_t *e) {
     p = it[2];
     count = R32(it[0] + 16); /* vert count */
     for (i=0;i<count;i++,p+=8) NSSwap16(p+4, 2);
+    if (n > 3) Run16(it[3], it[4]);   /* poly id list (GfxAnimMapPaths) */
     break;
   case 4: /* slst */
     for (i=0;i<n;i++) Run16(it[i], it[i+1]);
