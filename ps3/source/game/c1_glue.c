@@ -60,6 +60,7 @@ extern void CoreLoop(lid_t lid);
 
 /* c1_play.c */
 void C1P_DrawOT(void);
+void C1P_FrameDrawn(void);
 void C1P_DrawRect(int x, int y, int w, int h, int r, int g, int b);
 void C1P_DrawOverlay(int brightness);
 void C1P_DrawText(int x, int y, const char *str, int r, int g, int b);
@@ -340,18 +341,23 @@ static void DrawTick(void)
     hq.draw_count += TickMult();
     draw_count = (int)hq.draw_count;
 }
+/* the fades: at 60 fps half a step per frame, exactly (gl.c's 30.5 / 60
+ * overshot 0 and the fade went on back and forth, then stayed black) */
 static int FadeStep(void)
 {
     int step;
-    hq.fade_rem += fade_step * TickMult();
+    if (!ext_config.fps_mode) { hq.fade_rem = 0; return fade_step; }
+    hq.fade_rem += fade_step * 0.5;
     step = (int)hq.fade_rem;
     hq.fade_rem -= step;
     return step;
 }
+static int Fps60(void) { return ext_config.fps_mode != 0; }
 #else
 static ticks_t WaitTime(void) { return 34; }
 static void DrawTick(void) { draw_count++; }
 static int FadeStep(void) { return fade_step; }
+static int Fps60(void) { return 0; }
 #endif
 
 /* 60 fps: the Options (play), FPS60=1 (hosttest); not in the demos */
@@ -456,10 +462,15 @@ void GLUpdate(void)
         run_hash = H(run_hash, snd_hash);
     }
     ResetPrims();
+#ifdef C1_HOSTTEST
+    if (getenv("FADELOG") && fade_counter) printf("FADE f %d counter %d step %d\n", frame, fade_counter, fade_step);
+#endif
+    if (s_play) C1_MenuUnderlay();                /* a title menu coming or going */
     if (fade_counter != 0) {                      /* brightness */
         step = FadeStep();
         if (fade_counter < -2) {
             fade_counter += step;
+            if (Fps60() && fade_counter > 0) fade_counter = 0;    /* never past it */
             GLDrawOverlay(fade_counter + 256);
             if (fade_counter == 0 && !(cur_display_flags & 0x200000))
                 fade_counter = -2;
@@ -470,6 +481,7 @@ void GLUpdate(void)
         }
         else {
             fade_counter -= step;
+            if (Fps60() && fade_counter < 0) fade_counter = 0;
             GLDrawOverlay(fade_counter);
         }
     }
@@ -478,6 +490,7 @@ void GLUpdate(void)
         C1P_DrawRect(0, 0, 512, 12, 0, 0, 0);
         C1P_DrawRect(0, 228, 512, 12, 0, 0, 0);
         { const char *n = C1_Notice(); if (n) C1P_DrawText(4, 1, n, 255, 230, 64); }
+        C1P_FrameDrawn();
         C1_MenuFrame();                           /* Options, saves (c1_menu.c) */
         PS3_Rsx_EndFrame();
         ++frame;

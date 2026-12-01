@@ -70,6 +70,8 @@ void C1_ApplyOptions(const c1_options *o);
 /* the menus (c1_menu.c): called by GLUpdate each play-mode frame, after the
  * game's frame is drawn and before it is shown */
 void C1_MenuFrame(void);
+/* a title menu's panel while the screen under it fades (before the fade) */
+void C1_MenuUnderlay(void);
 void C1_MenuInit(void);
 const char *C1_SaveDir(void);                /* USRDIR/saves */
 unsigned long long C1_LocalTime(void);       /* seconds since 1970, local time */

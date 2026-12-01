@@ -23,6 +23,8 @@
  * Compiled with the game's headers.
  */
 
+#include <string.h>
+
 #include "common.h"
 #include "ns.h"
 #include "gfx.h"
@@ -170,12 +172,41 @@ void C1P_Clear(void)
 }
 
 /* GLDrawImage: centred when loc is NULL. */
+/* The images of this frame (the title's backgrounds) are kept, so that a
+ * menu over the frame can draw it again (C1P_DrawFrozen): the game does not
+ * run while it is up, and its images are not in the ordering table. */
+#define KEEP_IMAGES 4
+typedef struct { int w, h, x, y; const uint32_t *pix; } kept_img_t;
+static kept_img_t s_img_now[KEEP_IMAGES], s_img_last[KEEP_IMAGES];
+static int s_img_now_n = 0, s_img_last_n = 0;
+
 void C1P_DrawImage(dim2 *dim, uint8_t *buf, pnt2 *loc)
 {
     int x = loc ? loc->x : -(int)dim->w / 2;
     int y = loc ? loc->y : -(int)dim->h / 2;
 
     PS3_Rsx_Image(dim->w, dim->h, (const uint32_t *)buf, x, y);
+    if (s_img_now_n < KEEP_IMAGES) {
+        kept_img_t *k = &s_img_now[s_img_now_n++];
+        k->w = dim->w; k->h = dim->h; k->x = x; k->y = y; k->pix = (const uint32_t *)buf;
+    }
+}
+
+/* GLUpdate, once the frame's images and ordering table are drawn */
+void C1P_FrameDrawn(void)
+{
+    memcpy(s_img_last, s_img_now, sizeof(s_img_now));
+    s_img_last_n = s_img_now_n;
+    s_img_now_n = 0;
+}
+
+/* the last frame again: its images, then its ordering table */
+void C1P_DrawFrozen(void)
+{
+    int i;
+    for (i = 0; i < s_img_last_n; i++)
+        PS3_Rsx_Image(s_img_last[i].w, s_img_last[i].h, s_img_last[i].pix, s_img_last[i].x, s_img_last[i].y);
+    C1P_DrawOT();
 }
 
 /* A line of text in the 8x16 font: each font pixel px x py frame pixels (the

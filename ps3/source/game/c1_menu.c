@@ -42,6 +42,7 @@ extern int paused;
 extern ns_struct ns;
 
 void C1P_DrawOT(void);
+void C1P_DrawFrozen(void);
 void C1P_DrawRect(int x, int y, int w, int h, int r, int g, int b);
 void C1P_DrawShade(int x, int y, int w, int h, int r, int g, int b, int a);
 void C1P_DrawTextScaled(float x, float y, const char *str, float px, float py, int r, int g, int b);
@@ -304,14 +305,22 @@ static float text_width(const char *s)
 }
 
 enum { ST_TITLE, ST_SEL, ST_NORM, ST_DIM, ST_HINT, ST_WARN };
-/* the game's font: 128 = its own colours; ours: the colours themselves */
-static const unsigned char k_game_col[][3] = { {128,128,128}, {170,170,150}, {120,120,120}, {80,80,80}, {100,100,100}, {170,110,90} };
+/* the game's font: its letters are white, the vertex colour tints them
+ * (128 = as they are): the title screens' gold and orange; ours: the
+ * colours themselves */
+static const unsigned char k_game_col[][3] = { {128,108,24}, {128,128,72}, {128,72,12}, {72,44,14}, {104,92,70}, {128,40,24} };
 static const unsigned char k_own_col[][3]  = { {255,200,40}, {255,230,80}, {220,200,170}, {220,200,120}, {170,150,120}, {255,120,80} };
+
+/* the first frame of each menu screen: what it draws, in the log (with
+ * logs.txt), to compare with the screen */
+static int s_diag = 0;
 
 static void text(int x, int y, const char *s, int st)
 {
     float cx = (float)x;
     int r = k_game_col[st][0], g = k_game_col[st][1], b = k_game_col[st][2];
+    const char *s0 = s;
+    int n_drawn = 0, n_chars = 0, last_tex = -1;
 
     if (!game_font()) {
         C1P_DrawTextScaled((float)x, (float)y, s, FONT_PX, FONT_PY, k_own_col[st][0], k_own_col[st][1], k_own_col[st][2]);
@@ -324,13 +333,20 @@ static void text(int x, int y, const char *s, int st)
         float adv;
         int has = C1_FontGlyph(s_font, c, &info, &w);
         adv = w > 0 ? GLYPH_H * w / (float)s_font_w : GLYPH_H * 0.6f;
+        n_chars++;
         if (has) {
             texid = TextureLoad(&info, &uv);
-            if (texid > 0)
+            last_tex = texid;
+            if (texid > 0) {
                 C1P_DrawGlyph(cx, (float)y, cx + GLYPH_H, (float)y + GLYPH_H, texid, uv, r, g, b);
+                n_drawn++;
+            }
         }
         cx += adv;
     }
+    if (s_diag)
+        C1_Log("[menu] text \"%s\" at %d,%d to %d: %d of %d letters drawn, texid %d, colour %d,%d,%d",
+               s0, x, y, (int)cx, n_drawn, n_chars, last_tex, r, g, b);
 }
 
 static void text_center(int y, const char *s, int st)
@@ -338,12 +354,22 @@ static void text_center(int y, const char *s, int st)
     text(256 - (int)(text_width(s) / 2), y, s, st);
 }
 
-/* the frozen game frame, dimmed, with a panel */
-static void backdrop(int first)
+/* the panel over the screen: dimmed, a dark box */
+static void panel(void)
 {
-    if (!first) C1P_DrawOT();
     C1P_DrawShade(0, 12, 512, 216, 0, 0, 0, 150);
     C1P_DrawShade(40, 22, 432, 196, 24, 12, 4, 170);
+}
+
+/* set by C1_MenuUnderlay: this frame has the panel already */
+static int s_underlay_drawn = 0;
+
+/* the frozen game frame (its images too: the title's backgrounds), dimmed,
+ * with the panel. The first frame is the game's own, drawn already. */
+static void backdrop(int first)
+{
+    if (!first) C1P_DrawFrozen();
+    if (!(first && s_underlay_drawn)) panel();
 }
 
 static void bars_and_show(void)
@@ -351,6 +377,7 @@ static void bars_and_show(void)
     C1P_DrawRect(0, 0, 512, 12, 0, 0, 0);
     C1P_DrawRect(0, 228, 512, 12, 0, 0, 0);
     PS3_Rsx_EndFrame();
+    s_diag = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -388,31 +415,43 @@ static unsigned menu_frame(void)
     return edge;
 }
 
-static int run_items(const char *title_text, item_t *items, int n, int *first)
+static int s_last_cur = 0;        /* where the cursor was as a menu closed */
+
+static void draw_items(const char *title_text, const item_t *items, int n, int cur)
 {
-    int cur = 0, i, y;
+    int i, y;
     char line[96];
 
+    text_center(30, title_text, ST_TITLE);
+    for (i = 0, y = 56; i < n; i++, y += LINE_H) {
+        int sel = i == cur;
+        line[0] = 0;
+        if (items[i].value) {
+            if (items[i].names)
+                snprintf(line, sizeof(line), "%s", items[i].names[*items[i].value]);
+            else
+                snprintf(line, sizeof(line), "%d / 10", *items[i].value);
+        }
+        if (sel) text(60, y, ">", ST_SEL);
+        text(72, y, items[i].label, sel ? ST_SEL : ST_NORM);
+        if (line[0]) text(300, y, line, sel ? ST_SEL : ST_NORM);
+    }
+    text_center(204, "X CHOOSE  O BACK  LEFT/RIGHT CHANGE", ST_HINT);
+}
+
+static int run_items(const char *title_text, item_t *items, int n, int *first)
+{
+    int cur = 0;
+
+    s_diag = 1;
+    C1_Log("[menu] %s", title_text);
     for (;;) {
         unsigned e;
         backdrop(*first);
         *first = 0;
-        text_center(30, title_text, ST_TITLE);
-        for (i = 0, y = 56; i < n; i++, y += LINE_H) {
-            int sel = i == cur;
-            line[0] = 0;
-            if (items[i].value) {
-                if (items[i].names)
-                    snprintf(line, sizeof(line), "%s", items[i].names[*items[i].value]);
-                else
-                    snprintf(line, sizeof(line), "%d / 10", *items[i].value);
-            }
-            if (sel) text(60, y, ">", ST_SEL);
-            text(72, y, items[i].label, sel ? ST_SEL : ST_NORM);
-            if (line[0]) text(300, y, line, sel ? ST_SEL : ST_NORM);
-        }
-        text_center(204, "X CHOOSE  O BACK  LEFT/RIGHT CHANGE", ST_HINT);
+        draw_items(title_text, items, n, cur);
         bars_and_show();
+        s_last_cur = cur;
 
         e = menu_frame();
         if (s_quit) return ACT_BACK;
@@ -431,43 +470,51 @@ static int run_items(const char *title_text, item_t *items, int n, int *first)
     }
 }
 
+static void draw_slots(int saving, int cur, int confirm)
+{
+    int i, y;
+    char line[96], when[32];
+
+    text_center(26, saving ? "SAVE GAME" : "LOAD GAME", ST_TITLE);
+    for (i = 0, y = 40; i < SLOTS; i++, y += 11) {
+        char num[8];
+        int sel = i == cur;
+        int st = sel ? ST_SEL : (s_slots[i].used ? ST_NORM : ST_DIM);
+        snprintf(num, sizeof(num), "%02d", i + 1);
+        if (sel) text(52, y, ">", ST_SEL);
+        text(64, y, num, st);
+        if (s_slots[i].used) {
+            fmt_time(s_slots[i].s.time, when, sizeof(when));
+            snprintf(line, sizeof(line), "%u%%", (unsigned)s_slots[i].s.sv_percent_complete);
+            text(96, y, line, st);
+            snprintf(line, sizeof(line), "GEMS %u  KEYS %u", (unsigned)s_slots[i].s.sv_gem_count, (unsigned)s_slots[i].s.sv_key_count);
+            text(150, y, line, st);
+            text(300, y, when, st);
+        }
+        else
+            text(96, y, "EMPTY", st);
+    }
+    if (confirm >= 0)
+        text_center(210, "OVERWRITE THIS SLOT?  X YES  O NO", ST_WARN);
+    else
+        text_center(210, saving ? "X SAVE HERE  O BACK" : "X LOAD  O BACK", ST_HINT);
+}
+
 /* the 15 slots: saving (1) or loading (0); the slot chosen, or -1 */
 static int run_slots(int saving, int *first)
 {
-    int cur = 0, i, y, confirm = -1;
-    char line[96], when[32];
+    int cur = 0, confirm = -1;
 
     slots_scan();
+    s_diag = 1;
+    C1_Log("[menu] %s", saving ? "SAVE GAME" : "LOAD GAME");
     for (;;) {
         unsigned e;
         backdrop(*first);
         *first = 0;
-        text_center(26, saving ? "SAVE GAME" : "LOAD GAME", ST_TITLE);
-        for (i = 0, y = 40; i < SLOTS; i++, y += 11) {
-            int sel = i == cur;
-            {
-                char num[8];
-                int st = sel ? ST_SEL : (s_slots[i].used ? ST_NORM : ST_DIM);
-                snprintf(num, sizeof(num), "%02d", i + 1);
-                if (sel) text(52, y, ">", ST_SEL);
-                text(64, y, num, st);
-                if (s_slots[i].used) {
-                    fmt_time(s_slots[i].s.time, when, sizeof(when));
-                    snprintf(line, sizeof(line), "%u%%", (unsigned)s_slots[i].s.sv_percent_complete);
-                    text(96, y, line, st);
-                    snprintf(line, sizeof(line), "GEMS %u  KEYS %u", (unsigned)s_slots[i].s.sv_gem_count, (unsigned)s_slots[i].s.sv_key_count);
-                    text(150, y, line, st);
-                    text(300, y, when, st);
-                }
-                else
-                    text(96, y, "EMPTY", st);
-            }
-        }
-        if (confirm >= 0)
-            text_center(210, "OVERWRITE THIS SLOT?  X YES  O NO", ST_WARN);
-        else
-            text_center(210, saving ? "X SAVE HERE  O BACK" : "X LOAD  O BACK", ST_HINT);
+        draw_slots(saving, cur, confirm);
         bars_and_show();
+        s_last_cur = cur;
 
         e = menu_frame();
         if (s_quit) return -1;
@@ -502,17 +549,22 @@ static void message(const char *msg, int *first)
 }
 
 /* Options; in_game adds Save game. Returns 1 if a slot was loaded. */
-static int run_options(int in_game, int *first)
+static int options_top(item_t *top, int in_game)
 {
-    item_t top[6];
-    int n = 0, act;
-
+    int n = 0;
     top[n++] = (item_t){ "Display / Performance", NULL, 0, 0, NULL, ACT_DISPLAY };
     top[n++] = (item_t){ "Audio", NULL, 0, 0, NULL, ACT_AUDIO };
     top[n++] = (item_t){ "Controls", NULL, 0, 0, NULL, ACT_CONTROLS };
     if (in_game) top[n++] = (item_t){ "Save game", NULL, 0, 0, NULL, ACT_SAVE };
     else         top[n++] = (item_t){ "Load game", NULL, 0, 0, NULL, ACT_LOAD };
     top[n++] = (item_t){ "Back", NULL, 0, 0, NULL, ACT_BACK };
+    return n;
+}
+
+static int run_options(int in_game, int *first)
+{
+    item_t top[6];
+    int n = options_top(top, in_game), act;
 
     for (;;) {
         act = run_items("OPTIONS", top, n, first);
@@ -563,6 +615,40 @@ static int run_options(int in_game, int *first)
 
 enum { PEND_NONE, PEND_OPTIONS, PEND_LOAD };
 static int s_pending = PEND_NONE;
+static int s_leaving = PEND_NONE;   /* closed; its panel until the screen goes */
+
+static int at_title_screen14(void)
+{
+    return title && ns.ldat && ns.ldat->lid == LID_TITLE && title->state == 14;
+}
+
+/* a title menu as it stands, without the pad: on the screen's fade in
+ * (the cursor at the top) and fade out (where it was) */
+static void draw_static(int kind, int cur)
+{
+    panel();
+    if (kind == PEND_LOAD)
+        draw_slots(0, cur, -1);
+    else {
+        item_t top[6];
+        int n = options_top(top, 0);
+        draw_items("OPTIONS", top, n, cur < n ? cur : 0);
+    }
+}
+
+void C1_MenuUnderlay(void)
+{
+    s_underlay_drawn = 0;
+    if (!s_inited) return;
+    if (!at_title_screen14()) { s_leaving = PEND_NONE; return; }
+    if (s_pending == PEND_OPTIONS || s_pending == PEND_LOAD)
+        draw_static(s_pending, 0);
+    else if (s_leaving)
+        draw_static(s_leaving, s_last_cur);
+    else
+        return;
+    s_underlay_drawn = 1;
+}
 static int s_load_done = 0;          /* this visit to the screen is handled */
 static unsigned s_game_prev;
 static unsigned long long s_fps_t0;
@@ -591,7 +677,9 @@ static void modal_begin(void)
 
 static void modal_end(void)
 {
-    C1P_DrawOT();                   /* the frame GLUpdate goes on to show */
+    C1P_DrawFrozen();               /* the frame GLUpdate goes on to show */
+    C1P_DrawRect(0, 0, 512, 12, 0, 0, 0);
+    C1P_DrawRect(0, 228, 512, 12, 0, 0, 0);
     s_game_prev = C1_PadRead();
 }
 
@@ -608,12 +696,14 @@ void C1_MenuFrame(void)
     if (at_title) {
         /* LOAD GAME: the load/password screen in mode 4 (PASSWORD: 3); the
          * mode is set by then, not always at the request */
-        if (title->state != 14) s_load_done = 0;
-        else if (!s_pending && !s_load_done && globals.dword_80061890 == 4)
+        if (title->state != 14) { s_load_done = 0; s_leaving = PEND_NONE; }
+        else if (!s_pending && !s_load_done && globals.dword_80061890 == 4) {
             s_pending = PEND_LOAD;
-        c1_menu_hide_text = s_pending != PEND_NONE && title->state == 14;
+            slots_scan();                       /* for its panel on the fade in */
+        }
+        c1_menu_hide_text = (s_pending != PEND_NONE || s_leaving != PEND_NONE) && title->state == 14;
         if (s_pending && title->state == 14 && title->transition_state == 3) {
-            int loaded;
+            int loaded, kind = s_pending;
             modal_begin();
             if (s_pending == PEND_LOAD) {
                 int slot = run_slots(0, &first);
@@ -626,7 +716,9 @@ void C1_MenuFrame(void)
             s_load_done = 1;
             C1_Log("[menu] title menu closed: %s", loaded ? "slot loaded, to the map" : "back to the main menu");
             title_state = loaded ? 15 : 5;        /* the island map, or the main menu */
+            s_leaving = kind;
             modal_end();
+            draw_static(s_leaving, s_last_cur);   /* this frame too: then the underlay */
         }
     }
     else {
