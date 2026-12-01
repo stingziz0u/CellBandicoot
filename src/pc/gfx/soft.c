@@ -842,19 +842,164 @@ static inline wgeo_vertex *SwWorldVertex(vert_id vert_id) {
   return vert;
 }
 
-/* CellBandicoot: polygons of the zone that the sorted list leaves out, at
-   the edges of the view. The lists were made for the PSX's 4:3 view at the
+/* CellBandicoot: polygons that the zone's sorted list leaves out, at the
+   edges of the view. The lists were made for the PSX's 4:3 view at the
    camera path's points: at 16:9 the sides had holes, and at 60 fps (the
-   camera between two points) polygons came and went at the edges. Set by
-   GLUpdate (c1_glue.c) from the Options; off: as on the PSX. */
+   camera between two points) polygons came and went at the edges. Taken
+   from the zone's own worlds and from its neighbors' worlds (those already
+   in memory: nothing is loaded for them), only where they show at the
+   edges, always behind the list's polygons (in the slots before the list's
+   farthest, by their own depth). Set by GLUpdate (c1_glue.c) from the
+   Options; off: as on the PSX. */
 int c1_world_fill = 0;
 int c1_view_half_w = 256;            /* 256 at 4:3, 342 at 16:9 */
 #define FILL_EDGE 24                 /* frame pixels: the band at the 4:3 edges */
-#define FILL_MAX 16384
-#define FILL_MAX_DRAWN 6000
+#define FILL_MAX_DRAWN 8000
 static uint16_t fill_mark[8][4096];
 static uint16_t fill_gen = 0;
-static poly_id fill_ids[FILL_MAX];
+static sw_transform_struct fill_params;
+
+/* an entry already in memory, or 0 (nothing is loaded) */
+static entry *SwResident(void *ref_p) {
+  entry_ref *ref = (entry_ref*)ref_p;
+  nsd_pte *pte;
+
+  pte = ref->is_eid ? NSProbe(ref->eid) : ref->pte;
+  if (!pte || ISERRORCODE(pte) || (pte->pgid & 1)) { return 0; }
+  return pte->entry;
+}
+
+/* one polygon of params->worlds[world_idx] into the ordering table.
+   extra == 0: a polygon of the list, in the PSX's way (each one in front
+   of the ones before). extra == 1: a fill polygon: only if it shows at the
+   edges and its texture is there, in slot 0..slots-1 by its depth.
+   returns 1 if it went into the table. */
+static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
+  void *ot, int32_t far, int anim_counter, void * P32 *prims_tail,
+  sw_shader_t pre_shader, sw_shader_t post_shader, int *min_z_idx,
+  int extra, int slots) {
+  zone_world *world;
+  vert_id vert_id;
+  wgeo_polygon *poly;
+  wgeo_vertex *verts, *vert, *poly_verts[3];
+  wgeo_texinfo *texinfos, *wgeo_info;
+  texinfo info;
+  eid_t *tpags, tpag;
+  vec u_verts[3], r_verts[3];
+  rgb8 colors[3];
+  /* only first 3 are used; kept from one polygon to the next, as in the
+     loop this came from (an untextured polygon keeps the last uvs) */
+  static fvec uvs[4];
+  poly3i *prim, *next;
+  int32_t z_sum, xmin, xmax, ymin, ymax;
+  int texid, z_idx, ii, res, info_idx;
+
+  world = &params->worlds[world_idx];
+  verts = world->vertices;
+  texinfos = world->texinfos;
+  tpags = world->header->tpags;
+  poly = &world->polygons[poly_idx];
+  poly_verts[0] = &verts[poly->a_idx];
+  poly_verts[1] = &verts[poly->b_idx];
+  poly_verts[2] = &verts[poly->c_idx];
+  res = 0;
+  for (ii=0;ii<3;ii++) {
+    vert = poly_verts[ii];
+    u_verts[ii].x = (int16_t)(vert->x*8);
+    u_verts[ii].y = (int16_t)(vert->y*8);
+    u_verts[ii].z = (int16_t)((vert->z8+(vert->z2<<8)+(vert->z3<<10))*8);
+    colors[ii].r = vert->r;
+    colors[ii].g = vert->g;
+    colors[ii].b = vert->b;
+    if (pre_shader) {
+      vert_id.world_idx = world_idx;
+      vert_id.poly_idx = poly_idx;
+      vert_id.vert_idx = ii;
+      pre_shader(vert_id, &u_verts[ii], &colors[ii], params);
+    }
+#ifdef CFLAGS_EXTENSIONS
+    if (ext_config.enable_hwpersp) {
+      SwRotTrans(&u_verts[ii], &r_verts[ii], &world->trans, &params->m_rot);
+      res = 1;
+    }
+    else
+#endif
+    res = SwRotTransPers(&u_verts[ii], &r_verts[ii], &world->trans, &params->m_rot,
+      &params->screen, params->screen_proj);
+    if (!res) { break; }
+    if (post_shader) {
+      vert_id.world_idx = world_idx;
+      vert_id.poly_idx = poly_idx;
+      vert_id.vert_idx = ii;
+      post_shader(vert_id, &r_verts[ii], &colors[ii], params);
+    }
+  }
+  if (!res) { return 0; }
+  if (extra) {
+    xmin = xmax = r_verts[0].x; ymin = ymax = r_verts[0].y;
+    for (ii=1;ii<3;ii++) {
+      xmin = min(xmin, r_verts[ii].x); xmax = max(xmax, r_verts[ii].x);
+      ymin = min(ymin, r_verts[ii].y); ymax = max(ymax, r_verts[ii].y);
+    }
+    if (xmax < -c1_view_half_w || xmin > c1_view_half_w || ymax < -120 || ymin > 120)
+      return 0;
+    if (xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
+      && ymin > -120+FILL_EDGE && ymax < 120-FILL_EDGE)
+      return 0;
+  }
+  info_idx = poly->tinf_idx;
+  tpag = tpags[poly->tpag_idx];
+  wgeo_info = (wgeo_texinfo*)(&((uint32_t*)texinfos)[info_idx]);
+  info.colinfo = wgeo_info->colinfo; /* convert to generic texinfo */
+  if (info.type == 1) {
+     NSSwap32(&wgeo_info->rgninfos[0], 1);
+     if (poly->anim_mask) {
+       info_idx = anim_counter >> poly->anim_period;
+       info_idx = (poly->anim_phase+info_idx) & ((poly->anim_mask<<1)|1);
+       NSSwap32(&wgeo_info->rgninfos[info_idx], 1);
+       info.rgninfo = wgeo_info->rgninfos[info_idx];
+     }
+     else
+       info.rgninfo = wgeo_info->rgninfo;
+     info.tpage = tpag;
+     texid = TextureLoad(&info, &uvs);
+     if (extra && texid <= 0) { return 0; } /* its texture page is not in */
+  }
+  else { texid = -1; }
+  prim = (poly3i*)*prims_tail;
+  for (ii=0;ii<3;ii++) {
+    prim->verts[ii] = r_verts[ii];
+    prim->colors[ii] = Rgb8ToA32(colors[ii]);
+    prim->uvs[ii] = uvs[ii];
+  }
+  prim->texid = texid;
+  prim->flags = info.semi_trans;
+#ifdef CFLAGS_EXTENSIONS
+  if (ext_config.enable_hwpersp && world->header->is_backdrop) {
+    prim->flags |= PRIM_FLAG_BACKDROP;
+    z_sum = 0x10000;
+  }
+  else
+#endif
+  z_sum = prim->verts[0].z+prim->verts[1].z+prim->verts[2].z;
+  z_idx = far - (z_sum/32);
+  z_idx = limit(z_idx, 0, 0x7FF);
+  if (extra) /* behind all the list's: its slots 0..slots-1, by its depth */
+    z_idx = slots > 0 ? (z_idx * slots) / 0x800 : 0;
+#ifdef CFLAGS_EXTENSIONS
+  else if (ext_config.enable_hwpersp) {}
+#endif
+  else if (z_idx < *min_z_idx)
+    *min_z_idx = z_idx;
+  else
+    z_idx = *min_z_idx;
+  next = ((poly3i * P32 *)ot)[z_idx];
+  prim->next = next;
+  prim->type = 1;
+  ((poly3i * P32 *)ot)[z_idx] = prim;
+  *prims_tail += sizeof(poly3i);
+  return 1;
+}
 
 static void SwTransformAndShadeWorlds(
   poly_id_list *poly_id_list,
@@ -865,163 +1010,84 @@ static void SwTransformAndShadeWorlds(
   sw_transform_struct *params,
   sw_shader_t pre_shader,
   sw_shader_t post_shader) {
-  zone_world *worlds, *world;
   poly_id *poly_ids;
-  poly_id poly_id;
-  vert_id vert_id;
-  wgeo_polygon *poly;
-  wgeo_vertex *verts, *vert, *poly_verts[3];
-  wgeo_texinfo *texinfos, *wgeo_info;
-  texinfo info;
-  eid_t *tpags, tpag;
-  vec u_verts[3], r_verts[3];
-  rgb8 colors[3];
-  fvec uvs[4]; /* only first 3 are used */
-  poly3i *prim, *next;
-  int32_t z_sum;
-  int texid, z_idx, min_z_idx;
-  int i, ii, res, world_idx, poly_idx, info_idx;
-  int pass, n, extra, n_fill, n_extra;
-  zone_header *zh;
-  int32_t xmin, xmax, ymin, ymax;
+  zone_header *zh, *nzh;
+  wgeo_header *wh, *seen[64];
+  entry *nzone, *wgeo;
+  zone_world *nw;
+  vec trans;
+  uint32_t tag;
+  int min_z_idx, slots, drawn, n_seen;
+  int i, j, k, n, world_idx, poly_idx;
 
-  worlds = params->worlds;
   poly_ids = poly_id_list->ids;
   min_z_idx = 0x7FF;
-  n_fill = 0;
-  n_extra = 0;
-  if (c1_world_fill && cur_zone) {
-    /* the zone's polygons not in its list, as candidates at the edges */
-    zh = (zone_header*)cur_zone->items[0];
-    if (++fill_gen == 0) { memset(fill_mark, 0, sizeof(fill_mark)); fill_gen = 1; }
-    for (i=0;i<poly_id_list->len;i++)
-      fill_mark[poly_ids[i].world_idx][poly_ids[i].poly_idx] = fill_gen;
-    for (world_idx=0;world_idx<(int)zh->world_count && world_idx<8;world_idx++) {
-      if (!worlds[world_idx].header) { continue; }
-      n = (int)worlds[world_idx].header->poly_count;
+  for (i=poly_id_list->len-1;i>=0;i--)
+    SwWorldPoly(params, poly_ids[i].world_idx, poly_ids[i].poly_idx, ot, far,
+      anim_counter, prims_tail, pre_shader, post_shader, &min_z_idx, 0, 0);
+  if (!c1_world_fill || !cur_zone) { return; }
+#ifdef CFLAGS_EXTENSIONS
+  if (ext_config.enable_hwpersp) { return; }
+#endif
+  slots = min_z_idx;      /* the list's farthest slot: the fill goes before it */
+  drawn = 0;
+  zh = (zone_header*)cur_zone->items[0];
+  /* the zone's own worlds: the polygons not in the list */
+  if (++fill_gen == 0) { memset(fill_mark, 0, sizeof(fill_mark)); fill_gen = 1; }
+  for (i=0;i<poly_id_list->len;i++)
+    fill_mark[poly_ids[i].world_idx][poly_ids[i].poly_idx] = fill_gen;
+  n_seen = 0;
+  tag = 0;
+  for (world_idx=0;world_idx<(int)zh->world_count && world_idx<8;world_idx++) {
+    wh = params->worlds[world_idx].header;
+    if (!wh) { continue; }
+    if (n_seen < 64) { seen[n_seen++] = wh; }
+    if (!wh->is_backdrop) { tag = params->worlds[world_idx].tag; }
+    n = (int)wh->poly_count;
+    if (n > 4096) { n = 4096; }
+    for (poly_idx=0;poly_idx<n;poly_idx++) {
+      if (fill_mark[world_idx][poly_idx] == fill_gen) { continue; }
+      drawn += SwWorldPoly(params, world_idx, poly_idx, ot, far, anim_counter,
+        prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots);
+      if (drawn >= FILL_MAX_DRAWN) { return; }
+    }
+  }
+  /* the neighbor zones' worlds that are in memory, not this zone's: the
+     geometry of the next areas, seen past the 4:3 */
+  fill_params = *params;
+  nw = &fill_params.worlds[0];
+  for (k=0;k<(int)zh->neighbor_count && k<8;k++) {
+    nzone = SwResident(&zh->neighbors[k]);
+    if (!nzone || nzone == cur_zone) { continue; }
+    nzh = (zone_header*)nzone->items[0];
+    for (j=0;j<(int)nzh->world_count && j<8;j++) {
+      wgeo = SwResident(&nzh->worlds[j]);
+      if (!wgeo) { continue; }
+      wh = (wgeo_header*)wgeo->items[0];
+      for (i=0;i<n_seen && seen[i]!=wh;i++);
+      if (i < n_seen) { continue; }  /* drawn already */
+      if (n_seen < 64) { seen[n_seen++] = wh; }
+      /* as GfxLoadWorlds places the zone's own worlds */
+      if (wh->is_backdrop) { continue; }
+      trans.x = wh->trans_x - (params->trans.x >> 8);
+      trans.y = wh->trans_y - (params->trans.y >> 8);
+      trans.z = wh->trans_z - (params->trans.z >> 8);
+      nw->trans.x = (params->m_rot.m[0][0]*trans.x+params->m_rot.m[0][1]*trans.y+params->m_rot.m[0][2]*trans.z)>>12;
+      nw->trans.y = (params->m_rot.m[1][0]*trans.x+params->m_rot.m[1][1]*trans.y+params->m_rot.m[1][2]*trans.z)>>12;
+      nw->trans.z = (params->m_rot.m[2][0]*trans.x+params->m_rot.m[2][1]*trans.y+params->m_rot.m[2][2]*trans.z)>>12;
+      nw->header = wh;
+      nw->polygons = (wgeo_polygon*)wgeo->items[1];
+      nw->vertices = (wgeo_vertex*)wgeo->items[2];
+      nw->texinfos = wh->texinfos;
+      nw->tag = tag;
+      n = (int)wh->poly_count;
       if (n > 4096) { n = 4096; }
-      for (poly_idx=0;poly_idx<n && n_fill<FILL_MAX;poly_idx++) {
-        if (fill_mark[world_idx][poly_idx] == fill_gen) { continue; }
-        fill_ids[n_fill].flag = 0;
-        fill_ids[n_fill].world_idx = world_idx;
-        fill_ids[n_fill].poly_idx = poly_idx;
-        n_fill++;
+      for (poly_idx=0;poly_idx<n;poly_idx++) {
+        drawn += SwWorldPoly(&fill_params, 0, poly_idx, ot, far, anim_counter,
+          prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots);
+        if (drawn >= FILL_MAX_DRAWN) { return; }
       }
     }
-  }
-  for (pass=0;pass<2;pass++) {
-  extra = pass == 1;
-  n = extra ? n_fill : poly_id_list->len;
-  for (i=n-1;i>=0;i--) {
-    poly_id = extra ? fill_ids[i] : poly_ids[i];
-    world_idx = poly_id.world_idx;
-    world = &worlds[world_idx];
-    verts = world->vertices;
-    texinfos = world->texinfos;
-    tpags = world->header->tpags;
-    poly_idx = poly_id.poly_idx;
-    poly = &world->polygons[poly_idx];
-    poly_verts[0] = &verts[poly->a_idx];
-    poly_verts[1] = &verts[poly->b_idx];
-    poly_verts[2] = &verts[poly->c_idx];
-    for (ii=0;ii<3;ii++) {
-      vert = poly_verts[ii];
-      u_verts[ii].x = (int16_t)(vert->x*8);
-      u_verts[ii].y = (int16_t)(vert->y*8);
-      u_verts[ii].z = (int16_t)((vert->z8+(vert->z2<<8)+(vert->z3<<10))*8);
-      colors[ii].r = vert->r;
-      colors[ii].g = vert->g;
-      colors[ii].b = vert->b;
-      if (pre_shader) {
-        vert_id.world_idx = world_idx;
-        vert_id.poly_idx = poly_idx;
-        vert_id.vert_idx = ii;
-        pre_shader(vert_id, &u_verts[ii], &colors[ii], params);
-      }
-#ifdef CFLAGS_EXTENSIONS
-      if (ext_config.enable_hwpersp) {
-        SwRotTrans(&u_verts[ii], &r_verts[ii], &world->trans, &params->m_rot);
-        res = 1;
-      }
-      else
-#endif
-      res = SwRotTransPers(&u_verts[ii], &r_verts[ii], &world->trans, &params->m_rot,
-        &params->screen, params->screen_proj);
-      if (!res) { break; }
-      if (post_shader) {
-        vert_id.world_idx = world_idx;
-        vert_id.poly_idx = poly_idx;
-        vert_id.vert_idx = ii;
-        post_shader(vert_id, &r_verts[ii], &colors[ii], params);
-      }
-    }
-    if (!res) { continue; }
-    if (extra) {
-      /* only what shows at the edges of the view (or past the 4:3 at 16:9),
-         where the list (made for the PSX's 4:3 view, at the path's points)
-         leaves holes */
-      xmin = xmax = r_verts[0].x; ymin = ymax = r_verts[0].y;
-      for (ii=1;ii<3;ii++) {
-        xmin = min(xmin, r_verts[ii].x); xmax = max(xmax, r_verts[ii].x);
-        ymin = min(ymin, r_verts[ii].y); ymax = max(ymax, r_verts[ii].y);
-      }
-      if (xmax < -c1_view_half_w || xmin > c1_view_half_w || ymax < -120 || ymin > 120)
-        continue;
-      if (xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
-        && ymin > -120+FILL_EDGE && ymax < 120-FILL_EDGE)
-        continue;
-      if (++n_extra > FILL_MAX_DRAWN) { break; }
-    }
-    info_idx = poly->tinf_idx;
-    tpag = tpags[poly->tpag_idx];
-    wgeo_info = (wgeo_texinfo*)(&((uint32_t*)texinfos)[info_idx]);
-    info.colinfo = wgeo_info->colinfo; /* convert to generic texinfo */
-    if (info.type == 1) {
-       NSSwap32(&wgeo_info->rgninfos[0], 1);
-       if (poly->anim_mask) {
-         info_idx = anim_counter >> poly->anim_period;
-         info_idx = (poly->anim_phase+info_idx) & ((poly->anim_mask<<1)|1);
-         NSSwap32(&wgeo_info->rgninfos[info_idx], 1);
-         info.rgninfo = wgeo_info->rgninfos[info_idx];
-       }
-       else
-         info.rgninfo = wgeo_info->rgninfo;
-       info.tpage = tpag;
-       texid = TextureLoad(&info, &uvs);
-    }
-    else { texid = -1; }
-    prim = (poly3i*)*prims_tail;
-    for (ii=0;ii<3;ii++) {
-      prim->verts[ii] = r_verts[ii];
-      prim->colors[ii] = Rgb8ToA32(colors[ii]);
-      prim->uvs[ii] = uvs[ii];
-    }
-    prim->texid = texid;
-    prim->flags = info.semi_trans;
-#ifdef CFLAGS_EXTENSIONS
-    if (ext_config.enable_hwpersp && world->header->is_backdrop) {
-      prim->flags |= PRIM_FLAG_BACKDROP;
-      z_sum = 0x10000;
-    }
-    else
-#endif
-    z_sum = prim->verts[0].z+prim->verts[1].z+prim->verts[2].z;
-    z_idx = far - (z_sum/32);
-    z_idx = limit(z_idx, 0, 0x7FF);
-#ifdef CFLAGS_EXTENSIONS
-    if (!ext_config.enable_hwpersp)
-#endif
-    if (extra) {} /* by its own depth, behind the list's in the same slot */
-    else if (z_idx < min_z_idx)
-      min_z_idx = z_idx;
-    else
-      z_idx = min_z_idx;
-    next = ((poly3i * P32 *)ot)[z_idx];
-    prim->next = next;
-    prim->type = 1;
-    ((poly3i * P32 *)ot)[z_idx] = prim;
-    *prims_tail += sizeof(poly3i);
-  }
   }
 }
 

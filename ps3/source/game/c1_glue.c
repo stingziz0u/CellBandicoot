@@ -407,6 +407,10 @@ static void SoundTick(void)
     AudioUpdate();
 }
 
+/* GLUpdate: black held after a fade out, until the next screen fades in */
+static int s_fade_hold = 0;
+static ticks_t s_fade_hold_t0;
+
 void GLUpdate(void)
 {
     char line[160];
@@ -489,6 +493,19 @@ void GLUpdate(void)
     if (getenv("FADELOG") && fade_counter) printf("FADE f %d counter %d step %d\n", frame, fade_counter, fade_step);
 #endif
     if (s_play) C1_MenuUnderlay();                /* a title menu coming or going */
+#ifdef C1_HOSTTEST
+    if (getenv("TRANSLOG")) printf("T f %d lid %d fade %d prims %d skip %d imgs?\n", frame, (int)ns.ldat->lid, fade_counter, np, ns.draw_skip_counter);
+#endif
+    /* A fade out that ends on 0 (display flag 0x200000: the screen is about
+     * to change) left the next frames without the black overlay: the old
+     * screen came back at full brightness for a few frames (the island map
+     * after quitting it, the main menu before Options) until the new screen
+     * started its fade in. Black is held until then, at most about a second.
+     * On the PSX the load that follows kept the black frame on screen. */
+    if (s_play && s_fade_hold && fade_counter == 0 && te - s_fade_hold_t0 < 34 * 30)
+        GLDrawOverlay(256);
+    else
+        s_fade_hold = 0;
     if (fade_counter != 0) {                      /* brightness */
         step = FadeStep();
         if (fade_counter < -2) {
@@ -497,6 +514,10 @@ void GLUpdate(void)
             GLDrawOverlay(fade_counter + 256);
             if (fade_counter == 0 && !(cur_display_flags & 0x200000))
                 fade_counter = -2;
+            else if (fade_counter == 0) {          /* faded out, the screen changes */
+                s_fade_hold = 1;
+                s_fade_hold_t0 = te;
+            }
         }
         else if (fade_counter < 0) {
             GLDrawOverlay(256);

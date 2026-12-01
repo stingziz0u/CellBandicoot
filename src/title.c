@@ -323,8 +323,11 @@ int TitleLoading(lid_t lid, uint8_t *image_data, nsd *nsd) {
   src = (uint16_t*)&image_data[512]; // skip palette
   dst = (uint16_t*)image_cvt;
   */
-  rect.x = context.draw_clip.x - (w/2) - 256;
-  rect.y = context.draw_clip.y - (h/2) + 108;
+  /* CellBandicoot: as the PSX branch places it (its draw_clip is the frame
+     in VRAM; PC's was never set, 0, and the image went to the lower left,
+     mostly off the screen): centred, its middle 108 lines from the top */
+  rect.x = -(int32_t)(w/2);
+  rect.y = 108 - 120 - (int32_t)(h/2);
   rect.w = w; rect.h = h;
   // TextureCopy((uint8_t*)src, (uint8_t*)dst, &rect.dim, 0, 0, 0, palette, 2, 2, 3);
   /* CellBandicoot: the conversion was left out, so this drew whatever
