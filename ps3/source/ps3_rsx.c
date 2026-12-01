@@ -102,6 +102,7 @@ static u32      s_frames = 0, s_draws = 0, s_verts = 0;
 
 static int s_filter = 0, s_wide = 0, s_res = 2;    /* Options */
 static float s_xscale = 1.0f / 256.0f;  /* the game's x to clip space */
+static int s_overscan = 0;               /* Options: TV overscan, % */
 
 /* the smaller picture (240p, 480p): drawn here, then scaled to the screen */
 static rtex_t s_rt;
@@ -131,9 +132,18 @@ static void set_area(u32 W, u32 H)
         s_vw = (s_vh * 16) / 9;
         if (s_vw > W) s_vw = W;
     }
+    s_xscale = (float)w43 / ((float)s_vw * 256.0f);
+    if (s_overscan > 0) {               /* the same picture, smaller */
+        s_vw = (s_vw * (u32)(100 - s_overscan) + 50) / 100;
+        s_vh = (s_vh * (u32)(100 - s_overscan) + 50) / 100;
+    }
     s_vx = (W - s_vw) / 2;
     s_vy = (H - s_vh) / 2;
-    s_xscale = (float)w43 / ((float)s_vw * 256.0f);
+}
+
+void PS3_Rsx_SetOverscan(int percent)
+{
+    s_overscan = percent < 0 ? 0 : percent > 10 ? 10 : percent;
 }
 
 /* the size of the smaller picture for the area set_area chose, or 0: none */

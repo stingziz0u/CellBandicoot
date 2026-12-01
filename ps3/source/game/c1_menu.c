@@ -69,7 +69,7 @@ int c1_menu_hide_text = 0;
 /* ------------------------------------------------------------------ */
 /* options                                                             */
 
-static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0, 0, C1_RES_720 };
+static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0, 0, C1_RES_720, 0 };
 static int s_inited = 0;
 
 static const struct { const char *name; int *v; } s_cfg[] = {
@@ -78,6 +78,7 @@ static const struct { const char *name; int *v; } s_cfg[] = {
     { "wide", &s_opt.wide },         { "show_fps", &s_opt.show_fps },
     { "stick", &s_opt.stick },       { "jump_circle", &s_opt.jump_circle },
     { "fps60", &s_opt.fps60 },       { "resolution", &s_opt.res },
+    { "overscan", &s_opt.overscan },
 };
 #define NCFG (int)(sizeof(s_cfg) / sizeof(s_cfg[0]))
 
@@ -107,11 +108,13 @@ static void options_load(void)
     if (s_opt.music < 0 || s_opt.music > 10) s_opt.music = 10;
     if (s_opt.sfx < 0 || s_opt.sfx > 10) s_opt.sfx = 10;
     if (s_opt.res < C1_RES_240 || s_opt.res > C1_RES_720) s_opt.res = C1_RES_720;
+    if (s_opt.overscan < 0 || s_opt.overscan > 10) s_opt.overscan = 0;
     s_opt.fps60 = s_opt.fps60 != 0;
     s_opt.wide = s_opt.wide != 0;
 }
 
 int C1_MenuFps60(void) { return s_opt.fps60; }
+int C1_MenuWide(void) { return s_opt.wide; }
 
 static void options_save(void)
 {
@@ -398,6 +401,7 @@ static const char *const k_offon[] = { "Off", "On" };
 static const char *const k_aspect[] = { "4:3", "16:9" };
 static const char *const k_fps[] = { "30", "60" };
 static const char *const k_res[] = { "240p", "480p", "720p" };
+static const char *const k_overscan[] = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" };
 static const char *const k_sound[] = { "Stereo", "Mono" };
 static const char *const k_jump[] = { "Cross", "Circle" };
 
@@ -557,7 +561,7 @@ static int options_top(item_t *top, int in_game)
     top[n++] = (item_t){ "Audio", NULL, 0, 0, NULL, ACT_AUDIO };
     top[n++] = (item_t){ "Controls", NULL, 0, 0, NULL, ACT_CONTROLS };
     if (in_game) top[n++] = (item_t){ "Save game", NULL, 0, 0, NULL, ACT_SAVE };
-    else         top[n++] = (item_t){ "Load game", NULL, 0, 0, NULL, ACT_LOAD };
+    /* the title: LOAD GAME is on the main menu */
     top[n++] = (item_t){ "Back", NULL, 0, 0, NULL, ACT_BACK };
     return n;
 }
@@ -575,11 +579,12 @@ static int run_options(int in_game, int *first)
                 { "Frame rate", &s_opt.fps60, 0, 1, k_fps, 0 },
                 { "Resolution", &s_opt.res, C1_RES_240, C1_RES_720, k_res, 0 },
                 { "Screen", &s_opt.wide, 0, 1, k_aspect, 0 },
+                { "TV overscan", &s_opt.overscan, 0, 10, k_overscan, 0 },
                 { "Smooth textures", &s_opt.filter, 0, 1, k_offon, 0 },
                 { "Show frame rate", &s_opt.show_fps, 0, 1, k_offon, 0 },
                 { "Back", NULL, 0, 0, NULL, ACT_BACK },
             };
-            run_items("DISPLAY / PERFORMANCE", it, 6, first);
+            run_items("DISPLAY / PERFORMANCE", it, 7, first);
         }
         else if (act == ACT_AUDIO) {
             item_t it[] = {
@@ -771,6 +776,12 @@ void C1_MenuTestLoad(void)
 #endif
 
 #ifdef C1_HOSTTEST
+/* hosttest HIDEOBJ=1: the load screen as under a title menu */
+void C1_MenuHostHide(void)
+{
+    c1_menu_hide_text = getenv("HIDEOBJ") && title && ns.ldat && ns.ldat->lid == LID_TITLE && title->state == 14;
+}
+
 /* hosttest MENUPROBE: what the console's menus would find on this frame */
 void C1_MenuProbe(void)
 {

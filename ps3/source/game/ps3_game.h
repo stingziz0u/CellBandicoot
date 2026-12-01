@@ -59,12 +59,14 @@ typedef struct {
     int jump_circle;         /* jump on circle, spin on cross */
     int fps60;               /* 60 fps (the extensions' fps_mode 1) */
     int res;                 /* drawn at 0: 240, 1: 480, 2: 720 lines, scaled to the screen */
+    int overscan;            /* TV overscan: the picture smaller by 0..10 % */
 } c1_options;
 #define C1_RES_240 0
 #define C1_RES_480 1
 #define C1_RES_720 2
 /* the Options' 60 fps (c1_menu.c), for GLUpdate */
 int C1_MenuFps60(void);
+int C1_MenuWide(void);
 /* the console's side of them: audio volumes, RSX, pad (main.c) */
 void C1_ApplyOptions(const c1_options *o);
 /* the menus (c1_menu.c): called by GLUpdate each play-mode frame, after the

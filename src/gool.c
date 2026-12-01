@@ -1232,7 +1232,15 @@ static double GoolAnimInterpFactor(ticks_t stamp, uint32_t frame, uint32_t elaps
   if (!wait || wait > 8 || elapsed >= wait)
     return 0;
   delta = (stamp / 34.0) - frame;
+#ifdef PSX
   t = (elapsed + delta) / wait;
+#else
+  /* CellBandicoot: a held frame stays as it is (as on the PSX); only its
+     last PSX frame goes toward the next. Over the whole wait the shape
+     went slowly toward a frame that may not come next (Crash's blink on
+     the main menu: his eyes slowly closing, then snapping open) */
+  t = (elapsed + delta) - (wait - 1);
+#endif
   t = limit(t, 0.0, 1.0);
   return t;
 }
@@ -1247,63 +1255,19 @@ static int GoolPrepareVertexInterp(entry *vtx, int *frame_idx) {
     return -1;
   idx = *frame_idx;
   if (idx == vtx->item_count-1) {
+#ifndef PSX
+    /* CellBandicoot: the last frame is not extrapolated past itself: what
+       comes after it (the first, or the one before) is not known; going on
+       the same way out of the entry distorted the shape (the blink) */
+    return -1;
+#else
     --(*frame_idx);
     hq.is_last_frame = 1;
     return idx;
+#endif
   }
   return idx + 1;
 }
-
-#ifndef PSX
-/* CellBandicoot: at 60 fps the vertex animations go from the frame shown
-   before to the frame shown now, over the time the one before was shown.
-   GoolPrepareVertexInterp went toward the next frame of the entry, which is
-   not always the next one shown (a blink jumps): those frames went through
-   shapes the game never shows. One frame (1/30 s) behind, always right. */
-typedef struct {
-  eid_t eid;
-  int cur, prev;
-  ticks_t t0, dur;
-} gool_lag_interp;
-static gool_lag_interp gool_lag[GOOL_OBJECT_COUNT+1];
-
-static int GoolLagVertexInterp(gool_object *obj, eid_t eid, entry *vtx, int *frame_idx) {
-  gool_lag_interp *l;
-  ticks_t now;
-  double t;
-  int slot;
-
-  hq.is_last_frame = 0;
-  hq.interp = 0;
-  if (ext_config.fps_mode == 0 || vtx->item_count <= 1)
-    return -1;
-  if (obj == player) { slot = 0; }
-  else if (obj >= objects && obj < objects + GOOL_OBJECT_COUNT) { slot = (int)(obj - objects) + 1; }
-  else { return -1; }
-  l = &gool_lag[slot];
-  now = context.draw_stamp;
-  if (l->eid != eid || now < l->t0 || now - l->t0 > 34*16
-    || l->cur >= vtx->item_count || l->prev >= vtx->item_count) {
-    l->eid = eid; l->cur = l->prev = *frame_idx; l->t0 = now; l->dur = 0;
-    return -1;
-  }
-  if (*frame_idx != l->cur) {
-    l->dur = now - l->t0;
-    if (l->dur > 34*8) l->dur = 0;       /* held long: no blend into it */
-    l->prev = l->cur;
-    l->cur = *frame_idx;
-    l->t0 = now;
-  }
-  if (l->dur <= 0 || l->prev == l->cur)
-    return -1;
-  t = (double)(now - l->t0) / (double)l->dur;
-  if (t >= 1.0)
-    return -1;
-  hq.interp = t;
-  *frame_idx = l->prev;
-  return l->cur;
-}
-#endif
 
 static inline int GoolObjectBoundCanUpdate(gool_object *obj) {
   if (ext_config.fps_mode)
@@ -1502,6 +1466,12 @@ void GoolObjectTransform(gool_object *obj) {
   ot = context.cur->ot;
 #else
   ot = context.ot;
+  { /* CellBandicoot: a title menu over the load screen (c1_menu.c) shows
+       only its stone background, the world: the screen's objects (its
+       frame, its slots) are hidden; its text objects only for their font */
+    extern int c1_menu_hide_text;
+    if (c1_menu_hide_text && anim && anim->type != GOOL_ANIM_TYPE_FONT
+      && anim->type != GOOL_ANIM_TYPE_TEXT) { return; } }
 #endif
   switch (anim->type) {
   case GOOL_ANIM_TYPE_VTX:
@@ -1513,11 +1483,7 @@ void GoolObjectTransform(gool_object *obj) {
     if (en->type != 20) {
       svtx = NSLookup(&anim->v.eid);
 #ifdef CFLAGS_EXTENSIONS
-#ifdef PSX
       next_idx = GoolPrepareVertexInterp(svtx, &frame_idx);
-#else
-      next_idx = GoolLagVertexInterp(obj, anim->v.eid, svtx, &frame_idx);
-#endif
       hq.next_frame = next_idx >= 0 ? (svtx_frame*)svtx->items[next_idx] : 0;
 #endif
       frame_svtx = (svtx_frame*)svtx->items[frame_idx];
@@ -1526,11 +1492,7 @@ void GoolObjectTransform(gool_object *obj) {
     else {
       cvtx = NSLookup(&anim->v.eid);
 #ifdef CFLAGS_EXTENSIONS
-#ifdef PSX
       next_idx = GoolPrepareVertexInterp(cvtx, &frame_idx);
-#else
-      next_idx = GoolLagVertexInterp(obj, anim->v.eid, cvtx, &frame_idx);
-#endif
       hq.next_cvtx_frame = next_idx >= 0 ? (cvtx_frame*)cvtx->items[next_idx] : 0;
 #endif
       frame_cvtx = (cvtx_frame*)cvtx->items[frame_idx];

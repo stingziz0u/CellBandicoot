@@ -361,13 +361,18 @@ static int Fps60(void) { return 0; }
 #endif
 
 /* 60 fps: the Options (play), FPS60=1 (hosttest); not in the demos */
-static int s_fps60_test;
+static int s_fps60_test, s_wide_test;
 
 static void FrameRate(void)
 {
 #ifdef C1_HOSTTEST
     static int init;
-    if (!init) { char *e = getenv("FPS60"); s_fps60_test = e && atoi(e); init = 1; }
+    if (!init) {
+        char *e = getenv("FPS60"), *w = getenv("WIDE");
+        s_fps60_test = e && atoi(e);
+        s_wide_test = w && atoi(w);
+        init = 1;
+    }
 #endif
 #ifdef CFLAGS_EXTENSIONS
     /* the demos play recorded PSX frames, one per frame: at 30 */
@@ -375,6 +380,14 @@ static void FrameRate(void)
     ext_config.fps_mode = want ? 1 : 0;
     ext_config.target_fps = want ? 60.0 : 30.5;
 #endif
+    /* soft.c: the zone's polygons at the edges of the view, which its list
+       (the PSX's 4:3, at the path's points) leaves out: at 16:9 and 60 fps */
+    {
+        extern int c1_world_fill, c1_view_half_w;
+        int wide = s_play ? C1_MenuWide() : s_wide_test;
+        c1_world_fill = wide || ext_config.fps_mode;
+        c1_view_half_w = wide ? 342 : 256;
+    }
 }
 
 /* AudioUpdate counts PSX frames (the music's MIDI events, the volume fades,
@@ -407,6 +420,7 @@ void GLUpdate(void)
     if (!paused && (cur_display_flags & 0x1000))
         DrawTick();
 #ifdef C1_HOSTTEST
+    { extern void C1_MenuHostHide(void); C1_MenuHostHide(); }
     { extern void C1_MenuProbe(void); char *m = getenv("MENUPROBE"); if (m && frame == atoi(m)) C1_MenuProbe(); }
     { extern void C1_MenuTestLoad(void); char *m = getenv("MAPTEST"); if (m && frame == atoi(m)) C1_MenuTestLoad(); }
 #endif

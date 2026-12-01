@@ -842,6 +842,20 @@ static inline wgeo_vertex *SwWorldVertex(vert_id vert_id) {
   return vert;
 }
 
+/* CellBandicoot: polygons of the zone that the sorted list leaves out, at
+   the edges of the view. The lists were made for the PSX's 4:3 view at the
+   camera path's points: at 16:9 the sides had holes, and at 60 fps (the
+   camera between two points) polygons came and went at the edges. Set by
+   GLUpdate (c1_glue.c) from the Options; off: as on the PSX. */
+int c1_world_fill = 0;
+int c1_view_half_w = 256;            /* 256 at 4:3, 342 at 16:9 */
+#define FILL_EDGE 24                 /* frame pixels: the band at the 4:3 edges */
+#define FILL_MAX 16384
+#define FILL_MAX_DRAWN 6000
+static uint16_t fill_mark[8][4096];
+static uint16_t fill_gen = 0;
+static poly_id fill_ids[FILL_MAX];
+
 static void SwTransformAndShadeWorlds(
   poly_id_list *poly_id_list,
   void *ot,
@@ -867,12 +881,39 @@ static void SwTransformAndShadeWorlds(
   int32_t z_sum;
   int texid, z_idx, min_z_idx;
   int i, ii, res, world_idx, poly_idx, info_idx;
+  int pass, n, extra, n_fill, n_extra;
+  zone_header *zh;
+  int32_t xmin, xmax, ymin, ymax;
 
   worlds = params->worlds;
   poly_ids = poly_id_list->ids;
   min_z_idx = 0x7FF;
-  for (i=poly_id_list->len-1;i>=0;i--) {
-    poly_id = poly_ids[i];
+  n_fill = 0;
+  n_extra = 0;
+  if (c1_world_fill && cur_zone) {
+    /* the zone's polygons not in its list, as candidates at the edges */
+    zh = (zone_header*)cur_zone->items[0];
+    if (++fill_gen == 0) { memset(fill_mark, 0, sizeof(fill_mark)); fill_gen = 1; }
+    for (i=0;i<poly_id_list->len;i++)
+      fill_mark[poly_ids[i].world_idx][poly_ids[i].poly_idx] = fill_gen;
+    for (world_idx=0;world_idx<(int)zh->world_count && world_idx<8;world_idx++) {
+      if (!worlds[world_idx].header) { continue; }
+      n = (int)worlds[world_idx].header->poly_count;
+      if (n > 4096) { n = 4096; }
+      for (poly_idx=0;poly_idx<n && n_fill<FILL_MAX;poly_idx++) {
+        if (fill_mark[world_idx][poly_idx] == fill_gen) { continue; }
+        fill_ids[n_fill].flag = 0;
+        fill_ids[n_fill].world_idx = world_idx;
+        fill_ids[n_fill].poly_idx = poly_idx;
+        n_fill++;
+      }
+    }
+  }
+  for (pass=0;pass<2;pass++) {
+  extra = pass == 1;
+  n = extra ? n_fill : poly_id_list->len;
+  for (i=n-1;i>=0;i--) {
+    poly_id = extra ? fill_ids[i] : poly_ids[i];
     world_idx = poly_id.world_idx;
     world = &worlds[world_idx];
     verts = world->vertices;
@@ -915,6 +956,22 @@ static void SwTransformAndShadeWorlds(
       }
     }
     if (!res) { continue; }
+    if (extra) {
+      /* only what shows at the edges of the view (or past the 4:3 at 16:9),
+         where the list (made for the PSX's 4:3 view, at the path's points)
+         leaves holes */
+      xmin = xmax = r_verts[0].x; ymin = ymax = r_verts[0].y;
+      for (ii=1;ii<3;ii++) {
+        xmin = min(xmin, r_verts[ii].x); xmax = max(xmax, r_verts[ii].x);
+        ymin = min(ymin, r_verts[ii].y); ymax = max(ymax, r_verts[ii].y);
+      }
+      if (xmax < -c1_view_half_w || xmin > c1_view_half_w || ymax < -120 || ymin > 120)
+        continue;
+      if (xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
+        && ymin > -120+FILL_EDGE && ymax < 120-FILL_EDGE)
+        continue;
+      if (++n_extra > FILL_MAX_DRAWN) { break; }
+    }
     info_idx = poly->tinf_idx;
     tpag = tpags[poly->tpag_idx];
     wgeo_info = (wgeo_texinfo*)(&((uint32_t*)texinfos)[info_idx]);
@@ -954,7 +1011,8 @@ static void SwTransformAndShadeWorlds(
 #ifdef CFLAGS_EXTENSIONS
     if (!ext_config.enable_hwpersp)
 #endif
-    if (z_idx < min_z_idx)
+    if (extra) {} /* by its own depth, behind the list's in the same slot */
+    else if (z_idx < min_z_idx)
       min_z_idx = z_idx;
     else
       z_idx = min_z_idx;
@@ -963,6 +1021,7 @@ static void SwTransformAndShadeWorlds(
     prim->type = 1;
     ((poly3i * P32 *)ot)[z_idx] = prim;
     *prims_tail += sizeof(poly3i);
+  }
   }
 }
 

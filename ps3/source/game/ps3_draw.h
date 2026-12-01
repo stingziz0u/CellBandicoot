@@ -50,6 +50,8 @@ void PS3_Rsx_SetFrameRate(int fps);          /* 30 or 60 */
  * instead of / 256); the picture drawn at 240, 480 or 720 lines (C1_RES_*)
  * and scaled to the screen */
 void PS3_Rsx_SetDisplay(int filter, int wide, int res);
+/* Options: TV overscan, the picture smaller by 0..10 %, in the middle */
+void PS3_Rsx_SetOverscan(int percent);
 
 /* Textures. Pixels are the game's: one uint32 per pixel, value
  * (a << 24) | (b << 16) | (g << 8) | r. Ids start at 1; 0 = failed. */
