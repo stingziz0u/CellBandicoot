@@ -22,6 +22,22 @@ typedef struct {
     uint8_t r, g, b, a;
 } c1_dvert_t;
 
+/* The GPU renderer's vertices (Options: Renderer GPU): as the game's models
+ * and worlds have them, transformed by the RSX (shaders/c1_vp3.vcg). m is
+ * the transform: a row of the table given to PS3_Rsx_SetTransforms. */
+typedef struct {
+    float   x, y, z;         /* the model's (or, with a screen transform, the PSX screen's) */
+    int     m;               /* the transform */
+    float   u, v;
+    uint8_t r, g, b, a;
+} c1_gvert_t;
+
+/* A transform: 12 floats, 3 rows, the model to the PSX screen (x right,
+ * y DOWN, -256..256 and -120..120 at 4:3), homogeneous: screen x = r0 . (v, 1)
+ * / r2 . (v, 1), y = r1 . (v, 1) / r2 . (v, 1). */
+#define C1_XF_FLOATS 12
+#define C1_XF_MAX    1024    /* in one frame */
+
 /* How a triangle is put on the picture (upstream gl.c's GL states). */
 enum {
     C1_BLEND_NONE = 0,       /* opaque */
@@ -62,6 +78,11 @@ void PS3_Rsx_TexDelete(int id);
 /* n vertices (a multiple of 3), loose triangles, one texture/blend/shade.
  * tex 0 = none. */
 void PS3_Rsx_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade);
+
+/* The GPU renderer: the frame's transforms (count of them, C1_XF_FLOATS
+ * each), then triangles of c1_gvert_t that use them, as PS3_Rsx_Draw. */
+void PS3_Rsx_SetTransforms(const float *xf, int count);
+void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade);
 
 /* An image drawn as it is (the title screens): w x h pixels at (x, y) of
  * the PSX screen, opaque. */

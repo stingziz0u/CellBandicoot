@@ -108,6 +108,172 @@ int SwRotTransPers(vec *in, vec *out, vec *trans, mat16 *m_rot, vec2 *offs, uint
   return res;
 }
 
+/* CellBandicoot: the GPU renderer (Options: Renderer GPU, c1_gpu 1). The
+   polygons go into the ordering table as before (the same order, the same
+   colours, textures and culling by depth), but with the vertices of the
+   model or the world, not the screen's: the RSX transforms them (rotation,
+   translation, perspective: the GTE's work, SwRotTransPers), with the
+   polygon's transform from c1_xf (rows of the model to the screen, made by
+   SwGpuXform; prim->flags has PRIM_FLAG_GPU and the row's index from bit 16;
+   ps3/source/game/c1_play.c draws them). Only the depth is worked out here,
+   for the table's order and to drop what is behind the camera: a third of
+   the rotation, no division. The faces turned away are found with the
+   model's vertices (SwGpuFace). Not drawn by the GPU: sprites, fragments,
+   text (a few vertices each) and the dark2 worlds' (their shader uses the
+   screen's x and y): as before, in screen space. Unlike the PSX, a polygon
+   partly off the screen is not dropped (the RSX clips it): no holes at the
+   edges. c1_gpu 0: the PSX's way, as before (the "PSX" renderer). */
+#include "ps3_draw.h"
+int c1_gpu = 0;
+float c1_xf[C1_XF_MAX][C1_XF_FLOATS];
+int c1_xf_n = 2;                     /* 0 and 1: the screen's (c1_play.c) */
+extern float c1_ot_zoom;             /* the 16:9 narrower view (c1_play.c) */
+extern int c1_keep_on;               /* a HUD object: not narrowed */
+#define PRIM_FLAG_GPU 0x8000
+#define PRIM_GPU(m) (PRIM_FLAG_GPU | ((m) << 16))
+
+/* the rows of m_rot, trans and the projection; -1 when the frame has no
+   more (that one then goes the PSX's way) */
+static int SwGpuXform(mat16 *m_rot, vec *trans, sw_transform_struct *p) {
+  float *r, z, pr, ox, oy, inv = 1.0f/4096.0f;
+  int k;
+
+  if (c1_xf_n >= C1_XF_MAX) { return -1; }
+  r = c1_xf[c1_xf_n];
+  z = c1_keep_on ? 1.0f : c1_ot_zoom;
+  pr = (float)p->screen_proj;
+  ox = (float)p->screen.x;
+  oy = (float)p->screen.y;
+  for (k=0;k<3;k++)
+    r[8+k] = (float)m_rot->m[2][k]*inv;
+  r[11] = (float)trans->z;
+  /* screen = offs + proj*view/z: homogeneous, x*z = proj*vx + offs*vz */
+  for (k=0;k<3;k++) {
+    r[k]   = z*(pr*(float)m_rot->m[0][k]*inv + ox*r[8+k]);
+    r[4+k] = z*(pr*(float)m_rot->m[1][k]*inv + oy*r[8+k]);
+  }
+  r[3] = z*(pr*(float)trans->x + ox*r[11]);
+  r[7] = z*(pr*(float)trans->y + oy*r[11]);
+  return c1_xf_n++;
+}
+
+/* the depth, as SwRotTrans has it (the same integers) */
+static inline int32_t SwGpuZ(vec *v, vec *t, mat16 *m_rot) {
+#define r m_rot->m
+  return (int64_t)((int64_t)(t->z<<12)+(r[2][0]*v->x)+(r[2][1]*v->y)+(r[2][2]*v->z))>>12;
+#undef r
+}
+
+/* the screen's x and y (not narrowed), for the 16:9 / 60 fps fill's edges */
+static void SwGpuScreen(vec *v, vec *t, mat16 *m_rot, sw_transform_struct *p,
+  int32_t z, int32_t *sx, int32_t *sy) {
+  float vx, vy, f;
+#define r m_rot->m
+  vx = (float)((int64_t)(r[0][0]*v->x)+(r[0][1]*v->y)+(r[0][2]*v->z))*(1.0f/4096.0f) + (float)t->x;
+  vy = (float)((int64_t)(r[1][0]*v->x)+(r[1][1]*v->y)+(r[1][2]*v->z))*(1.0f/4096.0f) + (float)t->y;
+#undef r
+  f = (float)p->screen_proj/(float)(z > 0 ? z : 1);
+  *sx = p->screen.x + (int32_t)(vx*f);
+  *sy = p->screen.y + (int32_t)(vy*f);
+}
+
+/* Which way a polygon faces, from the model's vertices: the sign of the
+   screen's ndot is that of det(v0,v1,v2) in view space (all in front of
+   the camera), which is det(R)*(m0.n) + (adj(R)*T).n with n the model's
+   (m1-m0)x(m2-m0): two dot products per polygon (d and a once per model). */
+typedef struct { double d, a[3]; } sw_gpu_face;
+
+static void SwGpuFaceInit(sw_gpu_face *f, mat16 *m_rot, vec *t) {
+  double R[3][3], C[3][3];
+  int i, j;
+
+  for (i=0;i<3;i++)
+    for (j=0;j<3;j++)
+      R[i][j] = (double)m_rot->m[i][j]/4096.0;
+  C[0][0] = R[1][1]*R[2][2]-R[1][2]*R[2][1];
+  C[0][1] = R[1][2]*R[2][0]-R[1][0]*R[2][2];
+  C[0][2] = R[1][0]*R[2][1]-R[1][1]*R[2][0];
+  C[1][0] = R[0][2]*R[2][1]-R[0][1]*R[2][2];
+  C[1][1] = R[0][0]*R[2][2]-R[0][2]*R[2][0];
+  C[1][2] = R[0][1]*R[2][0]-R[0][0]*R[2][1];
+  C[2][0] = R[0][1]*R[1][2]-R[0][2]*R[1][1];
+  C[2][1] = R[0][2]*R[1][0]-R[0][0]*R[1][2];
+  C[2][2] = R[0][0]*R[1][1]-R[0][1]*R[1][0];
+  f->d = R[0][0]*C[0][0]+R[0][1]*C[0][1]+R[0][2]*C[0][2];
+  for (i=0;i<3;i++) /* adj = C transposed */
+    f->a[i] = C[0][i]*t->x + C[1][i]*t->y + C[2][i]*t->z;
+}
+
+static inline int32_t SwGpuFace(sw_gpu_face *f, vec *m0, vec *m1, vec *m2) {
+  double e1[3], e2[3], n[3], d;
+
+  e1[0] = m1->x-m0->x; e1[1] = m1->y-m0->y; e1[2] = m1->z-m0->z;
+  e2[0] = m2->x-m0->x; e2[1] = m2->y-m0->y; e2[2] = m2->z-m0->z;
+  n[0] = e1[1]*e2[2]-e1[2]*e2[1];
+  n[1] = e1[2]*e2[0]-e1[0]*e2[2];
+  n[2] = e1[0]*e2[1]-e1[1]*e2[0];
+  d = f->d*(m0->x*n[0]+m0->y*n[1]+m0->z*n[2]) + f->a[0]*n[0]+f->a[1]*n[1]+f->a[2]*n[2];
+  return d > 0 ? 1 : (d < 0 ? -1 : 0);
+}
+
+#ifdef C1_HOSTTEST
+#include <stdlib.h>
+#define GC_ABS(a) ((a) < 0 ? -(a) : (a))
+/* GPUCHECK=1: every GPU vertex also through SwRotTransPers, the shader's
+   sums done here in floats, the two compared (and the faces) */
+int c1_gpucheck = -1;
+unsigned c1_gc_verts, c1_gc_far, c1_gc_faces, c1_gc_facebad;
+double c1_gc_maxerr;
+static void SwGpuCheckVert(int m, vec *u, vec *t, mat16 *m_rot, sw_transform_struct *p) {
+  vec s;
+  float *r = c1_xf[m], w, x, y, z, e;
+
+  if (!SwRotTransPers(u, &s, t, m_rot, &p->screen, p->screen_proj)) { return; }
+  w = r[8]*u->x+r[9]*u->y+r[10]*u->z+r[11];
+  x = (r[0]*u->x+r[1]*u->y+r[2]*u->z+r[3])/w;
+  y = (r[4]*u->x+r[5]*u->y+r[6]*u->z+r[7])/w;
+  z = c1_keep_on ? 1.0f : c1_ot_zoom;
+  x = GC_ABS(x - s.x*z); y = GC_ABS(y - s.y*z);
+  e = x > y ? x : y;
+  c1_gc_verts++;
+  if (e > c1_gc_maxerr) { c1_gc_maxerr = e; }
+  /* the PSX's integers: the view's x, y floored (up to 1 unit: proj/z
+     pixels), then the division truncated (1 pixel) */
+  if (e > 1.5f + 1.5f*(float)p->screen_proj/(float)(s.z > 0 ? s.z : 1)*z) { c1_gc_far++;
+    if (getenv("GPUCHECKV") && c1_gc_far < 12) printf("GV e %.2f s %d %d %d u %d %d %d t %d %d %d gpu %.2f %.2f w %.2f\n", e, s.x, s.y, s.z, u->x, u->y, u->z, t->x, t->y, t->z,
+      (r[0]*u->x+r[1]*u->y+r[2]*u->z+r[3])/w, (r[4]*u->x+r[5]*u->y+r[6]*u->z+r[7])/w, w); }
+}
+static void SwGpuCheckFace(int32_t g, vec *u, vec *t, mat16 *m_rot, sw_transform_struct *p) {
+  vec s[3];
+  int32_t ndot;
+  int i;
+
+  for (i=0;i<3;i++)
+    if (!SwRotTransPers(&u[i], &s[i], t, m_rot, &p->screen, p->screen_proj)) { return; }
+  ndot = (s[0].x*s[1].y) + (s[1].x*s[2].y) + (s[2].x*s[0].y)
+       - (s[0].x*s[2].y) - (s[1].x*s[0].y) - (s[2].x*s[1].y);
+  if (ndot == 0 || g == 0) { return; }  /* edge on: either */
+  c1_gc_faces++;
+  if ((ndot < 0) != (g < 0)) {
+    /* the screen's integers round: the same with the exact projection? */
+    double x[3], y[3], z, e;
+    for (i=0;i<3;i++) {
+      double vx = ((double)m_rot->m[0][0]*u[i].x+(double)m_rot->m[0][1]*u[i].y+(double)m_rot->m[0][2]*u[i].z)/4096.0+t->x;
+      double vy = ((double)m_rot->m[1][0]*u[i].x+(double)m_rot->m[1][1]*u[i].y+(double)m_rot->m[1][2]*u[i].z)/4096.0+t->y;
+      z = ((double)m_rot->m[2][0]*u[i].x+(double)m_rot->m[2][1]*u[i].y+(double)m_rot->m[2][2]*u[i].z)/4096.0+t->z;
+      x[i] = vx*p->screen_proj/z; y[i] = vy*p->screen_proj/z;
+    }
+    e = (x[1]-x[0])*(y[2]-y[0]) - (y[1]-y[0])*(x[2]-x[0]);
+    if ((e < 0) != (g < 0)) { c1_gc_facebad++; }
+  }
+}
+#define GPUCHECK (c1_gpucheck < 0 ? (c1_gpucheck = getenv("GPUCHECK") && atoi(getenv("GPUCHECK"))) : c1_gpucheck)
+#else
+#define GPUCHECK 0
+#define SwGpuCheckVert(m,u,t,r,p)
+#define SwGpuCheckFace(g,u,t,r,p)
+#endif
+
 #define SwZeroMat(m) \
 m[0][0]=0;m[0][1]=0;m[0][2]=0; \
 m[1][0]=0;m[1][1]=0;m[1][2]=0; \
@@ -465,9 +631,11 @@ void SwTransformSvtx(
   svtx_vertex *verts, *vert, *poly_verts[3];
   tgeo_polygon *poly;
   tgeo_texinfo *texinfos, info;
-  vec u_vert, r_verts[3], n, ldir;
+  vec u_vert, r_verts[3], m_verts[3], n, ldir;
   fvec uvs[4]; /* only first 3 are used */
   mat16_t lm, cm;
+  sw_gpu_face gface;
+  int gm;
   rgb8 color, bc;
   srgb color16;
   poly3i *prim, *next;
@@ -481,6 +649,8 @@ void SwTransformSvtx(
   bc=params->back_color;
   verts = frame->vertices;
   texinfos = header->texinfos;
+  gm = c1_gpu ? SwGpuXform(&params->m_rot, &params->trans, params) : -1;
+  if (gm >= 0) { SwGpuFaceInit(&gface, &params->m_rot, &params->trans); }
   for (i=0;i<(int)header->poly_count;i++) {
     poly=&polys[i];
     if (((tgeo_texinfo*)&((uint32_t*)texinfos)[poly->texinfo_idx])->type == 1)
@@ -508,6 +678,14 @@ void SwTransformSvtx(
       next_vert = hq.next_frame ? poly_verts2[ii] : 0;
       SwInterpSvtxLocal(frame, hq.next_frame, vert, next_vert, 
                         hq.interp, hq.is_last_frame, &u_vert);
+      if (gm >= 0) {
+        m_verts[ii] = u_vert;
+        r_verts[ii].x = r_verts[ii].y = 0;
+        r_verts[ii].z = SwGpuZ(&u_vert, &params->trans, &params->m_rot);
+        res = r_verts[ii].z > 0;
+        if (GPUCHECK) { SwGpuCheckVert(gm, &u_vert, &params->trans, &params->m_rot, params); }
+      }
+      else
       if (ext_config.enable_hwpersp)
         res = SwRotTrans(&u_vert, &r_verts[ii], &params->trans, &params->m_rot);
       else
@@ -517,6 +695,14 @@ void SwTransformSvtx(
       if (!res) { break; }
     }
     if (!res) { continue; }
+    if (gm >= 0) {
+      if (!info.no_cull) {
+        ndot = SwGpuFace(&gface, &m_verts[0], &m_verts[1], &m_verts[2]);
+        if (GPUCHECK) { SwGpuCheckFace(ndot, m_verts, &params->trans, &params->m_rot, params); }
+        if (ndot == 0 || (ndot ^ cull_face) < 0) { continue; }
+      }
+    }
+    else
 #ifdef CFLAGS_EXTENSIONS
     if (!ext_config.enable_hwpersp)
 #endif
@@ -580,11 +766,12 @@ void SwTransformSvtx(
     else
       texid = -1;
     for (ii=0;ii<3;ii++) {
-      prim->verts[ii]=r_verts[ii];
+      prim->verts[ii]=gm >= 0 ? m_verts[ii] : r_verts[ii];
       prim->uvs[ii]=uvs[ii];
     }
     prim->texid = texid;
     prim->flags = info.semi_trans;
+    if (gm >= 0) { prim->flags |= PRIM_GPU(gm); }
     if (flag) {
       z_min=min(min(r_verts[0].z,r_verts[1].z),r_verts[2].z);
       z_max=max(max(r_verts[0].z,r_verts[1].z),r_verts[2].z);
@@ -616,9 +803,11 @@ void SwTransformCvtx(
   cvtx_vertex *verts, *vert, *poly_verts[3];
   tgeo_polygon *poly;
   tgeo_texinfo *texinfos, info;
-  vec u_vert, r_verts[3];
+  vec u_vert, r_verts[3], m_verts[3];
   fvec uvs[4]; /* only first 3 are used */
   rgb8 u_color, color;
+  sw_gpu_face gface;
+  int gm;
   poly3i *prim, *next;
   int32_t ndot;
   int32_t z_sum;
@@ -628,6 +817,8 @@ void SwTransformCvtx(
 
   verts = frame->vertices;
   texinfos = header->texinfos;
+  gm = c1_gpu ? SwGpuXform(&params->m_rot, &params->trans, params) : -1;
+  if (gm >= 0) { SwGpuFaceInit(&gface, &params->m_rot, &params->trans); }
   for (i=0;i<(int)header->poly_count;i++) {
     poly=&polys[i];
     if (((tgeo_texinfo*)&((uint32_t*)texinfos)[poly->texinfo_idx])->type == 1)
@@ -655,6 +846,14 @@ void SwTransformCvtx(
       next_vert = hq.next_cvtx_frame ? poly_verts2[ii] : 0;
       SwInterpCvtxLocal(frame, hq.next_cvtx_frame, vert, next_vert,
                         hq.interp, hq.is_last_frame, &u_vert);
+      if (gm >= 0) {
+        m_verts[ii] = u_vert;
+        r_verts[ii].x = r_verts[ii].y = 0;
+        r_verts[ii].z = SwGpuZ(&u_vert, &params->trans, &params->m_rot);
+        res = r_verts[ii].z > 0;
+        if (GPUCHECK) { SwGpuCheckVert(gm, &u_vert, &params->trans, &params->m_rot, params); }
+      }
+      else
       if (ext_config.enable_hwpersp)
         res = SwRotTrans(&u_vert, &r_verts[ii], &params->trans, &params->m_rot);
       else
@@ -665,6 +864,11 @@ void SwTransformCvtx(
     }
     if (!res) { continue; }
     idx_adj = 0;
+    if (gm >= 0) {
+      ndot = SwGpuFace(&gface, &m_verts[0], &m_verts[1], &m_verts[2]);
+      if (GPUCHECK) { SwGpuCheckFace(ndot, m_verts, &params->trans, &params->m_rot, params); }
+    }
+    else
     ndot = (r_verts[0].x*r_verts[1].y) + (r_verts[1].x*r_verts[2].y)
          + (r_verts[2].x*r_verts[0].y) - (r_verts[0].x*r_verts[2].y)
          - (r_verts[1].x*r_verts[0].y) - (r_verts[2].x*r_verts[1].y);
@@ -699,11 +903,12 @@ void SwTransformCvtx(
     else
       texid = -1;
     for (ii=0;ii<3;ii++) {
-      prim->verts[ii]=r_verts[ii];
+      prim->verts[ii]=gm >= 0 ? m_verts[ii] : r_verts[ii];
       prim->uvs[ii]=uvs[ii];
     }
     prim->texid = texid;
     prim->flags = info.semi_trans;
+    if (gm >= 0) { prim->flags |= PRIM_GPU(gm); }
     z_sum = r_verts[0].z+r_verts[1].z+r_verts[2].z;
     z_idx = far - ((z_sum/32)+idx_adj);
     z_idx = limit(z_idx, 0, 0x7FF);
@@ -882,11 +1087,12 @@ static entry *SwResident(void *ref_p) {
    extra == 0: a polygon of the list, in the PSX's way (each one in front
    of the ones before). extra == 1: a fill polygon: only if it shows at the
    edges and its texture is there, in slot 0..slots-1 by its depth.
+   gm: the world's GPU transform (SwGpuXform), or -1: the PSX's way.
    returns 1 if it went into the table. */
 static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   void *ot, int32_t far, int anim_counter, void * P32 *prims_tail,
   sw_shader_t pre_shader, sw_shader_t post_shader, int *min_z_idx,
-  int extra, int slots) {
+  int extra, int slots, int gm) {
   zone_world *world;
   vert_id vert_id;
   wgeo_polygon *poly;
@@ -926,7 +1132,29 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
       vert_id.vert_idx = ii;
       pre_shader(vert_id, &u_verts[ii], &colors[ii], params);
     }
-    if (fill_cache) {
+    if (gm >= 0 && fill_cache) {
+      int vi = poly_verts[ii] - verts;
+      if (fill_vgen[vi] != fill_vgen_cur) {
+        vec *fv = &fill_rv[vi];
+        fv->z = SwGpuZ(&u_verts[ii], &world->trans, &params->m_rot);
+        fill_vres[vi] = fv->z > 0;
+        if (fv->z > 0)
+          SwGpuScreen(&u_verts[ii], &world->trans, &params->m_rot, params, fv->z, &fv->x, &fv->y);
+        fill_vgen[vi] = fill_vgen_cur;
+      }
+      res = fill_vres[vi];
+      r_verts[ii] = fill_rv[vi];
+    }
+    else if (gm >= 0) {
+      r_verts[ii].x = r_verts[ii].y = 0;
+      r_verts[ii].z = SwGpuZ(&u_verts[ii], &world->trans, &params->m_rot);
+      res = r_verts[ii].z > 0;
+      if (res && extra)
+        SwGpuScreen(&u_verts[ii], &world->trans, &params->m_rot, params, r_verts[ii].z,
+          &r_verts[ii].x, &r_verts[ii].y);
+      if (GPUCHECK) { SwGpuCheckVert(gm, &u_verts[ii], &world->trans, &params->m_rot, params); }
+    }
+    else if (fill_cache) {
       int vi = poly_verts[ii] - verts;
       if (fill_vgen[vi] != fill_vgen_cur) {
         fill_vres[vi] = SwRotTransPers(&u_verts[ii], &fill_rv[vi], &world->trans,
@@ -988,12 +1216,13 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   else { texid = -1; }
   prim = (poly3i*)*prims_tail;
   for (ii=0;ii<3;ii++) {
-    prim->verts[ii] = r_verts[ii];
+    prim->verts[ii] = gm >= 0 ? u_verts[ii] : r_verts[ii];
     prim->colors[ii] = Rgb8ToA32(colors[ii]);
     prim->uvs[ii] = uvs[ii];
   }
   prim->texid = texid;
   prim->flags = info.semi_trans;
+  if (gm >= 0) { prim->flags |= PRIM_GPU(gm); }
 #ifdef CFLAGS_EXTENSIONS
   if (ext_config.enable_hwpersp && world->header->is_backdrop) {
     prim->flags |= PRIM_FLAG_BACKDROP;
@@ -1022,7 +1251,16 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
 }
 
 static void SwFillWorlds(poly_id_list*, void*, int32_t, int, void * P32 *,
-  sw_transform_struct*, sw_shader_t, sw_shader_t, int);
+  sw_transform_struct*, sw_shader_t, sw_shader_t, int, int*);
+static void SwDark2Shader(vert_id, vec*, rgb8*, sw_transform_struct*);
+
+/* the GPU transforms of a frame's worlds, made when first used */
+static int SwWorldXform(int *wm, sw_transform_struct *params, int world_idx, sw_shader_t post_shader) {
+  if (wm[world_idx] == -2)
+    wm[world_idx] = c1_gpu && post_shader != SwDark2Shader
+      ? SwGpuXform(&params->m_rot, &params->worlds[world_idx].trans, params) : -1;
+  return wm[world_idx];
+}
 
 static void SwTransformAndShadeWorlds(
   poly_id_list *poly_id_list,
@@ -1037,18 +1275,22 @@ static void SwTransformAndShadeWorlds(
   unsigned long long t0;
   int min_z_idx, i;
 
+  int wm[8];
+
   poly_ids = poly_id_list->ids;
   min_z_idx = 0x7FF;
+  for (i=0;i<8;i++) { wm[i] = -2; }
   for (i=poly_id_list->len-1;i>=0;i--)
     SwWorldPoly(params, poly_ids[i].world_idx, poly_ids[i].poly_idx, ot, far,
-      anim_counter, prims_tail, pre_shader, post_shader, &min_z_idx, 0, 0);
+      anim_counter, prims_tail, pre_shader, post_shader, &min_z_idx, 0, 0,
+      SwWorldXform(wm, params, poly_ids[i].world_idx, post_shader));
   if (!c1_world_fill || !cur_zone) { return; }
 #ifdef CFLAGS_EXTENSIONS
   if (ext_config.enable_hwpersp) { return; }
 #endif
   t0 = C1_TimeUs();
   SwFillWorlds(poly_id_list, ot, far, anim_counter, prims_tail, params,
-    pre_shader, post_shader, min_z_idx);
+    pre_shader, post_shader, min_z_idx, wm);
   c1_fill_us += C1_TimeUs() - t0;
 }
 
@@ -1071,7 +1313,8 @@ static void SwFillWorlds(
   sw_transform_struct *params,
   sw_shader_t pre_shader,
   sw_shader_t post_shader,
-  int min_z_idx) {
+  int min_z_idx,
+  int *wm) {
   poly_id *poly_ids;
   zone_header *zh, *nzh;
   wgeo_header *wh, *seen[64];
@@ -1079,7 +1322,7 @@ static void SwFillWorlds(
   zone_world *nw;
   vec trans;
   uint32_t tag;
-  int slots, drawn, n_seen;
+  int slots, drawn, n_seen, gm;
   int i, j, k, n, world_idx, poly_idx;
 
   poly_ids = poly_id_list->ids;
@@ -1100,10 +1343,11 @@ static void SwFillWorlds(
     n = (int)wh->poly_count;
     if (n > 4096) { n = 4096; }
     FillCacheWorld(pre_shader);
+    gm = SwWorldXform(wm, params, world_idx, post_shader);
     for (poly_idx=0;poly_idx<n;poly_idx++) {
       if (fill_mark[world_idx][poly_idx] == fill_gen) { continue; }
       drawn += SwWorldPoly(params, world_idx, poly_idx, ot, far, anim_counter,
-        prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots);
+        prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm);
       if (drawn >= FILL_MAX_DRAWN) { fill_cache = 0; return; }
     }
     fill_cache = 0;
@@ -1139,9 +1383,11 @@ static void SwFillWorlds(
       n = (int)wh->poly_count;
       if (n > 4096) { n = 4096; }
       FillCacheWorld(pre_shader);
+      gm = c1_gpu && post_shader != SwDark2Shader
+        ? SwGpuXform(&fill_params.m_rot, &nw->trans, &fill_params) : -1;
       for (poly_idx=0;poly_idx<n;poly_idx++) {
         drawn += SwWorldPoly(&fill_params, 0, poly_idx, ot, far, anim_counter,
-          prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots);
+          prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm);
         if (drawn >= FILL_MAX_DRAWN) { fill_cache = 0; return; }
       }
       fill_cache = 0;
@@ -1524,4 +1770,4 @@ void SwTransformObjectBounds(gool_bound *bounds, int count, void *ot, void * P32
   }
 }
 
-#endif
+#endif

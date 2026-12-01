@@ -165,7 +165,10 @@ static void ResetPrims(void)
     prim_struct *l = (prim_struct *)context.ot;
     int i;
 
+    extern int c1_xf_n;
+
     context.prims_tail = context.prims_head;
+    c1_xf_n = 2;                                  /* soft.c's GPU transforms */
     for (i = 0; i < 2048; i++, l++) { l->next = l + 1; l->type = 0; }
     ((prim_struct *)context.ot)[2047].next = 0;
 }
@@ -361,16 +364,17 @@ static int Fps60(void) { return 0; }
 #endif
 
 /* 60 fps: the Options (play), FPS60=1 (hosttest); not in the demos */
-static int s_fps60_test, s_wide_test;
+static int s_fps60_test, s_wide_test, s_gpu_test;
 
 static void FrameRate(void)
 {
 #ifdef C1_HOSTTEST
     static int init;
     if (!init) {
-        char *e = getenv("FPS60"), *w = getenv("WIDE");
+        char *e = getenv("FPS60"), *w = getenv("WIDE"), *g = getenv("GPU");
         s_fps60_test = e && atoi(e);
         s_wide_test = w && atoi(w);
+        s_gpu_test = g && atoi(g);
         init = 1;
     }
 #endif
@@ -383,8 +387,11 @@ static void FrameRate(void)
     /* soft.c: the zone's polygons at the edges of the view, which its list
        (the PSX's 4:3, at the path's points) leaves out: at 16:9 and 60 fps */
     {
-        extern int c1_world_fill, c1_view_half_w, c1_view_half_h;
+        extern int c1_world_fill, c1_view_half_w, c1_view_half_h, c1_gpu;
         extern float c1_ot_zoom;
+        /* the renderer: GPU (the RSX transforms the vertices) or PSX (soft.c,
+           the CPU); the Options, L3 with logs.txt (main.c); GPU=1 (hosttest) */
+        c1_gpu = s_play ? C1_MenuGpu() : s_gpu_test;
         int wide = s_play ? C1_MenuWide() : s_wide_test;
         /* 16:9 narrowed: 0 the whole 16:9 view .. 10 as wide as 4:3's (the
            picture 4/3 bigger, its top and bottom past the screen) */
@@ -439,8 +446,9 @@ static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsig
     s_perf.out = t_out;
     if (++s_perf.n == 600) {
         int n = s_perf.n;
-        C1_Log("[perf] %d frames at %s, ms per frame: game %.2f (max %.2f), of it 16:9/60 fill %.2f; draw %.2f (max %.2f); flip %.2f (max %.2f); pace %.2f",
-               n, ext_config.fps_mode ? "60" : "30",
+        extern int c1_gpu;
+        C1_Log("[perf] %s renderer, %d frames at %s, ms per frame: game %.2f (max %.2f), of it 16:9/60 fill %.2f; draw %.2f (max %.2f); flip %.2f (max %.2f); pace %.2f",
+               c1_gpu ? "GPU" : "PSX", n, ext_config.fps_mode ? "60" : "30",
                s_perf.game / 1000.0 / n, s_perf.game_max / 1000.0, s_perf.fill / 1000.0 / n,
                s_perf.draw / 1000.0 / n, s_perf.draw_max / 1000.0,
                s_perf.flip / 1000.0 / n, s_perf.flip_max / 1000.0, s_perf.pace / 1000.0 / n);
@@ -590,6 +598,16 @@ void GLUpdate(void)
     if (frame >= max_frames) {
         snprintf(line, sizeof(line), "E %d lid %d %08x", frame, lid, (unsigned)run_hash);
         report(line);
+#ifdef C1_HOSTTEST
+        {
+            extern int c1_gpucheck;
+            extern unsigned c1_gc_verts, c1_gc_far, c1_gc_faces, c1_gc_facebad;
+            extern double c1_gc_maxerr;
+            if (c1_gpucheck > 0)
+                printf("G verts %u off (more than the PSX rounding) %u maxerr %.3f faces %u wrong %u\n", c1_gc_verts, c1_gc_far,
+                       c1_gc_maxerr, c1_gc_faces, c1_gc_facebad);
+        }
+#endif
         done = 1;
     }
     else if (every > 0 && frame % every == 0) {

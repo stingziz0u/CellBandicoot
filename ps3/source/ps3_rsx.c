@@ -18,6 +18,14 @@
  *         240p is the PSX's own 512x240 (683x240 at 16:9), 480p 640x480
  *         (853x480). 720p: drawn straight.
  *
+ * GPU RENDERER (Options: Renderer GPU, the default): the game's polygons come
+ * as the models and the worlds have them, with their transforms (the PSX's
+ * GTE work: rotation, translation, perspective), and the vertex program
+ * shaders/c1_vp3.vcg does it; each vertex brings its transform's rows. The
+ * order is still the ordering table's (the PSX's), no depth buffer. PSX:
+ * the CPU transforms (pc/gfx/soft.c), as the PSX did, and the vertices
+ * arrive in screen space (shaders/c1_vp.vcg).
+ *
  * VERTICES: a ring in RSX memory split in 3 segments, one per framebuffer.
  * PS3_Video_BeginFrame waits until at most one flip is in flight, so when a
  * segment is reused the RSX has finished the frame that read it. Each block
@@ -44,7 +52,7 @@
 #include "ps3_shader_data.h"
 
 #define RING_SEGMENTS   3
-#define RING_SEG_SIZE   (2 * 1024 * 1024)
+#define RING_SEG_SIZE   (6 * 1024 * 1024)
 #define MAX_TEX         64
 #define IMG_W           512
 #define IMG_H           256
@@ -59,6 +67,16 @@ typedef struct {
     uint8_t col[4];
     uint8_t par[4];
 } rvert_t;
+
+/* The GPU renderer's (80 bytes): 0 pos f32 x4 (the model's)  16 uv  24 colour
+ * 28 par  32 the transform's rows f32 x12, in clip space */
+typedef struct {
+    float   x, y, z, w;
+    float   u, v;
+    uint8_t col[4];
+    uint8_t par[4];
+    float   r[12];
+} rvert3_t;
 
 typedef struct {
     void       *data;
@@ -79,6 +97,11 @@ static int      s_warned_full = 0;
 
 static rsxVertexProgram   *s_vp = NULL;
 static void               *s_vp_ucode = NULL;
+static rsxVertexProgram   *s_vp3 = NULL;      /* the GPU renderer's */
+static void               *s_vp3_ucode = NULL;
+static int                 s_prog = -1;        /* loaded: 0 s_vp, 1 s_vp3 */
+static float               s_xf[C1_XF_MAX][C1_XF_FLOATS];   /* in clip space */
+static int                 s_xf_n = 0;
 static rsxFragmentProgram *s_fp = NULL;
 static void               *s_fp_ucode = NULL;
 static u32                 s_fp_off = 0;
@@ -223,6 +246,13 @@ static int load_shaders(void)
         ps3_log("[rsx] *** the vertex program did not load ***");
         return -1;
     }
+    s_vp3 = (rsxVertexProgram *)shader_vp3_data;
+    rsxVertexProgramGetUCode(s_vp3, &s_vp3_ucode, &size);
+    ps3_logf("[rsx] GPU renderer's vertex program: %u bytes of ucode", (unsigned)size);
+    if (!s_vp3_ucode) {
+        ps3_log("[rsx] *** the GPU renderer's vertex program did not load ***");
+        return -1;
+    }
 
     /* The fragment program's ucode has to be in RSX memory. */
     s_fp = (rsxFragmentProgram *)shader_fp_data;
@@ -332,6 +362,22 @@ static void set_viewport(gcmContextData *ctx, u32 x, u32 y, u32 w, u32 h, u32 sw
     rsxSetScissor(ctx, (u16)x, (u16)y, (u16)w, (u16)h);
 }
 
+/* 0: the screen-space vertex program (rvert_t), 1: the GPU renderer's
+ * (rvert3_t, the transform's rows in TEXCOORD1..3, attributes 9..11) */
+static void use_program(gcmContextData *ctx, int p)
+{
+    int i;
+    if (p == s_prog) return;
+    if (p) rsxLoadVertexProgram(ctx, s_vp3, s_vp3_ucode);
+    else {
+        rsxLoadVertexProgram(ctx, s_vp, s_vp_ucode);
+        for (i = 0; i < 3; i++)                 /* not read: not fetched */
+            rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX0 + 1 + i, 0, 0, 0, 0,
+                                     GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+    }
+    s_prog = p;
+}
+
 void PS3_Rsx_BeginFrame(void)
 {
     gcmContextData *ctx = PS3_Video_Context();
@@ -360,9 +406,11 @@ void PS3_Rsx_BeginFrame(void)
     rsxSetAlphaTestEnable(ctx, GCM_FALSE);
     rsxSetShadeModel(ctx, GCM_SHADE_MODEL_SMOOTH);
 
-    rsxLoadVertexProgram(ctx, s_vp, s_vp_ucode);
+    s_prog = -1;
+    use_program(ctx, 0);
     rsxLoadFragmentProgramLocation(ctx, s_fp, s_fp_off, GCM_LOCATION_RSX);
     s_cur_valid = 0;
+    s_xf_n = 0;
 
     s_frames++;
     if ((s_frames % 600) == 1)
@@ -468,6 +516,7 @@ static void draw_verts(const c1_dvert_t *v, int n, rtex_t *tex, int blend, int s
     s_head = (s_head + bytes + 15u) & ~15u;
 
     apply_state(ctx, tex, blend);
+    use_program(ctx, 0);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_POS, 0, off + 0,
                              sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX0, 0, off + 16,
@@ -493,6 +542,92 @@ void PS3_Rsx_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade)
     else
         shade = C1_SHADE_COLOR;
     draw_verts(v, n, t, blend, shade);
+}
+
+/* the GPU renderer: the transforms of the frame, the game's (the model to
+ * the PSX screen) put in clip space as draw_verts does with the screen */
+void PS3_Rsx_SetTransforms(const float *xf, int count)
+{
+    int i, k;
+
+    if (!s_ready) return;
+    if (!s_in_frame) PS3_Rsx_BeginFrame();      /* s_xscale is this frame's */
+    if (count > C1_XF_MAX) count = C1_XF_MAX;
+    for (i = 0; i < count; i++, xf += C1_XF_FLOATS)
+        for (k = 0; k < 4; k++) {
+            s_xf[i][k]     = xf[k] * s_xscale;
+            s_xf[i][4 + k] = xf[4 + k] * (-1.0f / 120.0f);   /* the PSX's y goes down */
+            s_xf[i][8 + k] = xf[8 + k];
+        }
+    s_xf_n = count;
+}
+
+static void draw_verts3(const c1_gvert_t *v, int n, rtex_t *tex, int blend, int shade)
+{
+    gcmContextData *ctx = PS3_Video_Context();
+    u32 bytes, off;
+    rvert3_t *o;
+    uint8_t p0 = shade == C1_SHADE_COLOR ? 0 : 255;
+    uint8_t p1 = shade == C1_SHADE_TEX2X ? 255 : 0;
+    int i, m;
+
+    if (!s_ready || !ctx || n < 3) return;
+    if (!s_in_frame) PS3_Rsx_BeginFrame();
+
+    bytes = (u32)n * (u32)sizeof(rvert3_t);
+    if (s_head + bytes > RING_SEG_SIZE) {
+        if (!s_warned_full) {
+            ps3_logf("[rsx] *** vertex segment full (%u + %u > %u): triangles dropped ***",
+                     (unsigned)s_head, (unsigned)bytes, (unsigned)RING_SEG_SIZE);
+            s_warned_full = 1;
+        }
+        return;
+    }
+    o = (rvert3_t *)(s_ring + s_seg * RING_SEG_SIZE + s_head);
+    off = s_ring_off + s_seg * RING_SEG_SIZE + s_head;
+    for (i = 0; i < n; i++, o++) {
+        m = v[i].m;
+        if (m < 0 || m >= s_xf_n) m = 0;
+        o->x = v[i].x;
+        o->y = v[i].y;
+        o->z = v[i].z;
+        o->w = 1.0f;
+        o->u = v[i].u;
+        o->v = v[i].v;
+        o->col[0] = v[i].r; o->col[1] = v[i].g; o->col[2] = v[i].b; o->col[3] = v[i].a;
+        o->par[0] = p0; o->par[1] = p1; o->par[2] = 0; o->par[3] = 0;
+        memcpy(o->r, s_xf[m], sizeof(o->r));
+    }
+    s_head = (s_head + bytes + 15u) & ~15u;
+
+    apply_state(ctx, tex, blend);
+    use_program(ctx, 1);
+    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_POS, 0, off + 0,
+                             sizeof(rvert3_t), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX0, 0, off + 16,
+                             sizeof(rvert3_t), 2, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_COLOR0, 0, off + 24,
+                             sizeof(rvert3_t), 4, GCM_VERTEX_DATA_TYPE_U8, GCM_LOCATION_RSX);
+    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_COLOR1, 0, off + 28,
+                             sizeof(rvert3_t), 4, GCM_VERTEX_DATA_TYPE_U8, GCM_LOCATION_RSX);
+    for (i = 0; i < 3; i++)
+        rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX0 + 1 + i, 0, off + 32 + 16 * i,
+                                 sizeof(rvert3_t), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+    rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLES, 0, (u32)n);
+
+    s_draws++;
+    s_verts += (u32)n;
+}
+
+void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
+{
+    rtex_t *t = &s_tex[0];
+
+    if (shade != C1_SHADE_COLOR && tex > 0 && tex <= MAX_TEX && s_tex[tex].used)
+        t = &s_tex[tex];
+    else
+        shade = C1_SHADE_COLOR;
+    draw_verts3(v, n, t, blend, shade);
 }
 
 void PS3_Rsx_Image(int w, int h, const uint32_t *pix, int x, int y)
@@ -561,6 +696,7 @@ static void present_offscreen(void)
     rsxTextureWrapMode(ctx, 0, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE,
                        GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_UNSIGNED_REMAP_NORMAL,
                        GCM_TEXTURE_ZFUNC_NEVER, 0);
+    use_program(ctx, 0);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_POS, 0, off + 0,
                              sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX0, 0, off + 16,

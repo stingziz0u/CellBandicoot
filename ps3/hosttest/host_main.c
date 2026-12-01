@@ -53,6 +53,9 @@ void PS3_Rsx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix)
 void PS3_Rsx_TexDelete(int id) { (void)id; }
 void PS3_Rsx_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade)
 { (void)v; (void)n; (void)tex; (void)blend; (void)shade; }
+void PS3_Rsx_SetTransforms(const float *xf, int count) { (void)xf; (void)count; }
+void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
+{ (void)v; (void)n; (void)tex; (void)blend; (void)shade; }
 void PS3_Rsx_Image(int w, int h, const uint32_t *pix, int x, int y)
 { (void)w; (void)h; (void)pix; (void)x; (void)y; }
 

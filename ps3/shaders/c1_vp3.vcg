@@ -1,0 +1,27 @@
+// CellBandicoot vertex program of the GPU renderer: the game's vertices as
+// the models and the worlds have them, transformed here (the PSX's GTE work:
+// rotation, translation, perspective). Each vertex brings its transform's
+// three rows (TEXCOORD1..3): the model to the screen, homogeneous, already in
+// clip space (the 4:3 or 16:9 scale, y up, the 16:9 narrower view):
+//   x = r0 . (v, 1),  y = r1 . (v, 1),  w = r2 . (v, 1) = the depth
+// z is 0 (no depth buffer: the ordering table's order is the PSX's).
+// The game's screen-space primitives (sprites, the HUD's) come with rows
+// that only scale x and y, and w 1.
+void main(float4 pos : POSITION,
+          float4 col : COLOR0,
+          float4 par : COLOR1,
+          float2 uv  : TEXCOORD0,
+          float4 r0  : TEXCOORD1,
+          float4 r1  : TEXCOORD2,
+          float4 r2  : TEXCOORD3,
+          out float4 opos : POSITION,
+          out float4 ocol : COLOR0,
+          out float4 opar : COLOR1,
+          out float2 ouv  : TEXCOORD0)
+{
+    float4 p = float4(pos.xyz, 1.0);
+    opos = float4(dot(r0, p), dot(r1, p), 0.0, dot(r2, p));
+    ocol = col;
+    opar = par;
+    ouv  = uv;
+}

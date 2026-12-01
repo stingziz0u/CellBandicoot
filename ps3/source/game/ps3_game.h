@@ -61,6 +61,7 @@ typedef struct {
     int res;                 /* drawn at 0: 240, 1: 480, 2: 720 lines, scaled to the screen */
     int overscan;            /* TV overscan: the picture smaller by 0..10 % */
     int wide_fov;            /* 16:9: 0 the widest view .. 10 as wide as 4:3's */
+    int psx_renderer;        /* 0: GPU (the RSX transforms), 1: PSX (the CPU, as the PSX) */
 } c1_options;
 #define C1_RES_240 0
 #define C1_RES_480 1
@@ -69,6 +70,8 @@ typedef struct {
 int C1_MenuFps60(void);
 int C1_MenuWide(void);
 int C1_MenuWideFov(void);
+int C1_MenuGpu(void);                        /* the renderer: 1 GPU, 0 PSX */
+int C1_MenuToggleRenderer(void);             /* L3 (logs.txt): the other one; returns C1_MenuGpu() */
 /* the console's side of them: audio volumes, RSX, pad (main.c) */
 void C1_ApplyOptions(const c1_options *o);
 /* the menus (c1_menu.c): called by GLUpdate each play-mode frame, after the

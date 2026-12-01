@@ -97,10 +97,26 @@ static void recording_frame(void)
         notice("Audio record: no memory", 120);
 }
 
+/* L3, only with logs.txt (a test toggle, as in the other ports): the GPU
+ * renderer or the PSX's (the CPU), to compare them (the [perf] lines of the
+ * log say which one); the Options' Renderer shows it too */
+static void renderer_frame(void)
+{
+    if (!ps3_log_enabled() || !PS3_Pad_Pressed(PAD_L3)) return;
+    if (C1_MenuToggleRenderer()) {
+        notice("Renderer: GPU", 120);
+        ps3_log("[L3] renderer: GPU");
+    }
+    else {
+        notice("Renderer: PSX (CPU)", 120);
+        ps3_log("[L3] renderer: PSX (CPU)");
+    }
+}
+
 int C1_FrameHook(int frame, int frames)
 {
     sysUtilCheckCallback();          /* without pumping the queue the event never arrives */
-    if (s_playing) { PS3_Pad_Frame(); recording_frame(); }
+    if (s_playing) { PS3_Pad_Frame(); recording_frame(); renderer_frame(); }
     else PS3_Test_Progress(frame, frames);
     return s_exit_requested;
 }

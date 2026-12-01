@@ -20,6 +20,14 @@
  *                (opaque, or alpha for the fade)
  *   images       title screens, RGB_SCALE 1, opaque
  *
+ * The GPU renderer (Options: Renderer GPU, soft.c's c1_gpu): the polygons
+ * soft.c marks PRIM_FLAG_GPU have the model's or the world's vertices and
+ * the index of their transform in c1_xf (bit 16 of flags); they go to the
+ * RSX as c1_gvert_t (PS3_Rsx_Draw3), which transforms them. The others
+ * (sprites, fragments, text) are in screen space as before, drawn the same
+ * way with the screen's transforms 0 (as it is) and 1 (the 16:9 narrower
+ * view). The order is the table's either way.
+ *
  * Compiled with the game's headers.
  */
 
@@ -43,7 +51,12 @@ extern rgb8 sky_color;
 #define BATCH_MAX 8190       /* vertices, a multiple of 3 */
 
 static c1_dvert_t s_batch[BATCH_MAX];
-static int s_n, s_tex = -1, s_blend = -1, s_shade = -1;
+static c1_gvert_t s_gbatch[BATCH_MAX];       /* the GPU renderer's */
+static int s_n, s_tex = -1, s_blend = -1, s_shade = -1, s_3d = 0;
+
+#define PRIM_FLAG_GPU 0x8000                 /* soft.c */
+extern float c1_xf[C1_XF_MAX][C1_XF_FLOATS];
+extern int c1_xf_n;
 
 /* The ordering table's batches of the last frame, kept: GLUpdate empties
  * the table after drawing it, and a menu over the frame draws it again
@@ -52,17 +65,22 @@ static int s_n, s_tex = -1, s_blend = -1, s_shade = -1;
 #define REC_BATCHES 4096
 typedef struct { int first, n, tex, blend, shade; } rec_batch_t;
 static c1_dvert_t  s_rec_v[REC_VERTS];
+static c1_gvert_t  s_rec_g[REC_VERTS];       /* or these, with s_rec_xf */
 static rec_batch_t s_rec_b[REC_BATCHES];
-static int s_rec_nv = 0, s_rec_nb = 0, s_rec_on = 0;
+static int s_rec_nv = 0, s_rec_nb = 0, s_rec_on = 0, s_rec_3d = 0;
+static float s_rec_xf[C1_XF_MAX][C1_XF_FLOATS];
+static int s_rec_xf_n = 0;
 
 static void flush(void)
 {
     if (s_n) {
-        PS3_Rsx_Draw(s_batch, s_n, s_tex, s_blend, s_shade);
+        if (s_3d) PS3_Rsx_Draw3(s_gbatch, s_n, s_tex, s_blend, s_shade);
+        else      PS3_Rsx_Draw(s_batch, s_n, s_tex, s_blend, s_shade);
         if (s_rec_on && s_rec_nb < REC_BATCHES && s_rec_nv + s_n <= REC_VERTS) {
             rec_batch_t *b = &s_rec_b[s_rec_nb++];
             b->first = s_rec_nv; b->n = s_n; b->tex = s_tex; b->blend = s_blend; b->shade = s_shade;
-            memcpy(&s_rec_v[s_rec_nv], s_batch, (size_t)s_n * sizeof(c1_dvert_t));
+            if (s_3d) memcpy(&s_rec_g[s_rec_nv], s_gbatch, (size_t)s_n * sizeof(c1_gvert_t));
+            else      memcpy(&s_rec_v[s_rec_nv], s_batch, (size_t)s_n * sizeof(c1_dvert_t));
             s_rec_nv += s_n;
         }
     }
@@ -71,7 +89,7 @@ static void flush(void)
 
 static void use(int tex, int blend, int shade)
 {
-    if (tex != s_tex || blend != s_blend || shade != s_shade || s_n + 3 > BATCH_MAX) {
+    if (tex != s_tex || blend != s_blend || shade != s_shade || s_n + 6 > BATCH_MAX) {   /* a quad: 6 */
         flush();
         s_tex = tex;
         s_blend = blend;
@@ -84,17 +102,20 @@ static void use(int tex, int blend, int shade)
  * past the 4:3 the levels were made for); the HUD's stay (gool.c marks the
  * primitives the HUD objects add: C1P_KeepBegin/End). */
 float c1_ot_zoom = 1.0f;
+int c1_keep_on = 0;                  /* between KeepBegin and KeepEnd (soft.c) */
 #define KEEP_MAX 64
 static uintptr_t s_keep_lo[KEEP_MAX], s_keep_hi[KEEP_MAX];
 static int s_keep_n = 0;
 
 void C1P_KeepBegin(void)
 {
+    c1_keep_on = 1;
     if (s_keep_n < KEEP_MAX) s_keep_lo[s_keep_n] = (uintptr_t)(uint32_t)context.prims_tail;
 }
 
 void C1P_KeepEnd(void)
 {
+    c1_keep_on = 0;
     if (s_keep_n < KEEP_MAX) {
         s_keep_hi[s_keep_n] = (uintptr_t)(uint32_t)context.prims_tail;
         if (s_keep_hi[s_keep_n] > s_keep_lo[s_keep_n]) s_keep_n++;
@@ -127,6 +148,30 @@ static void vert(const vec *v, const rgba *c, const fvec *uv)
     o->a = 255;
 }
 
+/* the GPU renderer's: a vertex of the model (transform m) or of the screen */
+static void gvert(const vec *v, const rgba *c, const fvec *uv, int m)
+{
+    c1_gvert_t *o = &s_gbatch[s_n++];
+
+    o->x = (float)v->x;
+    o->y = (float)v->y;
+    o->z = (float)v->z;
+    o->m = m;
+    o->u = uv->x;
+    o->v = uv->y;
+    o->r = (uint8_t)(c->r >> 24);
+    o->g = (uint8_t)(c->g >> 24);
+    o->b = (uint8_t)(c->b >> 24);
+    o->a = 255;
+}
+
+static int xf_of(int flags)
+{
+    int m = (flags & PRIM_FLAG_GPU) ? ((unsigned)flags >> 16) & 0x7FFF : -1;
+    if (m >= 0 && m < c1_xf_n) return m;
+    return s_z == 1.0f ? 0 : 1;              /* screen space */
+}
+
 static int blend_of(int flags)
 {
     switch (flags & 3) {
@@ -147,19 +192,41 @@ void C1P_DrawOT(void)
     s_tex = s_blend = s_shade = -1;
     s_rec_on = 1;
     s_rec_nv = s_rec_nb = 0;
+    /* the GPU renderer's transforms: the screen's, then soft.c's */
+    s_3d = c1_xf_n > 2;
+    s_rec_3d = s_3d;
+    if (s_3d) {
+        float *r0 = c1_xf[0], *r1 = c1_xf[1];
+        memset(r0, 0, 2 * C1_XF_FLOATS * sizeof(float));
+        r0[0] = r0[5] = r0[11] = 1.0f;                      /* x, y, w 1 */
+        r1[0] = r1[5] = c1_ot_zoom; r1[11] = 1.0f;          /* narrowed */
+        PS3_Rsx_SetTransforms(&c1_xf[0][0], c1_xf_n);
+        s_rec_xf_n = c1_xf_n;
+        memcpy(s_rec_xf, c1_xf, (size_t)c1_xf_n * sizeof(c1_xf[0]));
+    }
     while (prim && guard++ < 400000) {
         s_z = zoom_of(prim);
         if (prim->type == 1) {
             poly3i *p = (poly3i *)prim;
             int tex = p->texid > 0 ? p->texid : 0;
             use(tex, blend_of(p->flags), tex ? C1_SHADE_TEX2X : C1_SHADE_COLOR);
-            for (i = 0; i < 3; i++) vert(&p->verts[i], &p->colors[i], &p->uvs[i]);
+            if (s_3d) {
+                int m = xf_of(p->flags);
+                for (i = 0; i < 3; i++) gvert(&p->verts[i], &p->colors[i], &p->uvs[i], m);
+            }
+            else
+                for (i = 0; i < 3; i++) vert(&p->verts[i], &p->colors[i], &p->uvs[i]);
         }
         else if (prim->type >= 2) {
             poly4i *p = (poly4i *)prim;
             int tex = (prim->type == 2 && p->texid > 0) ? p->texid : 0;   /* type 3: no texture */
             use(tex, blend_of(p->flags), tex ? C1_SHADE_TEX2X : C1_SHADE_COLOR);
-            for (i = 0; i < 6; i++) vert(&p->verts[quad[i]], &p->colors[quad[i]], &p->uvs[quad[i]]);
+            if (s_3d) {
+                int m = xf_of(p->flags);
+                for (i = 0; i < 6; i++) gvert(&p->verts[quad[i]], &p->colors[quad[i]], &p->uvs[quad[i]], m);
+            }
+            else
+                for (i = 0; i < 6; i++) vert(&p->verts[quad[i]], &p->colors[quad[i]], &p->uvs[quad[i]]);
         }
         /* links are 32 bits: everything lives below 4 GB */
         prim = (prim_struct *)(uintptr_t)((uint32_t)prim->next & ~3u);
@@ -168,6 +235,7 @@ void C1P_DrawOT(void)
     s_rec_on = 0;
     s_keep_n = 0;
     s_z = 1.0f;
+    s_3d = 0;
 }
 
 /* GLDrawRect: x, y in the 512x240 frame (0,0 top left). */
@@ -264,8 +332,12 @@ void C1P_DrawFrozen(void)
     int i;
     for (i = 0; i < s_img_last_n; i++)
         PS3_Rsx_Image(s_img_last[i].w, s_img_last[i].h, s_img_last[i].pix, s_img_last[i].x, s_img_last[i].y);
+    if (s_rec_3d) PS3_Rsx_SetTransforms(&s_rec_xf[0][0], s_rec_xf_n);
     for (i = 0; i < s_rec_nb; i++)
-        PS3_Rsx_Draw(&s_rec_v[s_rec_b[i].first], s_rec_b[i].n, s_rec_b[i].tex, s_rec_b[i].blend, s_rec_b[i].shade);
+        if (s_rec_3d)
+            PS3_Rsx_Draw3(&s_rec_g[s_rec_b[i].first], s_rec_b[i].n, s_rec_b[i].tex, s_rec_b[i].blend, s_rec_b[i].shade);
+        else
+            PS3_Rsx_Draw(&s_rec_v[s_rec_b[i].first], s_rec_b[i].n, s_rec_b[i].tex, s_rec_b[i].blend, s_rec_b[i].shade);
 }
 
 /* A line of text in the 8x16 font: each font pixel px x py frame pixels (the

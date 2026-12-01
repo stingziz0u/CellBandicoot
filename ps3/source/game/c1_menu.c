@@ -69,7 +69,7 @@ int c1_menu_hide_text = 0;
 /* ------------------------------------------------------------------ */
 /* options                                                             */
 
-static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0, 0, C1_RES_720, 0, 0 };
+static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0, 0, C1_RES_720, 0, 0, 0 };
 static int s_inited = 0;
 
 static const struct { const char *name; int *v; } s_cfg[] = {
@@ -79,6 +79,7 @@ static const struct { const char *name; int *v; } s_cfg[] = {
     { "stick", &s_opt.stick },       { "jump_circle", &s_opt.jump_circle },
     { "fps60", &s_opt.fps60 },       { "resolution", &s_opt.res },
     { "overscan", &s_opt.overscan }, { "wide_fov", &s_opt.wide_fov },
+    { "psx_renderer", &s_opt.psx_renderer },
 };
 #define NCFG (int)(sizeof(s_cfg) / sizeof(s_cfg[0]))
 
@@ -111,12 +112,17 @@ static void options_load(void)
     if (s_opt.overscan < 0 || s_opt.overscan > 10) s_opt.overscan = 0;
     if (s_opt.wide_fov < 0 || s_opt.wide_fov > 10) s_opt.wide_fov = 0;
     s_opt.fps60 = s_opt.fps60 != 0;
+    s_opt.psx_renderer = s_opt.psx_renderer != 0;
     s_opt.wide = s_opt.wide != 0;
 }
 
 int C1_MenuFps60(void) { return s_opt.fps60; }
 int C1_MenuWide(void) { return s_opt.wide; }
 int C1_MenuWideFov(void) { return s_opt.wide_fov; }
+int C1_MenuGpu(void) { return !s_opt.psx_renderer; }
+/* L3 with logs.txt (main.c): to compare the two; kept as the Options' until
+   they are saved */
+int C1_MenuToggleRenderer(void) { s_opt.psx_renderer = !s_opt.psx_renderer; return C1_MenuGpu(); }
 
 static void options_save(void)
 {
@@ -402,6 +408,7 @@ enum { ACT_NONE, ACT_BACK, ACT_DISPLAY, ACT_AUDIO, ACT_CONTROLS, ACT_SAVE, ACT_L
 static const char *const k_offon[] = { "Off", "On" };
 static const char *const k_aspect[] = { "4:3", "16:9" };
 static const char *const k_fps[] = { "30", "60" };
+static const char *const k_renderer[] = { "GPU", "PSX (CPU)" };
 static const char *const k_res[] = { "240p", "480p", "720p" };
 static const char *const k_overscan[] = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" };
 static const char *const k_sound[] = { "Stereo", "Mono" };
@@ -585,9 +592,10 @@ static int run_options(int in_game, int *first)
                 { "TV overscan", &s_opt.overscan, 0, 10, k_overscan, 0 },
                 { "Smooth textures", &s_opt.filter, 0, 1, k_offon, 0 },
                 { "Show frame rate", &s_opt.show_fps, 0, 1, k_offon, 0 },
+                { "Renderer", &s_opt.psx_renderer, 0, 1, k_renderer, 0 },
                 { "Back", NULL, 0, 0, NULL, ACT_BACK },
             };
-            run_items("DISPLAY / PERFORMANCE", it, 8, first);
+            run_items("DISPLAY / PERFORMANCE", it, 9, first);
         }
         else if (act == ACT_AUDIO) {
             item_t it[] = {
