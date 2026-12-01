@@ -63,16 +63,14 @@ static inline void PadUpdatePbak(pad *pad) {
     ++cur_pbak_frame;
     count = cur_pbak_header->frame_count;
     if (held & 0x9F0 || (cur_pbak_frame >= &cur_pbak_header->frames[count])) { /* X, [], /\, O, start, or select pressed? */
-      /* CellBandicoot: inverted. As decompiled, a level's demo set 0 at its
-         end and never went back to the title; the caption gets the event
-         (fade out, back to the title) when the island map is not shown. */
-      if (!island_cam_rot_x) {
-        arg = 0;
-        GoolSendEvent(0, caption_obj, 0xE00, 1, &arg);
-        pad_lock = 3;
-      }
-      else
-        pad_lock = 0;
+      /* CellBandicoot: always the caption's event (fade out, back to the
+         title). As decompiled it depended on island_cam_rot_x: 0 at boot
+         (patch 12 went by that), not after the island map was shown; then
+         pad_lock 0 ended the playback and the pad took Crash over. The
+         demos are only played from the title. */
+      arg = 0;
+      GoolSendEvent(0, caption_obj, 0xE00, 1, &arg);
+      pad_lock = 3;
     }
   }
   else if (pad_lock == 3)

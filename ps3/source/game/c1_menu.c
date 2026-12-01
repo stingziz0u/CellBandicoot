@@ -354,11 +354,11 @@ static void text_center(int y, const char *s, int st)
     text(256 - (int)(text_width(s) / 2), y, s, st);
 }
 
-/* the panel over the screen: dimmed, a dark box */
+/* the panel over the screen: a light dark box, the screen's background
+ * (the load screen's blue stone) seen through it */
 static void panel(void)
 {
-    C1P_DrawShade(0, 12, 512, 216, 0, 0, 0, 150);
-    C1P_DrawShade(40, 22, 432, 196, 24, 12, 4, 170);
+    C1P_DrawShade(40, 22, 432, 196, 8, 6, 20, 110);
 }
 
 /* set by C1_MenuUnderlay: this frame has the panel already */
@@ -376,6 +376,7 @@ static void bars_and_show(void)
 {
     C1P_DrawRect(0, 0, 512, 12, 0, 0, 0);
     C1P_DrawRect(0, 228, 512, 12, 0, 0, 0);
+    TexturesUpdate();               /* letters not used before (digits): GLUpdate does it, not run now */
     PS3_Rsx_EndFrame();
     s_diag = 0;
 }
@@ -681,6 +682,8 @@ static void modal_end(void)
     C1P_DrawRect(0, 0, 512, 12, 0, 0, 0);
     C1P_DrawRect(0, 228, 512, 12, 0, 0, 0);
     s_game_prev = C1_PadRead();
+    s_fps_t0 = 0;                   /* the menu's time is not the game's frame rate */
+    s_fps_frames = 0;
 }
 
 void C1_MenuFrame(void)

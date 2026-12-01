@@ -45,9 +45,27 @@ extern rgb8 sky_color;
 static c1_dvert_t s_batch[BATCH_MAX];
 static int s_n, s_tex = -1, s_blend = -1, s_shade = -1;
 
+/* The ordering table's batches of the last frame, kept: GLUpdate empties
+ * the table after drawing it, and a menu over the frame draws it again
+ * (C1P_DrawFrozen). The load screen's stone background is world geometry. */
+#define REC_VERTS   60000
+#define REC_BATCHES 4096
+typedef struct { int first, n, tex, blend, shade; } rec_batch_t;
+static c1_dvert_t  s_rec_v[REC_VERTS];
+static rec_batch_t s_rec_b[REC_BATCHES];
+static int s_rec_nv = 0, s_rec_nb = 0, s_rec_on = 0;
+
 static void flush(void)
 {
-    if (s_n) PS3_Rsx_Draw(s_batch, s_n, s_tex, s_blend, s_shade);
+    if (s_n) {
+        PS3_Rsx_Draw(s_batch, s_n, s_tex, s_blend, s_shade);
+        if (s_rec_on && s_rec_nb < REC_BATCHES && s_rec_nv + s_n <= REC_VERTS) {
+            rec_batch_t *b = &s_rec_b[s_rec_nb++];
+            b->first = s_rec_nv; b->n = s_n; b->tex = s_tex; b->blend = s_blend; b->shade = s_shade;
+            memcpy(&s_rec_v[s_rec_nv], s_batch, (size_t)s_n * sizeof(c1_dvert_t));
+            s_rec_nv += s_n;
+        }
+    }
     s_n = 0;
 }
 
@@ -93,6 +111,8 @@ void C1P_DrawOT(void)
 
     s_n = 0;
     s_tex = s_blend = s_shade = -1;
+    s_rec_on = 1;
+    s_rec_nv = s_rec_nb = 0;
     while (prim && guard++ < 400000) {
         if (prim->type == 1) {
             poly3i *p = (poly3i *)prim;
@@ -110,6 +130,7 @@ void C1P_DrawOT(void)
         prim = (prim_struct *)(uintptr_t)((uint32_t)prim->next & ~3u);
     }
     flush();
+    s_rec_on = 0;
 }
 
 /* GLDrawRect: x, y in the 512x240 frame (0,0 top left). */
@@ -206,7 +227,8 @@ void C1P_DrawFrozen(void)
     int i;
     for (i = 0; i < s_img_last_n; i++)
         PS3_Rsx_Image(s_img_last[i].w, s_img_last[i].h, s_img_last[i].pix, s_img_last[i].x, s_img_last[i].y);
-    C1P_DrawOT();
+    for (i = 0; i < s_rec_nb; i++)
+        PS3_Rsx_Draw(&s_rec_v[s_rec_b[i].first], s_rec_b[i].n, s_rec_b[i].tex, s_rec_b[i].blend, s_rec_b[i].shade);
 }
 
 /* A line of text in the 8x16 font: each font pixel px x py frame pixels (the

@@ -418,8 +418,17 @@ void GLUpdate(void)
         ticks_cur_frame = te - context.draw_stamp; /* between this sync and the last draw */
     else
         ticks_cur_frame = 17;
-    while (s_play && te - context.draw_stamp < WaitTime()) {   /* no faster than 30 (60) fps */
-        C1_SleepUs(500);
+    /* no faster than 30 (60) fps: by the real clock since the last frame.
+     * By the game's clock (gl.c) a demo stalled: PbakStart sets draw_stamp
+     * to the recording's, which can be minutes ahead of the console's
+     * clock; the game waited for it (a black screen, the pad dead). */
+    if (s_play) {
+        static ticks_t pace = 0;
+        ticks_t now = RealTicks();
+        if (now - pace > 0 && now - pace < 8 * 34)
+            while (RealTicks() - pace < WaitTime())
+                C1_SleepUs(500);
+        pace = RealTicks();
         te = GetTicksElapsed();
     }
     if (pbak_state == 2)
