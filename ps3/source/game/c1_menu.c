@@ -69,7 +69,7 @@ int c1_menu_hide_text = 0;
 /* ------------------------------------------------------------------ */
 /* options                                                             */
 
-static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0, 0, C1_RES_720, 0 };
+static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0, 0, C1_RES_720, 0, 0 };
 static int s_inited = 0;
 
 static const struct { const char *name; int *v; } s_cfg[] = {
@@ -78,7 +78,7 @@ static const struct { const char *name; int *v; } s_cfg[] = {
     { "wide", &s_opt.wide },         { "show_fps", &s_opt.show_fps },
     { "stick", &s_opt.stick },       { "jump_circle", &s_opt.jump_circle },
     { "fps60", &s_opt.fps60 },       { "resolution", &s_opt.res },
-    { "overscan", &s_opt.overscan },
+    { "overscan", &s_opt.overscan }, { "wide_fov", &s_opt.wide_fov },
 };
 #define NCFG (int)(sizeof(s_cfg) / sizeof(s_cfg[0]))
 
@@ -109,12 +109,14 @@ static void options_load(void)
     if (s_opt.sfx < 0 || s_opt.sfx > 10) s_opt.sfx = 10;
     if (s_opt.res < C1_RES_240 || s_opt.res > C1_RES_720) s_opt.res = C1_RES_720;
     if (s_opt.overscan < 0 || s_opt.overscan > 10) s_opt.overscan = 0;
+    if (s_opt.wide_fov < 0 || s_opt.wide_fov > 10) s_opt.wide_fov = 0;
     s_opt.fps60 = s_opt.fps60 != 0;
     s_opt.wide = s_opt.wide != 0;
 }
 
 int C1_MenuFps60(void) { return s_opt.fps60; }
 int C1_MenuWide(void) { return s_opt.wide; }
+int C1_MenuWideFov(void) { return s_opt.wide_fov; }
 
 static void options_save(void)
 {
@@ -579,12 +581,13 @@ static int run_options(int in_game, int *first)
                 { "Frame rate", &s_opt.fps60, 0, 1, k_fps, 0 },
                 { "Resolution", &s_opt.res, C1_RES_240, C1_RES_720, k_res, 0 },
                 { "Screen", &s_opt.wide, 0, 1, k_aspect, 0 },
+                { "16:9 narrower view", &s_opt.wide_fov, 0, 10, k_overscan, 0 },
                 { "TV overscan", &s_opt.overscan, 0, 10, k_overscan, 0 },
                 { "Smooth textures", &s_opt.filter, 0, 1, k_offon, 0 },
                 { "Show frame rate", &s_opt.show_fps, 0, 1, k_offon, 0 },
                 { "Back", NULL, 0, 0, NULL, ACT_BACK },
             };
-            run_items("DISPLAY / PERFORMANCE", it, 7, first);
+            run_items("DISPLAY / PERFORMANCE", it, 8, first);
         }
         else if (act == ACT_AUDIO) {
             item_t it[] = {

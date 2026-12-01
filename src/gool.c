@@ -1400,6 +1400,7 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
     cur_obj = 0; /* indicate that there is no 'current object' to display */
     return SUCCESS; /* ...and don't render or display the object */
   }
+  category = 0; /* CellBandicoot: read below (the HUD) */
   if (((status_b & GOOL_FLAG_FORCE_UPDATE) ||
       (obj->state_flags & GOOL_FLAG_MENUTEXT_STATE))
        && (cur_display_flags & GOOL_FLAG_FORCE_DISP_MENUS))
@@ -1423,6 +1424,17 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
 #ifdef CFLAGS_EXTENSIONS
     extern gool_object *hover_obj;
     if (obj == hover_obj) GoolObjectHighlight(obj);
+#endif
+#ifndef PSX
+    /* CellBandicoot: the HUD (category 0x200: the counters, their icons)
+       stays where it is when the 16:9 view is narrowed (c1_play.c) */
+    if (category == 0x200) {
+      extern void C1P_KeepBegin(void), C1P_KeepEnd(void);
+      C1P_KeepBegin();
+      GoolObjectTransform(obj);
+      C1P_KeepEnd();
+    }
+    else
 #endif
     GoolObjectTransform(obj);
   }
@@ -1467,11 +1479,13 @@ void GoolObjectTransform(gool_object *obj) {
 #else
   ot = context.ot;
   { /* CellBandicoot: a title menu over the load screen (c1_menu.c) shows
-       only its stone background, the world: the screen's objects (its
-       frame, its slots) are hidden; its text objects only for their font */
+       only its blue stone background, a model (vtx, 288 polygons over the
+       whole screen): the screen's big panel (frag) and its cursor (sprite)
+       are hidden; its text objects are hidden in GoolTextObjectTransform
+       (they are still seen there, for their font). */
     extern int c1_menu_hide_text;
-    if (c1_menu_hide_text && anim && anim->type != GOOL_ANIM_TYPE_FONT
-      && anim->type != GOOL_ANIM_TYPE_TEXT) { return; } }
+    if (c1_menu_hide_text && anim && (anim->type == GOOL_ANIM_TYPE_FRAG
+      || anim->type == GOOL_ANIM_TYPE_SPRITE)) { return; } }
 #endif
   switch (anim->type) {
   case GOOL_ANIM_TYPE_VTX:

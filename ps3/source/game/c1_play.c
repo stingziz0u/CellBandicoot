@@ -79,12 +79,46 @@ static void use(int tex, int blend, int shade)
     }
 }
 
+/* 16:9 view narrowed (Options, c1_glue.c): the ordering table's polygons
+ * scaled about the middle of the frame (the field of view narrower, less
+ * past the 4:3 the levels were made for); the HUD's stay (gool.c marks the
+ * primitives the HUD objects add: C1P_KeepBegin/End). */
+float c1_ot_zoom = 1.0f;
+#define KEEP_MAX 64
+static uintptr_t s_keep_lo[KEEP_MAX], s_keep_hi[KEEP_MAX];
+static int s_keep_n = 0;
+
+void C1P_KeepBegin(void)
+{
+    if (s_keep_n < KEEP_MAX) s_keep_lo[s_keep_n] = (uintptr_t)(uint32_t)context.prims_tail;
+}
+
+void C1P_KeepEnd(void)
+{
+    if (s_keep_n < KEEP_MAX) {
+        s_keep_hi[s_keep_n] = (uintptr_t)(uint32_t)context.prims_tail;
+        if (s_keep_hi[s_keep_n] > s_keep_lo[s_keep_n]) s_keep_n++;
+    }
+}
+
+static float zoom_of(const void *prim)
+{
+    uintptr_t a = (uintptr_t)prim;
+    int i;
+    if (c1_ot_zoom == 1.0f) return 1.0f;
+    for (i = 0; i < s_keep_n; i++)
+        if (a >= s_keep_lo[i] && a < s_keep_hi[i]) return 1.0f;
+    return c1_ot_zoom;
+}
+
+static float s_z = 1.0f;          /* this primitive's */
+
 static void vert(const vec *v, const rgba *c, const fvec *uv)
 {
     c1_dvert_t *o = &s_batch[s_n++];
 
-    o->x = (float)v->x;
-    o->y = (float)v->y;
+    o->x = (float)v->x * s_z;
+    o->y = (float)v->y * s_z;
     o->u = uv->x;
     o->v = uv->y;
     o->r = (uint8_t)(c->r >> 24);
@@ -114,6 +148,7 @@ void C1P_DrawOT(void)
     s_rec_on = 1;
     s_rec_nv = s_rec_nb = 0;
     while (prim && guard++ < 400000) {
+        s_z = zoom_of(prim);
         if (prim->type == 1) {
             poly3i *p = (poly3i *)prim;
             int tex = p->texid > 0 ? p->texid : 0;
@@ -131,6 +166,8 @@ void C1P_DrawOT(void)
     }
     flush();
     s_rec_on = 0;
+    s_keep_n = 0;
+    s_z = 1.0f;
 }
 
 /* GLDrawRect: x, y in the 512x240 frame (0,0 top left). */

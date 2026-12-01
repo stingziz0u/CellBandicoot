@@ -383,10 +383,16 @@ static void FrameRate(void)
     /* soft.c: the zone's polygons at the edges of the view, which its list
        (the PSX's 4:3, at the path's points) leaves out: at 16:9 and 60 fps */
     {
-        extern int c1_world_fill, c1_view_half_w;
+        extern int c1_world_fill, c1_view_half_w, c1_view_half_h;
+        extern float c1_ot_zoom;
         int wide = s_play ? C1_MenuWide() : s_wide_test;
+        /* 16:9 narrowed: 0 the whole 16:9 view .. 10 as wide as 4:3's (the
+           picture 4/3 bigger, its top and bottom past the screen) */
+        float z = wide ? 1.0f + (float)(s_play ? C1_MenuWideFov() : 0) / 30.0f : 1.0f;
+        c1_ot_zoom = z;
         c1_world_fill = wide || ext_config.fps_mode;
-        c1_view_half_w = wide ? 342 : 256;
+        c1_view_half_w = (int)((wide ? 342 : 256) / z) + 1;
+        c1_view_half_h = (int)(120 / z) + 1;
     }
 }
 
@@ -411,12 +417,45 @@ static void SoundTick(void)
 static int s_fade_hold = 0;
 static ticks_t s_fade_hold_t0;
 
+/* [perf] in the log (with logs.txt), every 600 frames: where a frame's time
+ * goes. game: from the last frame's end to GLUpdate (the objects, their
+ * transforms, the world's, all on the PPU); fill: of that, the 16:9 / 60 fps
+ * edge polygons (soft.c); draw: GLUpdate to the frame's end (drawing the
+ * ordering table, the RSX commands); flip: PS3_Rsx_EndFrame (waiting for
+ * the RSX / the screen); pace: sleeping to hold 30 or 60 fps. In ms. */
+unsigned long long c1_fill_us = 0;
+static struct { unsigned long long out, game, game_max, fill, draw, draw_max, flip, flip_max, pace; int n; } s_perf;
+
+static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsigned long long t_out,
+                      unsigned long long pace_us)
+{
+    unsigned long long g = s_perf.out ? t_in - s_perf.out : 0, d = t_drawn - t_in, f = t_out - t_drawn;
+    if (g > 1000000) g = 0;                       /* a load, a menu */
+    s_perf.game += g; if (g > s_perf.game_max) s_perf.game_max = g;
+    s_perf.draw += d; if (d > s_perf.draw_max) s_perf.draw_max = d;
+    s_perf.flip += f; if (f > s_perf.flip_max) s_perf.flip_max = f;
+    s_perf.fill += c1_fill_us; c1_fill_us = 0;
+    s_perf.pace += pace_us;
+    s_perf.out = t_out;
+    if (++s_perf.n == 600) {
+        int n = s_perf.n;
+        C1_Log("[perf] %d frames at %s, ms per frame: game %.2f (max %.2f), of it 16:9/60 fill %.2f; draw %.2f (max %.2f); flip %.2f (max %.2f); pace %.2f",
+               n, ext_config.fps_mode ? "60" : "30",
+               s_perf.game / 1000.0 / n, s_perf.game_max / 1000.0, s_perf.fill / 1000.0 / n,
+               s_perf.draw / 1000.0 / n, s_perf.draw_max / 1000.0,
+               s_perf.flip / 1000.0 / n, s_perf.flip_max / 1000.0, s_perf.pace / 1000.0 / n);
+        memset(&s_perf, 0, sizeof(s_perf));
+        s_perf.out = t_out;
+    }
+}
+
 void GLUpdate(void)
 {
     char line[160];
     int np = 0, no = 0, i, lid, step;
     uint32_t hp = 0, ho = 2166136261u;
     ticks_t te, since;
+    unsigned long long t_in = C1_TimeUs(), t_pace = 0;
 
     FrameRate();
     cur_display_flags = next_display_flags;
@@ -443,9 +482,11 @@ void GLUpdate(void)
     if (s_play) {
         static ticks_t pace = 0;
         ticks_t now = RealTicks();
+        t_pace = C1_TimeUs();
         if (now - pace > 0 && now - pace < 8 * 34)
             while (RealTicks() - pace < WaitTime())
                 C1_SleepUs(500);
+        t_pace = C1_TimeUs() - t_pace;
         pace = RealTicks();
         te = GetTicksElapsed();
     }
@@ -494,7 +535,7 @@ void GLUpdate(void)
 #endif
     if (s_play) C1_MenuUnderlay();                /* a title menu coming or going */
 #ifdef C1_HOSTTEST
-    if (getenv("TRANSLOG")) printf("T f %d lid %d fade %d prims %d skip %d imgs?\n", frame, (int)ns.ldat->lid, fade_counter, np, ns.draw_skip_counter);
+    if (getenv("TRANSLOG")) printf("T f %d lid %d fade %d prims %d skip %d flags %x\n", frame, (int)ns.ldat->lid, fade_counter, np, ns.draw_skip_counter, (unsigned)cur_display_flags);
 #endif
     /* A fade out that ends on 0 (display flag 0x200000: the screen is about
      * to change) left the next frames without the black overlay: the old
@@ -536,7 +577,11 @@ void GLUpdate(void)
         { const char *n = C1_Notice(); if (n) C1P_DrawText(4, 1, n, 255, 230, 64); }
         C1P_FrameDrawn();
         C1_MenuFrame();                           /* Options, saves (c1_menu.c) */
-        PS3_Rsx_EndFrame();
+        {
+            unsigned long long t_drawn = C1_TimeUs();
+            PS3_Rsx_EndFrame();
+            PerfFrame(t_in + t_pace, t_drawn, C1_TimeUs(), t_pace);
+        }
         ++frame;
         if (C1_FrameHook(frame, 0)) done = 1;
         return;

@@ -333,10 +333,14 @@ int TitleLoading(lid_t lid, uint8_t *image_data, nsd *nsd) {
   /* CellBandicoot: the conversion was left out, so this drew whatever
      image_cvt last held (the previous screen, e.g. the island map) at full
      brightness in the middle of a fade to black. The loading image is a
-     256-colour palette then w x h indices, as the PSX branch reads it. */
+     256-colour palette then w x h indices, at the end of the ldat's image
+     buffer (the 432x144 one starts 248 bytes in: read from the start, the
+     indices went in as the palette, the picture wrapped round, broken). */
   {
-    uint16_t *pal = (uint16_t*)&image_data[0];
-    uint8_t *idx = &image_data[512];
+    uint32_t base = (w*h + 512 <= sizeof(ns.ldat->image_data))
+      ? (uint32_t)sizeof(ns.ldat->image_data) - 512 - w*h : 0;
+    uint16_t *pal = (uint16_t*)&image_data[base];
+    uint8_t *idx = &image_data[base + 512];
     uint32_t cvt[256], n;
     for (n=0;n<256;n++)
       cvt[n] = pixel_5551_8888(pal[n], 3);

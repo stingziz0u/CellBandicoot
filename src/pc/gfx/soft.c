@@ -852,7 +852,16 @@ static inline wgeo_vertex *SwWorldVertex(vert_id vert_id) {
    farthest, by their own depth). Set by GLUpdate (c1_glue.c) from the
    Options; off: as on the PSX. */
 int c1_world_fill = 0;
-int c1_view_half_w = 256;            /* 256 at 4:3, 342 at 16:9 */
+int c1_view_half_w = 256;            /* 256 at 4:3, 342 at 16:9 (less narrowed) */
+int c1_view_half_h = 120;
+extern unsigned long long C1_TimeUs(void), c1_fill_us;
+/* a fill world's vertices, transformed once per frame (no pre-shader): the
+   polygons share them, 3 per polygon was most of the fill's time */
+static vec fill_rv[4096];
+static uint16_t fill_vgen[4096];
+static uint8_t fill_vres[4096];
+static uint16_t fill_vgen_cur = 0;
+static int fill_cache = 0;           /* on while one world's fill runs */
 #define FILL_EDGE 24                 /* frame pixels: the band at the 4:3 edges */
 #define FILL_MAX_DRAWN 8000
 static uint16_t fill_mark[8][4096];
@@ -917,6 +926,17 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
       vert_id.vert_idx = ii;
       pre_shader(vert_id, &u_verts[ii], &colors[ii], params);
     }
+    if (fill_cache) {
+      int vi = poly_verts[ii] - verts;
+      if (fill_vgen[vi] != fill_vgen_cur) {
+        fill_vres[vi] = SwRotTransPers(&u_verts[ii], &fill_rv[vi], &world->trans,
+          &params->m_rot, &params->screen, params->screen_proj) ? 1 : 0;
+        fill_vgen[vi] = fill_vgen_cur;
+      }
+      res = fill_vres[vi];
+      r_verts[ii] = fill_rv[vi];
+    }
+    else
 #ifdef CFLAGS_EXTENSIONS
     if (ext_config.enable_hwpersp) {
       SwRotTrans(&u_verts[ii], &r_verts[ii], &world->trans, &params->m_rot);
@@ -941,7 +961,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
       xmin = min(xmin, r_verts[ii].x); xmax = max(xmax, r_verts[ii].x);
       ymin = min(ymin, r_verts[ii].y); ymax = max(ymax, r_verts[ii].y);
     }
-    if (xmax < -c1_view_half_w || xmin > c1_view_half_w || ymax < -120 || ymin > 120)
+    if (xmax < -c1_view_half_w || xmin > c1_view_half_w || ymax < -c1_view_half_h || ymin > c1_view_half_h)
       return 0;
     if (xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
       && ymin > -120+FILL_EDGE && ymax < 120-FILL_EDGE)
@@ -1001,6 +1021,9 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   return 1;
 }
 
+static void SwFillWorlds(poly_id_list*, void*, int32_t, int, void * P32 *,
+  sw_transform_struct*, sw_shader_t, sw_shader_t, int);
+
 static void SwTransformAndShadeWorlds(
   poly_id_list *poly_id_list,
   void *ot,
@@ -1011,14 +1034,8 @@ static void SwTransformAndShadeWorlds(
   sw_shader_t pre_shader,
   sw_shader_t post_shader) {
   poly_id *poly_ids;
-  zone_header *zh, *nzh;
-  wgeo_header *wh, *seen[64];
-  entry *nzone, *wgeo;
-  zone_world *nw;
-  vec trans;
-  uint32_t tag;
-  int min_z_idx, slots, drawn, n_seen;
-  int i, j, k, n, world_idx, poly_idx;
+  unsigned long long t0;
+  int min_z_idx, i;
 
   poly_ids = poly_id_list->ids;
   min_z_idx = 0x7FF;
@@ -1029,6 +1046,43 @@ static void SwTransformAndShadeWorlds(
 #ifdef CFLAGS_EXTENSIONS
   if (ext_config.enable_hwpersp) { return; }
 #endif
+  t0 = C1_TimeUs();
+  SwFillWorlds(poly_id_list, ot, far, anim_counter, prims_tail, params,
+    pre_shader, post_shader, min_z_idx);
+  c1_fill_us += C1_TimeUs() - t0;
+}
+
+/* the fill: the zone's worlds (the polygons not in its list), then its
+   neighbors' worlds that are in memory */
+/* a new world for the vertex cache; none with a pre-shader (it moves the
+   vertices per polygon: the water's ripple) */
+static void FillCacheWorld(sw_shader_t pre_shader) {
+  if (pre_shader) { fill_cache = 0; return; }
+  if (++fill_vgen_cur == 0) { memset(fill_vgen, 0, sizeof(fill_vgen)); fill_vgen_cur = 1; }
+  fill_cache = 1;
+}
+
+static void SwFillWorlds(
+  poly_id_list *poly_id_list,
+  void *ot,
+  int32_t far,
+  int anim_counter,
+  void * P32 *prims_tail,
+  sw_transform_struct *params,
+  sw_shader_t pre_shader,
+  sw_shader_t post_shader,
+  int min_z_idx) {
+  poly_id *poly_ids;
+  zone_header *zh, *nzh;
+  wgeo_header *wh, *seen[64];
+  entry *nzone, *wgeo;
+  zone_world *nw;
+  vec trans;
+  uint32_t tag;
+  int slots, drawn, n_seen;
+  int i, j, k, n, world_idx, poly_idx;
+
+  poly_ids = poly_id_list->ids;
   slots = min_z_idx;      /* the list's farthest slot: the fill goes before it */
   drawn = 0;
   zh = (zone_header*)cur_zone->items[0];
@@ -1045,12 +1099,14 @@ static void SwTransformAndShadeWorlds(
     if (!wh->is_backdrop) { tag = params->worlds[world_idx].tag; }
     n = (int)wh->poly_count;
     if (n > 4096) { n = 4096; }
+    FillCacheWorld(pre_shader);
     for (poly_idx=0;poly_idx<n;poly_idx++) {
       if (fill_mark[world_idx][poly_idx] == fill_gen) { continue; }
       drawn += SwWorldPoly(params, world_idx, poly_idx, ot, far, anim_counter,
         prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots);
-      if (drawn >= FILL_MAX_DRAWN) { return; }
+      if (drawn >= FILL_MAX_DRAWN) { fill_cache = 0; return; }
     }
+    fill_cache = 0;
   }
   /* the neighbor zones' worlds that are in memory, not this zone's: the
      geometry of the next areas, seen past the 4:3 */
@@ -1082,11 +1138,13 @@ static void SwTransformAndShadeWorlds(
       nw->tag = tag;
       n = (int)wh->poly_count;
       if (n > 4096) { n = 4096; }
+      FillCacheWorld(pre_shader);
       for (poly_idx=0;poly_idx<n;poly_idx++) {
         drawn += SwWorldPoly(&fill_params, 0, poly_idx, ot, far, anim_counter,
           prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots);
-        if (drawn >= FILL_MAX_DRAWN) { return; }
+        if (drawn >= FILL_MAX_DRAWN) { fill_cache = 0; return; }
       }
+      fill_cache = 0;
     }
   }
 }

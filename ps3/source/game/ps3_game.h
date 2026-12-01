@@ -60,6 +60,7 @@ typedef struct {
     int fps60;               /* 60 fps (the extensions' fps_mode 1) */
     int res;                 /* drawn at 0: 240, 1: 480, 2: 720 lines, scaled to the screen */
     int overscan;            /* TV overscan: the picture smaller by 0..10 % */
+    int wide_fov;            /* 16:9: 0 the widest view .. 10 as wide as 4:3's */
 } c1_options;
 #define C1_RES_240 0
 #define C1_RES_480 1
@@ -67,6 +68,7 @@ typedef struct {
 /* the Options' 60 fps (c1_menu.c), for GLUpdate */
 int C1_MenuFps60(void);
 int C1_MenuWide(void);
+int C1_MenuWideFov(void);
 /* the console's side of them: audio volumes, RSX, pad (main.c) */
 void C1_ApplyOptions(const c1_options *o);
 /* the menus (c1_menu.c): called by GLUpdate each play-mode frame, after the
