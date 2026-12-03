@@ -1,0 +1,224 @@
+/* CellBandicoot: the SPUs (patch 23).
+ *
+ * Five SPU threads run spu/c1_spu.c: four take the frame's vertex jobs (the
+ * worlds' and the models', src/pc/gfx/c1_vtx.c), one the music's voices
+ * (source/game/c1_spu_audio.c, from the audio thread). A job is 256 bytes in
+ * main memory (c1_vslot_t); its address goes in the SPU's mailbox; the SPU
+ * writes the job's sequence number into the job's last 16 bytes when its
+ * output is in memory.
+ *
+ * Safety: a job the SPU does not finish in 100 ms is done here and the SPUs
+ * are no longer used (logged). With logs.txt the first jobs are done here
+ * too and compared byte for byte ([spu] in the log); a difference: the SPUs
+ * off. Select + L3 (logs.txt) switches them off and on (main.c).
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <malloc.h>
+
+#include <ppu-types.h>
+#include <sys/spu.h>
+#include <lv2/spu.h>
+#include <sys/thread.h>
+#include <sys/systime.h>
+
+#include "ps3_log.h"
+#include "ps3_spu.h"
+#include "../../src/pc/gfx/c1_vtx.h"
+#include "game/c1_spu_audio.h"
+
+extern const u8 _binary_c1_spu_elf_start[], _binary_c1_spu_elf_end[];
+
+#define WORKERS   4                     /* vertex jobs */
+#define AUDIO_SPU WORKERS               /* the music's */
+#define THREADS   (WORKERS + 1)
+#define MAXV      3072                  /* c1_spu.c's buffers */
+#define CHECK_JOBS 300                  /* compared with logs.txt */
+
+static int s_up = 0, s_on = 0;
+static sys_spu_group_t s_group;
+static sys_spu_thread_t s_thr[THREADS];
+static sysSpuImage s_image;
+static void *s_elf = NULL;
+static u32 s_seq = 0, s_rr = 0, s_aseq = 0;
+static u32 s_jobs = 0, s_checked = 0;
+unsigned long long c1_spu_wait_us = 0;  /* [perf] (c1_glue.c) */
+extern unsigned long long C1_TimeUs(void);
+
+static inline void low_prio(void)  { __asm__ volatile ("or 1,1,1"); }   /* the other thread first */
+static inline void med_prio(void)  { __asm__ volatile ("or 2,2,2"); }
+
+int PS3_Spu_Init(void)
+{
+    sysSpuThreadGroupAttribute ga;
+    sysSpuThreadAttribute ta;
+    sysSpuThreadArgument arg;
+    size_t size = (size_t)(_binary_c1_spu_elf_end - _binary_c1_spu_elf_start);
+    s32 ret;
+    int i;
+
+    if (s_up) return 0;
+    if (ps3_file_exists("/dev_hdd0/game/" PS3_APPID "/USRDIR/nospu.txt")) {
+        ps3_log("[spu] nospu.txt: the SPUs are not used");
+        return -1;
+    }
+    ret = sysSpuInitialize(6, 0);
+    ps3_logf("[spu] sysSpuInitialize ret=%d; program %u bytes", (int)ret, (unsigned)size);
+    s_elf = memalign(128, (size + 127) & ~127u);
+    if (!s_elf) return -1;
+    memcpy(s_elf, _binary_c1_spu_elf_start, size);
+    ret = sysSpuImageImport(&s_image, s_elf, 0);
+    if (ret) { ps3_logf("[spu] *** sysSpuImageImport ret=%d: no SPUs ***", (int)ret); return -1; }
+
+    sysSpuThreadGroupAttributeInitialize(ga);
+    sysSpuThreadGroupAttributeName(ga, "c1spu");
+    ret = sysSpuThreadGroupCreate(&s_group, THREADS, 100, &ga);
+    if (ret) { ps3_logf("[spu] *** sysSpuThreadGroupCreate ret=%d: no SPUs ***", (int)ret); return -1; }
+    for (i = 0; i < THREADS; i++) {
+        sysSpuThreadAttributeInitialize(ta);
+        sysSpuThreadAttributeName(ta, "c1spuw");
+        sysSpuThreadArgumentInitialize(arg);
+        arg.arg0 = (u64)i;
+        ret = sysSpuThreadInitialize(&s_thr[i], s_group, i, &s_image, &ta, &arg);
+        if (ret) { ps3_logf("[spu] *** sysSpuThreadInitialize %d ret=%d: no SPUs ***", i, (int)ret); return -1; }
+    }
+    ret = sysSpuThreadGroupStart(s_group);
+    if (ret) { ps3_logf("[spu] *** sysSpuThreadGroupStart ret=%d: no SPUs ***", (int)ret); return -1; }
+    s_up = s_on = 1;
+    {   /* the music's voices (c1_sound.c) */
+        extern int (*c1_audio_spu)(c1_avoice_t *v, int n, int frames, float *out);
+        c1_audio_spu = PS3_Spu_AudioMix;
+    }
+    ps3_logf("[spu] %d SPU threads: %d for the vertices, 1 for the music", THREADS, WORKERS);
+    return 0;
+}
+
+void PS3_Spu_Shutdown(void)
+{
+    u32 cause, status;
+    int i;
+
+    if (!s_up) return;
+    s_on = 0;
+    for (i = 0; i < THREADS; i++) sysSpuThreadWriteMb(s_thr[i], 0);
+    sysSpuThreadGroupJoin(s_group, &cause, &status);
+    sysSpuThreadGroupDestroy(s_group);
+    sysSpuImageClose(&s_image);
+    s_up = 0;
+}
+
+int PS3_Spu_Enabled(void) { return s_on; }
+
+void PS3_Spu_Enable(int on)
+{
+    s_on = on && s_up;
+    ps3_logf("[spu] %s", s_on ? "on" : "off (the PPU does their work)");
+}
+
+static void off(const char *why)
+{
+    if (s_on) ps3_logf("[spu] *** %s: the SPUs off, the PPU does their work ***", why);
+    s_on = 0;
+    s_up = s_up;                        /* (kept: their threads may still answer) */
+}
+
+int PS3_Spu_Submit(c1_vslot_t *s)
+{
+    c1_vjob_t *j = &s->j;
+    int w;
+
+    if (!s_on || j->n > MAXV || j->n == 0) return 0;
+    j->seq = ++s_seq;
+    if (!j->seq) j->seq = ++s_seq;
+    *C1V_DONE(s) = 0;
+    j->ea_done = (u32)(uintptr_t)C1V_DONE(s);
+    __asm__ volatile ("sync" ::: "memory");
+    w = s_rr++ % WORKERS;
+    if (sysSpuThreadWriteMb(s_thr[w], (u32)(uintptr_t)s) != 0) return 0;
+    s_jobs++;
+    return 1;
+}
+
+static int wait_done(c1_vslot_t *s, u32 seq)
+{
+    volatile u32 *d = C1V_DONE(s);
+    unsigned long long t0 = C1_TimeUs(), t;
+
+    while (*d != seq) {
+        low_prio();
+        t = C1_TimeUs();
+        if (t - t0 > 100000) { med_prio(); return 0; }
+        if (t - t0 > 200) sysUsleep(20);           /* long: let the other threads have it */
+    }
+    med_prio();
+    __asm__ volatile ("lwsync" ::: "memory");
+    c1_spu_wait_us += C1_TimeUs() - t0;
+    return 1;
+}
+
+void PS3_Spu_Wait(c1_vslot_t *s)
+{
+    static u8 check[MAXV * 32] __attribute__((aligned(128)));
+    c1_vjob_t *j = &s->j;
+    const void *in = (const void *)(uintptr_t)j->ea_in;
+    const void *nx = j->has_next ? (const void *)(uintptr_t)j->ea_next : 0;
+    void *out = (void *)(uintptr_t)j->ea_out;
+    u32 bytes = j->n * (j->kind == C1V_WORLD ? sizeof(c1_wv_t) : sizeof(c1_ov_t));
+
+    if (!wait_done(s, j->seq)) {
+        ps3_logf("[spu] job %u (kind %u, %u vertices): no answer in 100 ms", (unsigned)j->seq,
+                 (unsigned)j->kind, (unsigned)j->n);
+        off("an SPU did not answer");
+        C1V_Run(j, in, nx, out);
+        return;
+    }
+    if (ps3_log_enabled() && s_checked < CHECK_JOBS) {
+        s_checked++;
+        C1V_Run(j, in, nx, check);
+        if (memcmp(check, out, bytes) != 0) {
+            u32 k;
+            for (k = 0; k < bytes && check[k] == ((u8 *)out)[k]; k++);
+            ps3_logf("[spu] job %u (kind %u, %u vertices): the SPU's differs from the PPU's at byte %u",
+                     (unsigned)j->seq, (unsigned)j->kind, (unsigned)j->n, (unsigned)k);
+            memcpy(out, check, bytes);
+            off("the SPU's vertices differ");
+        }
+        else if (s_checked == CHECK_JOBS)
+            ps3_logf("[spu] %d jobs compared with the PPU's: the same", CHECK_JOBS);
+    }
+}
+
+/* the music's voices (c1_synth.c): 1 when the SPU did them */
+int PS3_Spu_AudioMix(c1_avoice_t *v, int n, int frames, float *out)
+{
+    static c1_vslot_t slot;
+    c1_ajob_t *j = (c1_ajob_t *)&slot.j;
+
+    if (!s_on || n <= 0) return 0;
+    memset(&slot, 0, sizeof(slot));
+    j->kind = C1A_MIX;
+    j->nvoices = (u32)n;
+    j->ea_voices = (u32)(uintptr_t)v;
+    j->ea_out = (u32)(uintptr_t)out;
+    j->frames = (u32)frames;
+    j->seq = ++s_aseq;
+    if (!j->seq) j->seq = ++s_aseq;
+    j->ea_done = (u32)(uintptr_t)C1V_DONE(&slot);
+    __asm__ volatile ("sync" ::: "memory");
+    if (sysSpuThreadWriteMb(s_thr[AUDIO_SPU], (u32)(uintptr_t)&slot) != 0) return 0;
+    {
+        volatile u32 *d = C1V_DONE(&slot);
+        unsigned long long t0 = C1_TimeUs();
+        while (*d != j->seq) {
+            if (C1_TimeUs() - t0 > 100000) {
+                ps3_log("[spu] the music's SPU did not answer in 100 ms");
+                off("the music's SPU did not answer");
+                return 0;                   /* (the PPU mixes this block) */
+            }
+            sysUsleep(30);
+        }
+    }
+    __asm__ volatile ("lwsync" ::: "memory");
+    return 1;
+}

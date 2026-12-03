@@ -25,7 +25,7 @@ fi
 F="-std=gnu11 -fplan9-extensions -fsigned-char -fwrapv -ffp-contract=off -fno-strict-aliasing -g -O1 -w"
 F="$F -DC1_HOSTTEST -DCFLAGS_EXTENSIONS -DC1_PSX_EXACT -I$ROOT/src -I$ROOT/ps3/source/game"
 cd "$ROOT/src"
-for f in *.c pc/math.c pc/gfx/soft.c pc/gfx/tex.c pc/sound/util.c; do
+for f in *.c pc/math.c pc/gfx/soft.c pc/gfx/c1_vtx.c pc/gfx/tex.c pc/sound/util.c; do
   n=$(echo $f | tr / _); D=; [ $f = main.c ] && D=-Dmain=c1_main
   $CC $F $D -c $f -o "$O/${n%.c}.o"
 done
@@ -34,6 +34,7 @@ $CC $F -c "$ROOT/ps3/source/game/c1_play.c" -o "$O/c1_play.o"
 $CC $F -c "$ROOT/ps3/source/game/c1_menu.c" -o "$O/c1_menu.o"
 $CC $F -c "$ROOT/ps3/source/game/c1_ext.c" -o "$O/c1_ext.o"
 $CC $F -c "$ROOT/ps3/source/game/c1_sound.c" -o "$O/c1_sound.o"
+$CC $F -c "$ROOT/ps3/source/game/c1_spu_audio.c" -o "$O/c1_spu_audio.o"
 # the synthesizer without -I src (its math.h shadows the C library's)
 $CC -std=gnu11 -O2 -g -w -ffp-contract=off -c "$ROOT/ps3/source/game/c1_synth.c" -o "$O/c1_synth.o"
 # plain C helpers and the host platform: Linux libc headers

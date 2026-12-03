@@ -1,4 +1,7 @@
 #include "ns.h"
+#ifndef PSX
+void SwDeferFlush(void); /* pc/gfx/soft.c */
+#endif
 #include "ns_swap.h"
 #include "geom.h"
 #include "title.h"
@@ -620,12 +623,16 @@ int NSPageUpdate(page_struct *ps, pgid_t pgid) {
         if (use_cd) {
           if (CDSync(1, 0) != 2 && pgid == -1)
             return;
+#ifndef PSX
+          SwDeferFlush(); /* CellBandicoot: no model's vertices read late from a page reused */
+#endif
           head = NSPageTranslate(ps);
           ns.cur_ps = ps;
           NSCdRead(head, ps->page_count);
         }
         else {
 #if defined(NS_TRANSFER_PC)
+          SwDeferFlush(); /* CellBandicoot: no model's vertices read late from a page reused */
           head = NSPageTranslate(ps);
           NSTransferPage(pagesys, head, ps->page_count);
           head->state = 4;
@@ -716,6 +723,9 @@ int NSPageUpdate(page_struct *ps, pgid_t pgid) {
 
 //----- (800141F4) --------------------------------------------------------
 int NSPageAllocate(int* count, int flag) {
+#ifndef PSX
+  SwDeferFlush(); /* CellBandicoot: a page may be taken back */
+#endif
   int i, cur, rem, replace;
   int idx, len, age;
   int idx_max, len_max, age_max;

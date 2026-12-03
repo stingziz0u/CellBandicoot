@@ -37,6 +37,7 @@
 #include <sys/systime.h>
 
 #include "ps3_log.h"
+#include "ps3_spu.h"
 #include "ps3_video.h"
 #include "ps3_pad.h"
 #include "ps3_test.h"
@@ -82,6 +83,16 @@ const char *C1_Notice(void)
     return s_notice_frames > 0 ? s_notice : NULL;
 }
 
+/* Select held (player 1): with L3 / R3 the SPU and render thread toggles */
+static int select_held(void)
+{
+    u16 b = 0;
+    int lx, ly, rx, ry;
+
+    if (PS3_Pad_Player(0, &b, &lx, &ly, &rx, &ry) < 0) return 0;
+    return (b & PAD_SELECT) != 0;
+}
+
 static void recording_frame(void)
 {
     if (s_notice_frames > 0) s_notice_frames--;
@@ -90,7 +101,7 @@ static void recording_frame(void)
         notice(PS3_Audio_RecStop() == 0 ? "Finished this audio record (full)" : "Audio record: cannot write", 120);
         return;
     }
-    if (!PS3_Pad_Pressed(PAD_R3)) return;
+    if (!PS3_Pad_Pressed(PAD_R3) || select_held()) return;   /* Select + R3: the render thread */
     if (PS3_Audio_Recording())
         notice(PS3_Audio_RecStop() == 0 ? "Finished this audio record" : "Audio record: cannot write", 120);
     else if (PS3_Audio_RecStart() < 0)
@@ -102,7 +113,21 @@ static void recording_frame(void)
  * log say which one); the Options' Renderer shows it too */
 static void renderer_frame(void)
 {
-    if (!ps3_log_enabled() || !PS3_Pad_Pressed(PAD_L3)) return;
+    if (!ps3_log_enabled()) return;
+    /* Select + L3: the SPUs (their work on the PPU, to compare); Select +
+     * R3: the render thread (the frame drawn by the game's thread) */
+    if (select_held() && PS3_Pad_Pressed(PAD_L3)) {
+        PS3_Spu_Enable(!PS3_Spu_Enabled());
+        notice(PS3_Spu_Enabled() ? "SPUs: on" : "SPUs: off (PPU)", 120);
+        return;
+    }
+    if (select_held() && PS3_Pad_Pressed(PAD_R3)) {
+        if (PS3_Rsx_ThreadOn()) PS3_Rsx_StopThread();
+        else PS3_Rsx_StartThread();
+        notice(PS3_Rsx_ThreadOn() ? "Render thread: on" : "Render thread: off", 120);
+        return;
+    }
+    if (!PS3_Pad_Pressed(PAD_L3)) return;
     if (C1_MenuToggleRenderer()) {
         notice("Renderer: GPU", 120);
         ps3_log("[L3] renderer: GPU");
@@ -197,6 +222,11 @@ static void play(void)
         return;
     }
     PS3_Rsx_SetFrameRate(30);
+    /* patch 23: the SPUs (vertices, music) and the render thread; files in
+     * USRDIR turn them off: nospu.txt, nothread.txt */
+    PS3_Spu_Init();
+    if (!ps3_file_exists(PS3_USRDIR "/nothread.txt")) PS3_Rsx_StartThread();
+    else ps3_log("[8] nothread.txt: no render thread");
     if (PS3_Audio_Init() < 0)
         ps3_log("[8] WARNING: no sound");
     s_rec_enabled = ps3_file_exists(PS3_USRDIR "/audiodump.txt");
@@ -210,6 +240,8 @@ static void play(void)
     ps3_log("[8] the game returned");
     if (PS3_Audio_Recording() || PS3_Audio_RecFull()) PS3_Audio_RecStop();   /* quit while recording */
     PS3_Audio_Shutdown();
+    PS3_Rsx_StopThread();
+    PS3_Spu_Shutdown();
 }
 
 static void sysutil_callback(u64 status, u64 param, void *userdata)

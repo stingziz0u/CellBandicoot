@@ -3,6 +3,9 @@
 #include "math.h"
 #include "slst.h"
 #include "level.h"
+#ifndef PSX
+void SwDeferFlush(void); /* CellBandicoot: pc/gfx/soft.c */
+#endif
 
 #include "formats/svtx.h"
 #include "formats/cvtx.h"
@@ -1372,6 +1375,7 @@ int GfxTransformFontChar(gool_object *obj, gool_glyph *glyph, int32_t z,
 //----- (80018B98) --------------------------------------------------------
 void GfxTransformFragment(gool_frag *frag, int32_t z, eid_t tpag,
   bound2 *bound, void *ot) {
+  SwDeferFlush(); /* CellBandicoot: the models waiting first */
   /* transform ll, lr, and ul rect verts */
   poly4i *prim, *next;
   vec verts[4], r_verts[4];
@@ -1426,6 +1430,7 @@ void GfxTransformFragment(gool_frag *frag, int32_t z, eid_t tpag,
 //----- (80018DBC) --------------------------------------------------------
 void GfxTransformFontChar(gool_object *obj, gool_glyph *glyph, int32_t z,
   eid_t tpag, bound2 *bound, void *ot, int gouraud) {
+  SwDeferFlush(); /* CellBandicoot: the models waiting first */
   poly4i *prim, *next;
   vec verts[4], r_verts[4];
   fvec uvs[4];

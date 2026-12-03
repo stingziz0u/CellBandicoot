@@ -90,4 +90,16 @@ void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade);
  * the PSX screen, opaque. */
 void PS3_Rsx_Image(int w, int h, const uint32_t *pix, int x, int y);
 
+/* The render thread (ps3_rsx.c, patch 23): the PS3_Rsx_ calls above go to a
+ * queue that it draws while the game works out the next frame. */
+int  PS3_Rsx_StartThread(void);
+void PS3_Rsx_StopThread(void);
+int  PS3_Rsx_ThreadOn(void);
+void PS3_Rsx_WaitFrames(int maxpending);   /* at most maxpending frames left to draw */
+unsigned long long PS3_Rsx_RenderUs(void);  /* the render thread's work since the last call */
+/* fn(arg) on the render thread, in order: arg is the returned buffer (size
+ * bytes, filled, then PS3_Rsx_CallEnd). NULL: no thread, call fn yourself. */
+void *PS3_Rsx_CallBegin(void (*fn)(void *), unsigned size);
+void PS3_Rsx_CallEnd(void);
+
 #endif /* PS3_DRAW_H */

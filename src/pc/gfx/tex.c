@@ -53,6 +53,9 @@ typedef struct {
   int tpage_id;
   int texid;
   pnt2 offset;
+#ifndef PSX
+  int dx0, dy0, dx1, dy1;  /* CellBandicoot: what changed (TextureData) */
+#endif
 } tex_atlas;
 
 typedef struct {
@@ -152,8 +155,24 @@ void TexturesUpdate() {
   for (i=0;i<TEX_TPAGE_COUNT*6;i++) {
     atlas = &cache.atlases[i];
     if (atlas->invalid) {
+#ifndef PSX
+      /* CellBandicoot: only the rows and columns that changed. The whole
+         page (up to 1024x128, 512 KB) went to the RSX each time a new
+         texture appeared (the wumpa and masks out of a box): a dip. */
+      int y;
+      if (atlas->dx1 > atlas->dx0 && atlas->dy1 > atlas->dy0) {
+        for (y=atlas->dy0;y<atlas->dy1;y++) {
+          rect.x = atlas->offset.x + atlas->dx0; rect.y = atlas->offset.y + y;
+          rect.w = atlas->dx1 - atlas->dx0; rect.h = 1;
+          (*cache.subimage)(atlas->texid, rect,
+            atlas->data + ((size_t)y*atlas->rect.w + atlas->dx0)*4);
+        }
+      }
+      atlas->dx0 = atlas->dy0 = atlas->dx1 = atlas->dy1 = 0;
+#else
       rect.loc=atlas->offset;rect.dim=atlas->rect.dim;
       (*cache.subimage)(atlas->texid, rect, atlas->data);
+#endif
       atlas->invalid = 0;
     }
   }
@@ -337,6 +356,18 @@ static int TextureData(tpage *tpage, rect2 rect, pnt2 clut,
   data = atlas->data;
   TextureCopy((uint8_t*)tpage, data, 0, 0, &rect, &rect.loc,
     &clut, 1, color_mode, semi_trans);
+#ifndef PSX
+  if (!atlas->invalid || atlas->dx1 <= atlas->dx0) {
+    atlas->dx0 = rect.x; atlas->dy0 = rect.y;
+    atlas->dx1 = rect.x + rect.w; atlas->dy1 = rect.y + rect.h;
+  }
+  else {
+    if (rect.x < atlas->dx0) { atlas->dx0 = rect.x; }
+    if (rect.y < atlas->dy0) { atlas->dy0 = rect.y; }
+    if (rect.x + rect.w > atlas->dx1) { atlas->dx1 = rect.x + rect.w; }
+    if (rect.y + rect.h > atlas->dy1) { atlas->dy1 = rect.y + rect.h; }
+  }
+#endif
   atlas->invalid = 1;
   return atlas->texid;
 }

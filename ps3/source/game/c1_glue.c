@@ -21,6 +21,15 @@
  * No sound yet. Compiled with the game's headers (src/), never with PSL1GHT's.
  */
 
+#if defined(C1_HOSTTEST) && defined(__has_include)
+#if __has_include(<valgrind/callgrind.h>)
+#include <valgrind/callgrind.h>   /* PROFFRAME */
+#endif
+#endif
+#ifndef CALLGRIND_TOGGLE_COLLECT
+#define CALLGRIND_START_INSTRUMENTATION
+#define CALLGRIND_TOGGLE_COLLECT
+#endif
 #include "common.h"
 #include "ns.h"
 #include "math.h"
@@ -160,6 +169,12 @@ ticks_t GetTicksElapsed(void) { return s_play ? RealTicks() - s_tick_base : tick
 ticks_t GetTicksMonotonic(void) { return s_play ? RealTicks() : ticks; }
 
 /* ---- pc/gfx/gl.c ---- */
+/* With the render thread (ps3_rsx.c) the frame just queued is drawn from
+ * its primitives while the game makes the next one's: two buffers, and one
+ * is used again only once the frame before is drawn. */
+static void *s_prims[2];
+static int s_prims_cur = 0;
+
 static void ResetPrims(void)
 {
     prim_struct *l = (prim_struct *)context.ot;
@@ -167,6 +182,14 @@ static void ResetPrims(void)
 
     extern int c1_xf_n;
 
+    if (s_play && PS3_Rsx_ThreadOn()) {
+        if (!s_prims[1]) s_prims[1] = calloc(1, GL_PRIMS_CAPACITY);
+        PS3_Rsx_WaitFrames(0);                    /* the frame before, done */
+        if (s_prims[1] && s_prims[0]) {
+            s_prims_cur ^= 1;
+            context.prims_head = s_prims[s_prims_cur];
+        }
+    }
     context.prims_tail = context.prims_head;
     c1_xf_n = 2;                                  /* soft.c's GPU transforms */
     for (i = 0; i < 2048; i++, l++) { l->next = l + 1; l->type = 0; }
@@ -174,7 +197,9 @@ static void ResetPrims(void)
 }
 int GLSetupPrims(void)
 {
-    if (!context.prims_head) context.prims_head = calloc(1, GL_PRIMS_CAPACITY);
+    if (!context.prims_head) {
+        context.prims_head = s_prims[0] = calloc(1, GL_PRIMS_CAPACITY);
+    }
     ResetPrims();
     return SUCCESS;
 }
@@ -448,7 +473,8 @@ static ticks_t s_fade_hold_t0;
  * ordering table, the RSX commands); flip: PS3_Rsx_EndFrame (waiting for
  * the RSX / the screen); pace: sleeping to hold 30 or 60 fps. In ms. */
 unsigned long long c1_fill_us = 0, c1_list_us = 0, c1_obj_us = 0;   /* soft.c */
-static struct { unsigned long long out, game, game_max, fill, list, obj, draw, draw_max, flip, flip_max, pace; int n; } s_perf;
+extern unsigned long long c1_spu_wait_us;                             /* ps3_spu.c */
+static struct { unsigned long long out, game, game_max, fill, list, obj, draw, draw_max, flip, flip_max, pace, rt, spu; int n; } s_perf;
 
 static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsigned long long t_out,
                       unsigned long long pace_us)
@@ -461,21 +487,31 @@ static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsig
     s_perf.fill += c1_fill_us; c1_fill_us = 0;
     s_perf.list += c1_list_us; c1_list_us = 0;
     s_perf.obj += c1_obj_us; c1_obj_us = 0;
+    s_perf.spu += c1_spu_wait_us; c1_spu_wait_us = 0;
+    s_perf.rt += PS3_Rsx_RenderUs();
     s_perf.pace += pace_us;
     s_perf.out = t_out;
     if (++s_perf.n == 600) {
         int n = s_perf.n;
         extern int c1_gpu;
+        extern int PS3_Spu_Enabled(void);
         C1_Log("[perf] %s renderer, %d frames at %s, ms per frame: game %.2f (max %.2f), of it worlds %.2f, 16:9/60 fill %.2f, objects %.2f; draw %.2f (max %.2f); flip %.2f (max %.2f); pace %.2f",
                c1_gpu ? "GPU" : "PSX", n, ext_config.fps_mode ? "60" : "30",
                s_perf.game / 1000.0 / n, s_perf.game_max / 1000.0, s_perf.list / 1000.0 / n,
                s_perf.fill / 1000.0 / n, s_perf.obj / 1000.0 / n,
                s_perf.draw / 1000.0 / n, s_perf.draw_max / 1000.0,
                s_perf.flip / 1000.0 / n, s_perf.flip_max / 1000.0, s_perf.pace / 1000.0 / n);
+        /* rt: the render thread's own work (second PPU thread, in parallel
+         * with game); spu wait: game waiting on the SPUs' vertex jobs. */
+        C1_Log("[perf] render thread %s %.2f ms, SPUs %s (wait %.2f ms)",
+               PS3_Rsx_ThreadOn() ? "on" : "off", s_perf.rt / 1000.0 / n,
+               PS3_Spu_Enabled() ? "on" : "off", s_perf.spu / 1000.0 / n);
         memset(&s_perf, 0, sizeof(s_perf));
         s_perf.out = t_out;
     }
 }
+
+void SwDeferFlush(void);          /* soft.c */
 
 void GLUpdate(void)
 {
@@ -485,6 +521,7 @@ void GLUpdate(void)
     ticks_t te, since;
     unsigned long long t_in = C1_TimeUs(), t_pace = 0;
 
+    SwDeferFlush();                               /* the last models into the table */
     FrameRate();
     cur_display_flags = next_display_flags;
     sky_color = next_sky_color;
@@ -541,6 +578,23 @@ void GLUpdate(void)
         for (c = handles[i].children; c && g++ < 128; c = c->process.sibling) HashObj(c, &no, &ho, 0);
     }
     lid = (int)ns.ldat->lid;
+#ifdef C1_HOSTTEST
+    { /* FRAMETIME=us: the frames whose game took longer (a stall) */
+        static unsigned long long last = 0; static int lim = -1;
+        extern unsigned long long C1_HostWallUs(void);
+        unsigned long long now = C1_HostWallUs();
+        if (lim < 0) lim = getenv("FRAMETIME") ? atoi(getenv("FRAMETIME")) : 0;
+        { /* PROFFRAME=n: callgrind collects only frame n's game (valgrind --collect-atstart=no) */
+            static int pf = -2;
+            if (pf == -2) pf = getenv("PROFFRAME") ? atoi(getenv("PROFFRAME")) : -1;
+            if (pf >= 0 && frame == pf - 1) { CALLGRIND_START_INSTRUMENTATION; CALLGRIND_TOGGLE_COLLECT; }
+            if (pf >= 0 && frame == pf) CALLGRIND_TOGGLE_COLLECT;
+        }
+        if (lim && last && now - last > (unsigned long long)lim)
+            printf("SLOW %d lid %d %llu us prims %d objs %d\n", frame, (int)ns.ldat->lid, now - last, np, no);
+        last = now;
+    }
+#endif
     if (verbose) {
         snprintf(line, sizeof(line), "F %d lid %d prims %d %08x objs %d %08x tex %d %08x pb %d",
                  frame, lid, np, (unsigned)hp, no, (unsigned)ho, tex_n, (unsigned)tex_hash, (int)pbak_state);

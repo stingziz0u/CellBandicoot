@@ -31,6 +31,7 @@ int GoolProject(vec*,vec*);
 int GoolSendToColliders2(gool_object*,gool_object*,uint32_t,int,int,uint32_t*);
 int GoolObjectInterrupt(gool_object*,uint32_t,int,uint32_t*);
 
+void SwDeferFlush(void); /* pc/gfx/soft.c */
 #ifdef CFLAGS_EXTENSIONS
 void GoolObjectHighlight(gool_object*);
 void GoolObjectPrintDebug(gool_object*,FILE*);
@@ -1648,10 +1649,12 @@ void GoolObjectHighlight(gool_object *obj) {
   uint8_t *start, *end, *it;
   int i;
 
+  SwDeferFlush(); /* CellBandicoot */
   start = *GLGetPrimsTail();
   colors = obj->colors;
   GoolObjectTransform(obj);
   obj->colors = colors;
+  SwDeferFlush();
   end = *GLGetPrimsTail();
   for (it=start;it<end;) {
     prim_struct *prim = (prim_struct*)it;

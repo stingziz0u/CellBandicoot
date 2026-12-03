@@ -30,6 +30,13 @@ int C1_FrameHook(int frame, int frames) { (void)frame; (void)frames; return 0; }
 
 /* Only the test mode runs on the host: the play mode's services are empty. */
 unsigned long long C1_TimeUs(void) { return 0; }
+#include <time.h>
+unsigned long long C1_HostWallUs(void)   /* FRAMETIME (c1_glue.c) */
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned long long)ts.tv_sec * 1000000ull + (unsigned long long)ts.tv_nsec / 1000;
+}
 void C1_SleepUs(unsigned us) { (void)us; }
 unsigned C1_PadRead(void) { return 0; }
 void C1_AudioNote(int voice, unsigned pitch, int len, int loop) { (void)voice; (void)pitch; (void)len; (void)loop; }
@@ -55,6 +62,17 @@ void PS3_Rsx_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade)
 { (void)v; (void)n; (void)tex; (void)blend; (void)shade; }
 void PS3_Rsx_SetTransforms(const float *xf, int count) { (void)xf; (void)count; }
 int PS3_Rsx_Filtering(void) { return 0; }
+void *PS3_Rsx_CallBegin(void (*fn)(void *), unsigned size) { (void)fn; (void)size; return 0; }
+void PS3_Rsx_CallEnd(void) { }
+void PS3_Rsx_WaitFrames(int maxpending) { (void)maxpending; }
+int PS3_Rsx_ThreadOn(void) { return 0; }
+unsigned long long PS3_Rsx_RenderUs(void) { return 0; }
+/* no SPUs here: soft.c works the jobs out itself (pc/gfx/c1_vtx.c) */
+#include "../../src/pc/gfx/c1_vtx.h"
+int PS3_Spu_Submit(c1_vslot_t *s) { (void)s; return 0; }
+void PS3_Spu_Wait(c1_vslot_t *s) { (void)s; }
+int PS3_Spu_Enabled(void) { return 0; }
+unsigned long long c1_spu_wait_us = 0;
 void PS3_Rsx_TexDims(int id, int *w, int *h) { (void)id; *w = *h = 0; }
 void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
 { (void)v; (void)n; (void)tex; (void)blend; (void)shade; }

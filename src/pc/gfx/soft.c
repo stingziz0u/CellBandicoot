@@ -175,6 +175,8 @@ static int SwRotTransPersF(vec *in, vec *out, vec *trans, mat16 *m_rot, vec2 *of
    vertices each) and the dark2 worlds' (their shader uses the screen's x and
    y): as before, in screen space. c1_gpu 0: the "PSX" renderer. */
 #include "ps3_draw.h"
+#include "c1_vtx.h"
+void SwDeferFlush(void);             /* the models' polygons waiting (SwTransformSvtx) */
 extern unsigned long long C1_TimeUs(void), c1_fill_us, c1_list_us, c1_obj_us;   /* [perf] (c1_glue.c) */
 int c1_gpu = 0;
 float c1_xf[C1_XF_MAX][C1_XF_FLOATS];
@@ -586,6 +588,130 @@ static inline void SwInterpCvtxColor(
 
 #endif
 
+/* CellBandicoot: the models (svtx, cvtx) wait, in order, and their vertices
+   are worked out meanwhile (pc/gfx/c1_vtx.c: on an SPU while the PPU goes
+   on with the next objects, or here). Their polygons go into the ordering
+   table when something else is about to (SwDeferFlush: the worlds, the
+   fragments, the text, the HUD's markers, the frame's end) or a page of the
+   game's data is about to be read over: the same table, in the same order,
+   as each one at once (hosttest). Each vertex once (soft.c did 3 per
+   polygon, most of them several times). */
+typedef struct {
+  int kind;                       /* C1V_SVTX, C1V_CVTX */
+  void *frame;
+  void *ot;
+  tgeo_polygon *polys;
+  tgeo_header *header;
+  int32_t cull_face;
+  uint32_t far;
+  void * P32 *prims_tail;
+  int arg;                        /* svtx: flag; cvtx: shamt */
+  sw_transform_struct params;
+  c1_ov_t *ov;
+  c1_vslot_t *slot;               /* the SPU's, or 0: done */
+} sw_defer_t;
+
+#define DEFER_MAX 192
+#define OV_POOL (48*1024)
+static sw_defer_t defer[DEFER_MAX];
+static int defer_n;
+static c1_ov_t ov_pool[OV_POOL] __attribute__((aligned(128)));
+static int ov_used;
+static c1_vslot_t defer_jobs[DEFER_MAX];
+int c1_spu_min_verts = 48;        /* smaller models: here (an SPU's start costs more) */
+
+static void SwSvtxPolys(sw_defer_t *d);
+static void SwCvtxPolys(sw_defer_t *d);
+
+void SwDeferFlush(void) {
+  unsigned long long t0;
+  int i;
+
+  if (!defer_n) { return; }
+  t0 = C1_TimeUs();
+  for (i=0;i<defer_n;i++) {
+    sw_defer_t *d = &defer[i];
+    if (d->slot) { PS3_Spu_Wait(d->slot); }
+    if (d->kind == C1V_SVTX) { SwSvtxPolys(d); }
+    else { SwCvtxPolys(d); }
+  }
+  defer_n = 0;
+  ov_used = 0;
+  c1_obj_us += C1_TimeUs() - t0;
+}
+
+/* the model's vertex count: past the last one its polygons use */
+static int SwModelVerts(tgeo_polygon *polys, tgeo_header *header) {
+  static tgeo_header *last_h[64];
+  static int last_n[64];
+  int i, n, h;
+
+  h = ((uintptr_t)header >> 4) & 63;
+  if (last_h[h] == header) { return last_n[h]; }
+  n = 0;
+  for (i=0;i<(int)header->poly_count;i++) {
+    if ((int)polys[i].a_idx > n) { n = polys[i].a_idx; }
+    if ((int)polys[i].b_idx > n) { n = polys[i].b_idx; }
+    if ((int)polys[i].c_idx > n) { n = polys[i].c_idx; }
+  }
+  n = header->poly_count ? n/6 + 1 : 0;
+  last_h[h] = header; last_n[h] = n;
+  return n;
+}
+
+static void SwDefer(int kind, void *frame, void *next, void *ot, tgeo_polygon *polys,
+  tgeo_header *header, int32_t cull_face, uint32_t far, void * P32 *prims_tail,
+  int arg, sw_transform_struct *params) {
+  unsigned long long t0;
+  sw_defer_t *d;
+  c1_vjob_t *j;
+  c1_vslot_t *s;
+  svtx_frame *f, *nf;
+  int n, i;
+
+  t0 = C1_TimeUs();
+  n = SwModelVerts(polys, header);
+  if (defer_n >= DEFER_MAX || ov_used + ((n+3)&~3) > OV_POOL) { SwDeferFlush(); }
+  if (n > OV_POOL) { n = OV_POOL; }    /* (never) */
+  d = &defer[defer_n];
+  s = &defer_jobs[defer_n];
+  defer_n++;
+  d->kind = kind; d->frame = frame; d->ot = ot; d->polys = polys; d->header = header;
+  d->cull_face = cull_face; d->far = far; d->prims_tail = prims_tail; d->arg = arg;
+  d->params = *params;
+  d->ov = &ov_pool[ov_used];
+  ov_used += (n+3)&~3;                 /* 128 bytes: the SPU writes whole lines */
+  j = &s->j;
+  memset(j, 0, sizeof(*j));
+  f = (svtx_frame*)frame;              /* (cvtx_frame: the same header) */
+  nf = (svtx_frame*)next;
+  j->kind = kind;
+  j->n = n;
+  j->ea_in = (uint32_t)(uintptr_t)f->vertices;
+  j->ea_next = nf ? (uint32_t)(uintptr_t)nf->vertices : 0;
+  j->ea_out = (uint32_t)(uintptr_t)d->ov;
+  j->has_next = nf != 0;
+  j->fx = f->x; j->fy = f->y; j->fz = f->z;
+  if (nf) { j->nfx = nf->x; j->nfy = nf->y; j->nfz = nf->z; }
+  j->t[0] = params->trans.x; j->t[1] = params->trans.y; j->t[2] = params->trans.z;
+  for (i=0;i<9;i++) {
+    j->m[i] = params->m_rot.m[i/3][i%3];
+    j->lm[i] = params->m_light.m[i/3][i%3];
+    j->cm[i] = params->m_color.m[i/3][i%3];
+  }
+  j->bc[0] = params->back_color.r; j->bc[1] = params->back_color.g; j->bc[2] = params->back_color.b;
+  j->ox = params->screen.x; j->oy = params->screen.y;
+  j->proj = params->screen_proj;
+#ifdef CFLAGS_EXTENSIONS
+  j->interp = hq.interp;
+  j->is_last = hq.is_last_frame;
+#endif
+  d->slot = 0;
+  if (n >= c1_spu_min_verts && PS3_Spu_Submit(s)) { d->slot = s; }
+  else { C1V_Run(j, f->vertices, nf ? nf->vertices : 0, d->ov); }
+  c1_obj_us += C1_TimeUs() - t0;
+}
+
 void SwTransformSvtx(
   svtx_frame *frame,
   void *ot,
@@ -597,26 +723,41 @@ void SwTransformSvtx(
   rect28 *regions,
   int flag,
   sw_transform_struct *params) {
-  unsigned long long t_obj = C1_TimeUs();   /* CellBandicoot: [perf] */
-  svtx_vertex *verts, *vert, *poly_verts[3];
+  svtx_frame *next = 0;
+
+  (void)regions;
+#ifdef CFLAGS_EXTENSIONS
+  if (ext_config.enable_hwpersp) { return; }   /* (off in this port) */
+  next = hq.next_frame;
+#endif
+  SwDefer(C1V_SVTX, frame, next, ot, polys, header, cull_face, far, prims_tail, flag, params);
+}
+
+static void SwSvtxPolys(sw_defer_t *d) {
+  svtx_frame *frame = (svtx_frame*)d->frame;
+  tgeo_header *header = d->header;
+  tgeo_polygon *polys = d->polys;
+  sw_transform_struct *params = &d->params;
+  int32_t cull_face = d->cull_face;
+  uint32_t far = d->far;
+  void * P32 *prims_tail = d->prims_tail;
+  void *ot = d->ot;
+  int flag = d->arg;
   tgeo_polygon *poly;
   tgeo_texinfo *texinfos, info;
-  vec u_vert, r_verts[3], m_verts[3], n, ldir;
+  const c1_ov_t *ov, *pv[3];
+  vec r_verts[3], m_verts[3];
   fvec uvs[4]; /* only first 3 are used */
-  mat16_t lm, cm;
   int gm;
-  rgb8 color, bc;
+  rgb8 color;
   srgb color16;
   poly3i *prim, *next;
   int32_t ndot;
   int32_t z_min, z_max, z_sum;
   int i,ii,texid,z_idx,res;
 
-
-  SwCopyMat(lm, params->m_light.m);
-  SwCopyMat(cm, params->m_color.m);
-  bc=params->back_color;
-  verts = frame->vertices;
+  (void)frame;
+  ov = d->ov;
   texinfos = header->texinfos;
   gm = c1_gpu ? SwGpuXform(&params->m_rot, &params->trans, params) : -1;
   for (i=0;i<(int)header->poly_count;i++) {
@@ -624,44 +765,17 @@ void SwTransformSvtx(
     if (((tgeo_texinfo*)&((uint32_t*)texinfos)[poly->texinfo_idx])->type == 1)
       NSSwap32(&((uint32_t*)texinfos)[poly->texinfo_idx+1], 2);
     info=*(tgeo_texinfo*)&((uint32_t*)texinfos)[poly->texinfo_idx];
-    poly_verts[0]=(svtx_vertex*)((uint8_t*)verts+poly->a_idx);
-    poly_verts[1]=(svtx_vertex*)((uint8_t*)verts+poly->b_idx);
-    poly_verts[2]=(svtx_vertex*)((uint8_t*)verts+poly->c_idx);
-#ifdef CFLAGS_EXTENSIONS
-    svtx_vertex *verts2, *poly_verts2[3], *next_vert;
-    if (hq.next_frame) {
-      verts2 = hq.next_frame->vertices;
-      poly_verts2[0]=(svtx_vertex*)((uint8_t*)verts2+poly->a_idx);
-      poly_verts2[1]=(svtx_vertex*)((uint8_t*)verts2+poly->b_idx);
-      poly_verts2[2]=(svtx_vertex*)((uint8_t*)verts2+poly->c_idx);
-    }
-#endif
+    pv[0]=&ov[poly->a_idx/6];
+    pv[1]=&ov[poly->b_idx/6];
+    pv[2]=&ov[poly->c_idx/6];
+    res = 1;
     for (ii=0;ii<3;ii++) {
-      vert=poly_verts[ii];
-#ifndef CFLAGS_EXTENSIONS
-      u_vert.x=((frame->x-128)+vert->x)*4;
-      u_vert.y=((frame->y-128)+vert->y)*4;
-      u_vert.z=((frame->z-128)+vert->z)*4;
-#else
-      next_vert = hq.next_frame ? poly_verts2[ii] : 0;
-      SwInterpSvtxLocal(frame, hq.next_frame, vert, next_vert, 
-                        hq.interp, hq.is_last_frame, &u_vert);
-      if (gm >= 0) {
-        m_verts[ii] = u_vert;
-        if (GPUCHECK) { SwGpuCheckVert(gm, &u_vert, &params->trans, &params->m_rot, params); }
-      }
-      if (ext_config.enable_hwpersp)
-        res = SwRotTrans(&u_vert, &r_verts[ii], &params->trans, &params->m_rot);
-      else
-#endif
-      res = SwRotTransPersF(&u_vert, &r_verts[ii], &params->trans, &params->m_rot,
-        &params->screen, params->screen_proj);
-      if (!res) { break; }
+      if (pv[ii]->flags & C1V_BAD) { res = 0; break; }
+      r_verts[ii].x = pv[ii]->sx; r_verts[ii].y = pv[ii]->sy; r_verts[ii].z = pv[ii]->z;
+      m_verts[ii].x = pv[ii]->u[0]; m_verts[ii].y = pv[ii]->u[1]; m_verts[ii].z = pv[ii]->u[2];
+      if (gm >= 0 && GPUCHECK) { SwGpuCheckVert(gm, &m_verts[ii], &params->trans, &params->m_rot, params); }
     }
     if (!res) { continue; }
-#ifdef CFLAGS_EXTENSIONS
-    if (!ext_config.enable_hwpersp)
-#endif
     if (!info.no_cull) {
       ndot = (r_verts[0].x*r_verts[1].y) + (r_verts[1].x*r_verts[2].y)
            + (r_verts[2].x*r_verts[0].y) - (r_verts[0].x*r_verts[2].y)
@@ -679,31 +793,10 @@ void SwTransformSvtx(
     }
     else {
       for (ii=0;ii<3;ii++) {
-        vert=poly_verts[ii];
-#ifndef CFLAGS_EXTENSIONS
-        n.x=(int32_t)vert->normal_x*256;
-        n.y=(int32_t)vert->normal_y*256;
-        n.z=(int32_t)vert->normal_z*256;
-#else
-        next_vert = hq.next_frame ? poly_verts2[ii] : 0;
-        SwInterpSvtxNormal(frame, hq.next_frame, vert, next_vert, 
-                           hq.interp, hq.is_last_frame, &n);
-#endif    
-        ldir.x=(((int64_t)lm[0][0]*n.x)+((int64_t)lm[0][1]*n.y)+((int64_t)lm[0][2]*n.z))>>12;
-        ldir.y=(((int64_t)lm[1][0]*n.x)+((int64_t)lm[1][1]*n.y)+((int64_t)lm[1][2]*n.z))>>12;
-        ldir.z=(((int64_t)lm[2][0]*n.x)+((int64_t)lm[2][1]*n.y)+((int64_t)lm[2][2]*n.z))>>12;
-        ldir.x=limit(ldir.x,0,0x7FFF);
-        ldir.y=limit(ldir.y,0,0x7FFF);
-        ldir.z=limit(ldir.z,0,0x7FFF);
-        color16.r=((int64_t)((int64_t)(bc.r<<12))
-               +(cm[0][0]*ldir.x)+(cm[0][1]*ldir.y)+(cm[0][2]*ldir.z))>>12;
-        color16.g=((int64_t)((int64_t)(bc.g<<12))
-               +(cm[1][0]*ldir.x)+(cm[1][1]*ldir.y)+(cm[1][2]*ldir.z))>>12;
-        color16.b=((int64_t)((int64_t)(bc.b<<12))
-               +(cm[2][0]*ldir.x)+(cm[2][1]*ldir.y)+(cm[2][2]*ldir.z))>>12;
-        color16.r=limit(color16.r,-0x8000,0x7FFF);
-        color16.g=limit(color16.g,-0x8000,0x7FFF);
-        color16.b=limit(color16.b,-0x8000,0x7FFF);
+        /* the light's colour16 of the vertex (c1_vtx.c), then the polygon's */
+        color16.r=pv[ii]->c[0];
+        color16.g=pv[ii]->c[1];
+        color16.b=pv[ii]->c[2];
         color16.r=((int16_t)(info.r<<4)*color16.r)>>12;
         color16.g=((int16_t)(info.g<<4)*color16.g)>>12;
         color16.b=((int16_t)(info.b<<4)*color16.b)>>12;
@@ -743,7 +836,6 @@ void SwTransformSvtx(
     ((poly3i * P32 *)ot)[z_idx] = prim;
     *prims_tail+=sizeof(poly3i);
   }
-  c1_obj_us += C1_TimeUs() - t_obj;
 }
 
 void SwTransformCvtx(
@@ -757,11 +849,29 @@ void SwTransformCvtx(
   rect28 *regions,
   int shamt,
   sw_transform_struct *params) {
-  unsigned long long t_obj = C1_TimeUs();   /* CellBandicoot: [perf] */
-  cvtx_vertex *verts, *vert, *poly_verts[3];
+  cvtx_frame *next = 0;
+
+  (void)regions;
+#ifdef CFLAGS_EXTENSIONS
+  if (ext_config.enable_hwpersp) { return; }   /* (off in this port) */
+  next = hq.next_cvtx_frame;
+#endif
+  SwDefer(C1V_CVTX, frame, next, ot, polys, header, cull_face, far, prims_tail, shamt, params);
+}
+
+static void SwCvtxPolys(sw_defer_t *d) {
+  tgeo_header *header = d->header;
+  tgeo_polygon *polys = d->polys;
+  sw_transform_struct *params = &d->params;
+  int32_t cull_face = d->cull_face;
+  uint32_t far = d->far;
+  void * P32 *prims_tail = d->prims_tail;
+  void *ot = d->ot;
+  int shamt = d->arg;
   tgeo_polygon *poly;
   tgeo_texinfo *texinfos, info;
-  vec u_vert, r_verts[3], m_verts[3];
+  const c1_ov_t *ov, *pv[3];
+  vec r_verts[3], m_verts[3];
   fvec uvs[4]; /* only first 3 are used */
   rgb8 u_color, color;
   int gm;
@@ -772,7 +882,7 @@ void SwTransformCvtx(
   int i, ii, texid, z_idx, res;
   int idx_adj;
 
-  verts = frame->vertices;
+  ov = d->ov;
   texinfos = header->texinfos;
   gm = c1_gpu ? SwGpuXform(&params->m_rot, &params->trans, params) : -1;
   for (i=0;i<(int)header->poly_count;i++) {
@@ -780,39 +890,15 @@ void SwTransformCvtx(
     if (((tgeo_texinfo*)&((uint32_t*)texinfos)[poly->texinfo_idx])->type == 1)
       NSSwap32(&((uint32_t*)texinfos)[poly->texinfo_idx+1], 2);
     info=*(tgeo_texinfo*)&((uint32_t*)texinfos)[poly->texinfo_idx];
-    poly_verts[0]=(cvtx_vertex*)((uint8_t*)verts+poly->a_idx);
-    poly_verts[1]=(cvtx_vertex*)((uint8_t*)verts+poly->b_idx);
-    poly_verts[2]=(cvtx_vertex*)((uint8_t*)verts+poly->c_idx);
-#ifdef CFLAGS_EXTENSIONS
-    cvtx_vertex *verts2, *poly_verts2[3], *next_vert;
-    if (hq.next_cvtx_frame) {
-      verts2 = hq.next_cvtx_frame->vertices;
-      poly_verts2[0]=(cvtx_vertex*)((uint8_t*)verts2+poly->a_idx);
-      poly_verts2[1]=(cvtx_vertex*)((uint8_t*)verts2+poly->b_idx);
-      poly_verts2[2]=(cvtx_vertex*)((uint8_t*)verts2+poly->c_idx);
-    }
-#endif
+    pv[0]=&ov[poly->a_idx/6];
+    pv[1]=&ov[poly->b_idx/6];
+    pv[2]=&ov[poly->c_idx/6];
+    res = 1;
     for (ii=0;ii<3;ii++) {
-      vert=poly_verts[ii];
-#ifndef CFLAGS_EXTENSIONS
-      u_vert.x=((frame->x-128)+vert->x)*4;
-      u_vert.y=((frame->y-128)+vert->y)*4;
-      u_vert.z=((frame->z-128)+vert->z)*4;
-#else
-      next_vert = hq.next_cvtx_frame ? poly_verts2[ii] : 0;
-      SwInterpCvtxLocal(frame, hq.next_cvtx_frame, vert, next_vert,
-                        hq.interp, hq.is_last_frame, &u_vert);
-      if (gm >= 0) {
-        m_verts[ii] = u_vert;
-        if (GPUCHECK) { SwGpuCheckVert(gm, &u_vert, &params->trans, &params->m_rot, params); }
-      }
-      if (ext_config.enable_hwpersp)
-        res = SwRotTrans(&u_vert, &r_verts[ii], &params->trans, &params->m_rot);
-      else
-#endif
-      res = SwRotTransPersF(&u_vert, &r_verts[ii], &params->trans, &params->m_rot,
-        &params->screen, params->screen_proj);
-      if (!res) { break; }
+      if (pv[ii]->flags & C1V_BAD) { res = 0; break; }
+      r_verts[ii].x = pv[ii]->sx; r_verts[ii].y = pv[ii]->sy; r_verts[ii].z = pv[ii]->z;
+      m_verts[ii].x = pv[ii]->u[0]; m_verts[ii].y = pv[ii]->u[1]; m_verts[ii].z = pv[ii]->u[2];
+      if (gm >= 0 && GPUCHECK) { SwGpuCheckVert(gm, &m_verts[ii], &params->trans, &params->m_rot, params); }
     }
     if (!res) { continue; }
     idx_adj = 0;
@@ -826,13 +912,7 @@ void SwTransformCvtx(
     prim=(poly3i*)*prims_tail;
     t1=info.t1;t2=info.t2;t3=info.t3;
     for (ii=0;ii<3;ii++) {
-      vert=poly_verts[ii];
-#ifdef CFLAGS_EXTENSIONS
-      next_vert = hq.next_cvtx_frame ? poly_verts2[ii] : 0;
-      SwInterpCvtxColor(vert, next_vert, hq.interp, hq.is_last_frame, &u_color);
-#else
-      u_color = (rgb8){vert->r, vert->g, vert->b};
-#endif
+      u_color.r = pv[ii]->c[0]; u_color.g = pv[ii]->c[1]; u_color.b = pv[ii]->c[2];
       color.r = ((t1>=0 ?
           (127-abs(t1))*0   +     (abs(t1)*(int32_t)u_color.r)
         : (128-abs(t1))*255 + ((abs(t1)-1)*(int32_t)u_color.r))*32)>>(shamt+12);
@@ -865,7 +945,6 @@ void SwTransformCvtx(
     ((poly3i * P32 *)ot)[z_idx] = prim;
     *prims_tail+=sizeof(poly3i);
   }
-  c1_obj_us += C1_TimeUs() - t_obj;
 }
 
 void SwTransformSprite(
@@ -877,6 +956,7 @@ void SwTransformSprite(
   void * P32 *prims_tail,
   rect28 *regions,
   sw_transform_struct *params) {
+  SwDeferFlush();   /* CellBandicoot: the models waiting go first */
   poly4i *prim, *next;
   texinfo info;
   vec verts[4], r_verts[4]; /* corners */
@@ -1007,15 +1087,17 @@ static inline wgeo_vertex *SwWorldVertex(vert_id vert_id) {
 int c1_world_fill = 0;
 int c1_view_half_w = 256;            /* 256 at 4:3, 342 at 16:9 (less narrowed) */
 int c1_view_half_h = 120;
-/* a fill world's vertices, transformed once per frame (no pre-shader): the
-   polygons share them, 3 per polygon was most of the fill's time */
-static vec fill_rv[4096];
-static uint16_t fill_vgen[4096];
-static uint8_t fill_vres[4096];
-static uint16_t fill_vgen_cur = 0;
-static int fill_cache = 0;           /* on while one world's fill runs */
-static uint8_t fill_voc[4096];       /* FillPrepass */
-static int fill_pre = 0;
+/* the frame's world vertices, each once (pc/gfx/c1_vtx.c, on the SPUs or
+   here): the list's worlds and the fill's (the zone's and its neighbours') */
+#define WV_POOL (24*4096)
+static c1_wv_t wv_pool[WV_POOL] __attribute__((aligned(128)));
+#define WV_JOBS 128
+static c1_vslot_t wv_jobs[WV_JOBS];
+static int wv_njobs;
+static const c1_wv_t *wv_zone[8];    /* params->worlds[i]'s, or 0 */
+typedef struct { zone_world w; const c1_wv_t *wv; } fill_nb_t;
+static fill_nb_t fill_nb[32];        /* the neighbours' worlds in memory */
+static int fill_nb_n;
 #define FILL_EDGE 24                 /* frame pixels: the band at the 4:3 edges */
 #define FILL_MAX_DRAWN 8000
 static uint16_t fill_mark[8][4096];
@@ -1037,11 +1119,12 @@ static entry *SwResident(void *ref_p) {
    of the ones before). extra == 1: a fill polygon: only if it shows at the
    edges and its texture is there, in slot 0..slots-1 by its depth.
    gm: the world's GPU transform (SwGpuXform), or -1: the PSX's way.
+   wv: the world's vertices worked out (SwWorldJobs), or 0.
    returns 1 if it went into the table. */
 static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   void *ot, int32_t far, int anim_counter, void * P32 *prims_tail,
   sw_shader_t pre_shader, sw_shader_t post_shader, int *min_z_idx,
-  int extra, int slots, int gm) {
+  int extra, int slots, int gm, const c1_wv_t *wv) {
   zone_world *world;
   vert_id vert_id;
   wgeo_polygon *poly;
@@ -1082,15 +1165,10 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
       pre_shader(vert_id, &u_verts[ii], &colors[ii], params);
     }
     if (gm >= 0 && GPUCHECK) { SwGpuCheckVert(gm, &u_verts[ii], &world->trans, &params->m_rot, params); }
-    if (fill_cache) {
-      int vi = poly_verts[ii] - verts;
-      if (fill_vgen[vi] != fill_vgen_cur) {
-        fill_vres[vi] = SwRotTransPersF(&u_verts[ii], &fill_rv[vi], &world->trans,
-          &params->m_rot, &params->screen, params->screen_proj) ? 1 : 0;
-        fill_vgen[vi] = fill_vgen_cur;
-      }
-      res = fill_vres[vi];
-      r_verts[ii] = fill_rv[vi];
+    if (wv) {
+      const c1_wv_t *w = &wv[poly_verts[ii] - verts];
+      res = !(w->flags & C1V_BAD);
+      r_verts[ii].x = w->sx; r_verts[ii].y = w->sy; r_verts[ii].z = w->z;
     }
     else
 #ifdef CFLAGS_EXTENSIONS
@@ -1191,6 +1269,105 @@ static int SwWorldXform(int *wm, sw_transform_struct *params, int world_idx, sw_
   return wm[world_idx];
 }
 
+/* one world's vertices: jobs of up to 1024 (the SPUs share a big world),
+   into the pool; 0 when it has no room */
+static const c1_wv_t *SwWorldVerts(zone_world *world, sw_transform_struct *params, int *used) {
+  c1_wv_t *out;
+  c1_vjob_t *j;
+  c1_vslot_t local;
+  int n, k, c, i;
+
+  n = (int)world->header->vert_count;
+  if (n <= 0 || n > 4096 || *used + ((n+15)&~15) > WV_POOL) { return 0; }
+  out = &wv_pool[*used];
+  *used += (n+15)&~15;
+  for (k=0;k<n;k+=1024) {
+    c1_vslot_t *s = wv_njobs < WV_JOBS ? &wv_jobs[wv_njobs++] : &local;
+    c = n-k < 1024 ? n-k : 1024;
+    j = &s->j;
+    memset(j, 0, sizeof(*j));
+    j->kind = C1V_WORLD;
+    j->n = c;
+    j->ea_in = (uint32_t)(uintptr_t)&world->vertices[k];
+    j->ea_out = (uint32_t)(uintptr_t)&out[k];
+    j->t[0] = world->trans.x; j->t[1] = world->trans.y; j->t[2] = world->trans.z;
+    for (i=0;i<9;i++) { j->m[i] = params->m_rot.m[i/3][i%3]; }
+    j->ox = params->screen.x; j->oy = params->screen.y;
+    j->proj = params->screen_proj;
+    j->hw = c1_view_half_w; j->hh = c1_view_half_h;
+    if (s == &local || !PS3_Spu_Submit(s)) {
+      C1V_Run(j, &world->vertices[k], 0, &out[k]);
+      if (s != &local) { s->j.kind = 0; }   /* done here */
+    }
+  }
+  return out;
+}
+
+/* All the frame's world vertices before any polygon (the list's worlds, and
+   for the fill the neighbours' in memory): each once, on the SPUs when
+   there are, then the polygons read them. None with a pre-shader (the
+   water's ripple moves them per polygon): the PSX's way. */
+static void SwWorldJobs(sw_transform_struct *params, sw_shader_t pre_shader, int fill) {
+  zone_header *zh, *nzh;
+  wgeo_header *wh, *seen[64];
+  entry *nzone, *wgeo;
+  zone_world *nw;
+  vec trans;
+  uint32_t tag;
+  int i, j, k, n_seen, used, nw_count;
+
+  wv_njobs = 0; fill_nb_n = 0; used = 0;
+  for (i=0;i<8;i++) { wv_zone[i] = 0; }
+  zh = cur_zone ? (zone_header*)cur_zone->items[0] : 0;
+  nw_count = zh ? (int)zh->world_count : 8;
+  n_seen = 0;
+  tag = 0;
+  for (i=0;i<nw_count && i<8;i++) {
+    wh = params->worlds[i].header;
+    if (!wh) { continue; }
+    if (n_seen < 64) { seen[n_seen++] = wh; }
+    if (!wh->is_backdrop) { tag = params->worlds[i].tag; }
+    wv_zone[i] = pre_shader ? 0 : SwWorldVerts(&params->worlds[i], params, &used);
+  }
+  if (fill && zh) {
+    /* the neighbour zones' worlds that are in memory, not this zone's: the
+       geometry of the next areas, seen past the 4:3 */
+    for (k=0;k<(int)zh->neighbor_count && k<8;k++) {
+      nzone = SwResident(&zh->neighbors[k]);
+      if (!nzone || nzone == cur_zone) { continue; }
+      nzh = (zone_header*)nzone->items[0];
+      for (j=0;j<(int)nzh->world_count && j<8;j++) {
+        wgeo = SwResident(&nzh->worlds[j]);
+        if (!wgeo) { continue; }
+        wh = (wgeo_header*)wgeo->items[0];
+        for (i=0;i<n_seen && seen[i]!=wh;i++);
+        if (i < n_seen) { continue; }  /* drawn already */
+        if (n_seen < 64) { seen[n_seen++] = wh; }
+        /* as GfxLoadWorlds places the zone's own worlds */
+        if (wh->is_backdrop) { continue; }
+        if (fill_nb_n >= 32) { continue; }
+        nw = &fill_nb[fill_nb_n].w;
+        memset(nw, 0, sizeof(*nw));
+        trans.x = wh->trans_x - (params->trans.x >> 8);
+        trans.y = wh->trans_y - (params->trans.y >> 8);
+        trans.z = wh->trans_z - (params->trans.z >> 8);
+        nw->trans.x = (params->m_rot.m[0][0]*trans.x+params->m_rot.m[0][1]*trans.y+params->m_rot.m[0][2]*trans.z)>>12;
+        nw->trans.y = (params->m_rot.m[1][0]*trans.x+params->m_rot.m[1][1]*trans.y+params->m_rot.m[1][2]*trans.z)>>12;
+        nw->trans.z = (params->m_rot.m[2][0]*trans.x+params->m_rot.m[2][1]*trans.y+params->m_rot.m[2][2]*trans.z)>>12;
+        nw->header = wh;
+        nw->polygons = (wgeo_polygon*)wgeo->items[1];
+        nw->vertices = (wgeo_vertex*)wgeo->items[2];
+        nw->texinfos = wh->texinfos;
+        nw->tag = tag;
+        fill_nb[fill_nb_n].wv = pre_shader ? 0 : SwWorldVerts(nw, params, &used);
+        fill_nb_n++;
+      }
+    }
+  }
+  for (i=0;i<wv_njobs;i++)
+    if (wv_jobs[i].j.kind) { PS3_Spu_Wait(&wv_jobs[i]); }
+}
+
 static void SwTransformAndShadeWorlds(
   poly_id_list *poly_id_list,
   void *ot,
@@ -1202,92 +1379,47 @@ static void SwTransformAndShadeWorlds(
   sw_shader_t post_shader) {
   poly_id *poly_ids;
   unsigned long long t0;
-  int min_z_idx, i;
-
+  int min_z_idx, i, fill;
   int wm[8];
 
+  SwDeferFlush();
   t0 = C1_TimeUs();
+  fill = c1_world_fill && cur_zone;
+#ifdef CFLAGS_EXTENSIONS
+  if (ext_config.enable_hwpersp) { fill = 0; }
+#endif
+  SwWorldJobs(params, pre_shader, fill);
   poly_ids = poly_id_list->ids;
   min_z_idx = 0x7FF;
   for (i=0;i<8;i++) { wm[i] = -2; }
   for (i=poly_id_list->len-1;i>=0;i--)
     SwWorldPoly(params, poly_ids[i].world_idx, poly_ids[i].poly_idx, ot, far,
       anim_counter, prims_tail, pre_shader, post_shader, &min_z_idx, 0, 0,
-      SwWorldXform(wm, params, poly_ids[i].world_idx, post_shader));
+      SwWorldXform(wm, params, poly_ids[i].world_idx, post_shader),
+      wv_zone[poly_ids[i].world_idx]);
   c1_list_us += C1_TimeUs() - t0;
-  if (!c1_world_fill || !cur_zone) { return; }
-#ifdef CFLAGS_EXTENSIONS
-  if (ext_config.enable_hwpersp) { return; }
-#endif
+  if (!fill) { return; }
   t0 = C1_TimeUs();
   SwFillWorlds(poly_id_list, ot, far, anim_counter, prims_tail, params,
     pre_shader, post_shader, min_z_idx, wm);
   c1_fill_us += C1_TimeUs() - t0;
 }
 
-/* the fill: the zone's worlds (the polygons not in its list), then its
-   neighbors' worlds that are in memory */
-/* a new world for the vertex cache; none with a pre-shader (it moves the
-   vertices per polygon: the water's ripple) */
-static void FillCacheWorld(sw_shader_t pre_shader) {
-  fill_pre = 0;
-  if (pre_shader) { fill_cache = 0; return; }
-  if (++fill_vgen_cur == 0) { memset(fill_vgen, 0, sizeof(fill_vgen)); fill_vgen_cur = 1; }
-  fill_cache = 1;
-}
-
-/* All the world's vertices first (the PSX's way, into the cache), each with
-   where it falls: then a polygon the fill would drop (off the view, inside
-   the 4:3, a vertex the PSX culls) costs a few bit operations, not the
-   whole SwWorldPoly (most of the fill's polygons are dropped: the fill was
-   most of the CPU's time at 16:9 / 60 fps). The same polygons as before. */
-#define OC_L   1      /* left of the view */
-#define OC_R   2
-#define OC_T   4
-#define OC_B   8
-#define OC_IN  16     /* inside the 4:3 less the band */
-#define OC_BAD 32     /* culled (SwRotTransPers) */
-static void FillPrepass(sw_transform_struct *params, zone_world *world) {
-  wgeo_vertex *vert;
-  vec u, *rv;
-  int32_t hw, hh;
-  int i, n, oc;
-
-  n = (int)world->header->vert_count;
-  if (!fill_cache || n > 4096) { return; }
-  hw = c1_view_half_w; hh = c1_view_half_h;
-  vert = world->vertices;
-  for (i=0;i<n;i++,vert++) {
-    u.x = (int16_t)(vert->x*8);
-    u.y = (int16_t)(vert->y*8);
-    u.z = (int16_t)((vert->z8+(vert->z2<<8)+(vert->z3<<10))*8);
-    rv = &fill_rv[i];
-    fill_vres[i] = SwRotTransPersF(&u, rv, &world->trans, &params->m_rot,
-      &params->screen, params->screen_proj) ? 1 : 0;
-    fill_vgen[i] = fill_vgen_cur;
-    oc = fill_vres[i] ? 0 : OC_BAD;
-    if (rv->x < -hw) { oc |= OC_L; }
-    if (rv->x >  hw) { oc |= OC_R; }
-    if (rv->y < -hh) { oc |= OC_T; }
-    if (rv->y >  hh) { oc |= OC_B; }
-    if (rv->x > -256+FILL_EDGE && rv->x < 256-FILL_EDGE
-     && rv->y > -120+FILL_EDGE && rv->y < 120-FILL_EDGE) { oc |= OC_IN; }
-    fill_voc[i] = oc;
-  }
-  fill_pre = 1;
-}
-
-/* 1: SwWorldPoly would drop it (extra 1) */
-static inline int FillDrops(zone_world *world, int poly_idx) {
+/* 1: SwWorldPoly would drop it as a fill polygon (off the view, inside the
+   4:3, a vertex the PSX culls): a few bit operations, not the whole
+   SwWorldPoly (most of the fill's polygons are dropped) */
+static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx) {
   wgeo_polygon *poly;
   int a, b, c;
 
-  if (!fill_pre) { return 0; }
+  if (!wv) { return 0; }
   poly = &world->polygons[poly_idx];
-  a = fill_voc[poly->a_idx]; b = fill_voc[poly->b_idx]; c = fill_voc[poly->c_idx];
-  return ((a|b|c) & OC_BAD) || ((a&b&c) & (OC_L|OC_R|OC_T|OC_B|OC_IN));
+  a = wv[poly->a_idx].flags; b = wv[poly->b_idx].flags; c = wv[poly->c_idx].flags;
+  return ((a|b|c) & C1V_BAD) || ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|C1V_OC_IN));
 }
 
+/* the fill: the zone's worlds (the polygons not in its list), then its
+   neighbours' worlds that are in memory (SwWorldJobs found them) */
 static void SwFillWorlds(
   poly_id_list *poly_id_list,
   void *ot,
@@ -1300,14 +1432,11 @@ static void SwFillWorlds(
   int min_z_idx,
   int *wm) {
   poly_id *poly_ids;
-  zone_header *zh, *nzh;
-  wgeo_header *wh, *seen[64];
-  entry *nzone, *wgeo;
+  zone_header *zh;
+  wgeo_header *wh;
   zone_world *nw;
-  vec trans;
-  uint32_t tag;
-  int slots, drawn, n_seen, gm;
-  int i, j, k, n, world_idx, poly_idx;
+  int slots, drawn, gm;
+  int i, k, n, world_idx, poly_idx;
 
   poly_ids = poly_id_list->ids;
   slots = min_z_idx;      /* the list's farthest slot: the fill goes before it */
@@ -1317,68 +1446,33 @@ static void SwFillWorlds(
   if (++fill_gen == 0) { memset(fill_mark, 0, sizeof(fill_mark)); fill_gen = 1; }
   for (i=0;i<poly_id_list->len;i++)
     fill_mark[poly_ids[i].world_idx][poly_ids[i].poly_idx] = fill_gen;
-  n_seen = 0;
-  tag = 0;
   for (world_idx=0;world_idx<(int)zh->world_count && world_idx<8;world_idx++) {
     wh = params->worlds[world_idx].header;
     if (!wh) { continue; }
-    if (n_seen < 64) { seen[n_seen++] = wh; }
-    if (!wh->is_backdrop) { tag = params->worlds[world_idx].tag; }
     n = (int)wh->poly_count;
     if (n > 4096) { n = 4096; }
-    FillCacheWorld(pre_shader);
-    FillPrepass(params, &params->worlds[world_idx]);
     gm = SwWorldXform(wm, params, world_idx, post_shader);
     for (poly_idx=0;poly_idx<n;poly_idx++) {
       if (fill_mark[world_idx][poly_idx] == fill_gen) { continue; }
-      if (FillDrops(&params->worlds[world_idx], poly_idx)) { continue; }
+      if (FillDrops(&params->worlds[world_idx], wv_zone[world_idx], poly_idx)) { continue; }
       drawn += SwWorldPoly(params, world_idx, poly_idx, ot, far, anim_counter,
-        prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm);
-      if (drawn >= FILL_MAX_DRAWN) { fill_cache = fill_pre = 0; return; }
+        prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm, wv_zone[world_idx]);
+      if (drawn >= FILL_MAX_DRAWN) { return; }
     }
-    fill_cache = fill_pre = 0;
   }
-  /* the neighbor zones' worlds that are in memory, not this zone's: the
-     geometry of the next areas, seen past the 4:3 */
   fill_params = *params;
   nw = &fill_params.worlds[0];
-  for (k=0;k<(int)zh->neighbor_count && k<8;k++) {
-    nzone = SwResident(&zh->neighbors[k]);
-    if (!nzone || nzone == cur_zone) { continue; }
-    nzh = (zone_header*)nzone->items[0];
-    for (j=0;j<(int)nzh->world_count && j<8;j++) {
-      wgeo = SwResident(&nzh->worlds[j]);
-      if (!wgeo) { continue; }
-      wh = (wgeo_header*)wgeo->items[0];
-      for (i=0;i<n_seen && seen[i]!=wh;i++);
-      if (i < n_seen) { continue; }  /* drawn already */
-      if (n_seen < 64) { seen[n_seen++] = wh; }
-      /* as GfxLoadWorlds places the zone's own worlds */
-      if (wh->is_backdrop) { continue; }
-      trans.x = wh->trans_x - (params->trans.x >> 8);
-      trans.y = wh->trans_y - (params->trans.y >> 8);
-      trans.z = wh->trans_z - (params->trans.z >> 8);
-      nw->trans.x = (params->m_rot.m[0][0]*trans.x+params->m_rot.m[0][1]*trans.y+params->m_rot.m[0][2]*trans.z)>>12;
-      nw->trans.y = (params->m_rot.m[1][0]*trans.x+params->m_rot.m[1][1]*trans.y+params->m_rot.m[1][2]*trans.z)>>12;
-      nw->trans.z = (params->m_rot.m[2][0]*trans.x+params->m_rot.m[2][1]*trans.y+params->m_rot.m[2][2]*trans.z)>>12;
-      nw->header = wh;
-      nw->polygons = (wgeo_polygon*)wgeo->items[1];
-      nw->vertices = (wgeo_vertex*)wgeo->items[2];
-      nw->texinfos = wh->texinfos;
-      nw->tag = tag;
-      n = (int)wh->poly_count;
-      if (n > 4096) { n = 4096; }
-      FillCacheWorld(pre_shader);
-      FillPrepass(&fill_params, nw);
-      gm = c1_gpu && post_shader != SwDark2Shader
-        ? SwGpuXform(&fill_params.m_rot, &nw->trans, &fill_params) : -1;
-      for (poly_idx=0;poly_idx<n;poly_idx++) {
-        if (FillDrops(nw, poly_idx)) { continue; }
-        drawn += SwWorldPoly(&fill_params, 0, poly_idx, ot, far, anim_counter,
-          prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm);
-        if (drawn >= FILL_MAX_DRAWN) { fill_cache = fill_pre = 0; return; }
-      }
-      fill_cache = fill_pre = 0;
+  for (k=0;k<fill_nb_n;k++) {
+    *nw = fill_nb[k].w;
+    n = (int)nw->header->poly_count;
+    if (n > 4096) { n = 4096; }
+    gm = c1_gpu && post_shader != SwDark2Shader
+      ? SwGpuXform(&fill_params.m_rot, &nw->trans, &fill_params) : -1;
+    for (poly_idx=0;poly_idx<n;poly_idx++) {
+      if (FillDrops(nw, fill_nb[k].wv, poly_idx)) { continue; }
+      drawn += SwWorldPoly(&fill_params, 0, poly_idx, ot, far, anim_counter,
+        prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm, fill_nb[k].wv);
+      if (drawn >= FILL_MAX_DRAWN) { return; }
     }
   }
 }
@@ -1581,6 +1675,7 @@ const int rface_vert_idxes[6][4] = { { 0, 1, 2, 3 },
                                      { 6, 7, 2, 3 } };
 /* extensions */
 void SwTransformZoneQuery(zone_query *query, void *ot, void * P32 *prims_tail) {
+  SwDeferFlush();
   zone_query_result *result;
   zone_query_result_rect *result_rect;
   bound nbound, v_nbound, *nodes_bound;
@@ -1668,6 +1763,7 @@ void SwTransformZoneQuery(zone_query *query, void *ot, void * P32 *prims_tail) {
 int wallmap_image = 0;
 
 void SwDrawWallMap(uint32_t *wall_bitmap, void *ot, void * P32 *prims_tail) {
+  SwDeferFlush();
   poly4i *prim, *next;
   rect2 rect;
   uint32_t pixels[32*32];
@@ -1709,6 +1805,7 @@ void SwDrawWallMap(uint32_t *wall_bitmap, void *ot, void * P32 *prims_tail) {
 }
 
 void SwTransformObjectBounds(gool_bound *bounds, int count, void *ot, void * P32 *prims_tail) {
+  SwDeferFlush();
   gool_bound *bound;
   vec u_vert, r_verts[8], zero;
   rgb8 color;

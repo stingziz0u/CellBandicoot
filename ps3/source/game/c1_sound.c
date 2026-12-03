@@ -32,6 +32,7 @@
 #include "pc/sound/formats/psx.h"
 
 #include "tsf.h"                       /* the implementations: c1_synth.c */
+#include "c1_spu_audio.h"
 #include "tml.h"
 
 #include "ps3_game.h"
@@ -574,14 +575,13 @@ void SwSepSetDecrescendo(int san, int seq_num, uint32_t vol, int ticks)
     set_fade(seq_num, vol, ticks, 1);
 }
 
-/* Plays the events of the next len frames, then renders them. */
-static void player_render(midi_context_t *c, int len, int16_t *out)
+/* Plays the events of the next len frames (then they are rendered). */
+static void player_events(midi_context_t *c, int len)
 {
     tsf *f = c->synth;
     double end;
     tml_message *m;
 
-    memset(out, 0, len * 2 * sizeof(int16_t));
     if (!f) return;
     if (c->playing) {
         end = c->ms + (double)len * 1000.0 / C1_AUDIO_RATE;
@@ -611,13 +611,42 @@ static void player_render(midi_context_t *c, int len, int16_t *out)
         }
         c->ms = end;
     }
-    tsf_render_short(f, out, len, 0);
+}
+
+/* The sequences' voices: TinySoundFont as it is (tsf_render_short), or with
+ * the samples' work on an SPU (c1_synth.c, c1_spu_audio.h; patch 23): the
+ * PPU keeps only the per-block part. C1_AudioSpu: the SPU's mix, or 0. */
+void tsf_c1_render_parts(tsf **f, short **out, int parts, int samples,
+                         int (*spu)(c1_avoice_t *v, int n, int frames, float *out));
+int c1_audio_split = 1;                      /* hosttest: C1A_SPLIT=0 the old way */
+int (*c1_audio_spu)(c1_avoice_t *v, int n, int frames, float *out) = 0;   /* ps3_spu.c */
+
+static void render_parts(int len, int16_t *out0, int16_t *out1)
+{
+    tsf *f[2];
+    short *o[2];
+    int i;
+
+    for (i = 0; i < 2; i++) f[i] = midi_contexts[i].synth;
+    o[0] = out0; o[1] = out1;
+#ifdef C1_HOSTTEST
+    { static int e = -1; if (e < 0) { e = !getenv("C1A_SPLIT") || atoi(getenv("C1A_SPLIT")); c1_audio_split = e; } }
+#endif
+    if (c1_audio_split) {
+        for (i = 0; i < 2; i++) if (!f[i]) memset(o[i], 0, len * 2 * sizeof(int16_t));
+        tsf_c1_render_parts(f, o, 2, len, c1_audio_spu);
+        return;
+    }
+    for (i = 0; i < 2; i++) {
+        if (f[i]) tsf_render_short(f[i], o[i], len, 0);
+        else memset(o[i], 0, len * 2 * sizeof(int16_t));
+    }
 }
 
 /* The music voice's callback (voice 0); runs inside C1_AudioMix. */
 void SwMidiProcess(int ch, float amp[2], float freq, int len, int16_t *data)
 {
-    static int16_t buf16[MIX_MAX * 2];
+    static int16_t buf16[2][MIX_MAX * 2];
     static int32_t buf32[MIX_MAX * 2];
     midi_context_t *c;
     int i, j;
@@ -634,10 +663,14 @@ void SwMidiProcess(int ch, float amp[2], float freq, int len, int16_t *data)
             if (c->vol[0] < 0) c->vol[0] = 0;     /* not past silence, inverted */
             if (c->vol[1] < 0) c->vol[1] = 0;
         }
-        player_render(c, len, buf16);
+        player_events(c, len);
+    }
+    render_parts(len, buf16[0], buf16[1]);
+    for (i = 0; i < 2; i++) {
+        c = &midi_contexts[i];
         for (j = 0; j < len; j++) {
-            buf32[j * 2]     += (int32_t)(buf16[j * 2]     * c->vol[0]);
-            buf32[j * 2 + 1] += (int32_t)(buf16[j * 2 + 1] * c->vol[1]);
+            buf32[j * 2]     += (int32_t)(buf16[i][j * 2]     * c->vol[0]);
+            buf32[j * 2 + 1] += (int32_t)(buf16[i][j * 2 + 1] * c->vol[1]);
         }
     }
     for (j = 0; j < len * 2; j++) data[j] = (int16_t)(buf32[j] / 2);

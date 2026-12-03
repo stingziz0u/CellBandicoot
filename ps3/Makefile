@@ -52,7 +52,7 @@ LD := ppu-gcc
 
 # Goes up by one with every patch; first line of the log, VERSION.TXT and
 # the header of autotest_result.txt.
-PATCHLEVEL := 22
+PATCHLEVEL := 23
 VERSION    := 0.2
 OUT_PKG    := cellbandicoot-$(VERSION).pkg
 
@@ -71,8 +71,8 @@ PLAT_CFLAGS += -Isource $(LIBPSL1GHT_INC)
 # breaks their resolution at link time.
 PLAT_CFLAGS_VIDEO := $(filter-out -O2,$(PLAT_CFLAGS)) -O1 -fno-inline
 
-PLAT_SRCS := main.c ps3_log.c ps3_pad.c ps3_video.c ps3_rsx.c ps3_audio.c ps3_test.c game/c1_support.c
-PLAT_OBJS := $(PLAT_SRCS:%.c=$(OBJ)/plat/%.o) $(OBJ)/plat/ps3_stack.o
+PLAT_SRCS := main.c ps3_log.c ps3_pad.c ps3_video.c ps3_rsx.c ps3_audio.c ps3_test.c ps3_spu.c game/c1_support.c
+PLAT_OBJS := $(PLAT_SRCS:%.c=$(OBJ)/plat/%.o) $(OBJ)/plat/ps3_stack.o $(OBJ)/plat/c1_spu_elf.o
 
 #----------------------------------------------------------------------------
 # Game side: the decompiled game (../src) and its platform functions
@@ -96,8 +96,8 @@ GAME_CFLAGS := -O1 -std=gnu11 -mcpu=cell -mminimal-toc -fplan9-extensions -fsign
 GAME_CFLAGS += -ffp-contract=off -fno-strict-aliasing -MMD -MP
 GAME_CFLAGS += -D__PS3__ -DCFLAGS_EXTENSIONS -DC1_PSX_EXACT -I$(ROOT)/src -Isource/game
 
-GAME_SRCS := $(notdir $(wildcard $(ROOT)/src/*.c)) pc/math.c pc/gfx/soft.c pc/gfx/tex.c pc/sound/util.c
-GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o $(OBJ)/game/c1_play.o $(OBJ)/game/c1_menu.o $(OBJ)/game/c1_ext.o $(OBJ)/game/c1_sound.o $(OBJ)/game/c1_synth.o
+GAME_SRCS := $(notdir $(wildcard $(ROOT)/src/*.c)) pc/math.c pc/gfx/soft.c pc/gfx/c1_vtx.c pc/gfx/tex.c pc/sound/util.c
+GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o $(OBJ)/game/c1_play.o $(OBJ)/game/c1_menu.o $(OBJ)/game/c1_ext.o $(OBJ)/game/c1_sound.o $(OBJ)/game/c1_synth.o $(OBJ)/game/c1_spu_audio.o
 
 OBJS := $(PLAT_OBJS) $(GAME_OBJS)
 
@@ -169,6 +169,32 @@ SYNTH_CFLAGS := -O2 -std=gnu11 -mcpu=cell -mminimal-toc -ffp-contract=off -MMD -
 $(OBJ)/game/c1_synth.o: source/game/c1_synth.c source/game/tsf.h source/game/tml.h
 	@mkdir -p $(dir $@)
 	$(CC) $(SYNTH_CFLAGS) -w -c $< -o $@
+
+# the music voices' samples when no SPU does them (the SPUs' copy: spu/)
+$(OBJ)/game/c1_spu_audio.o: source/game/c1_spu_audio.c source/game/c1_spu_audio.h
+	@mkdir -p $(dir $@)
+	$(CC) $(SYNTH_CFLAGS) -Wall -c $< -o $@
+
+#----------------------------------------------------------------------------
+# The SPUs' program (spu/c1_spu.c, patch 23): the frame's vertices
+# (../src/pc/gfx/c1_vtx.c, the same file the PPU compiles) and the music's
+# voices (source/game/c1_spu_audio.c). spu-gcc comes with ps3toolchain
+# ($(PS3DEV)/spu/bin). The same exactness flags as the game: -fwrapv,
+# -ffp-contract=off (no fused multiply-add: the PPU's results to the bit).
+# Its ELF goes into the EBOOT as data (_binary_c1_spu_elf_start, ps3_spu.c).
+#----------------------------------------------------------------------------
+SPU_CC     := $(PS3DEV)/spu/bin/spu-gcc
+SPU_CFLAGS := -O2 -Wall -std=gnu11 -fwrapv -ffp-contract=off -fno-strict-aliasing
+SPU_SRCS   := spu/c1_spu.c $(ROOT)/src/pc/gfx/c1_vtx.c source/game/c1_spu_audio.c
+
+$(OBJ)/spu/c1_spu.elf: $(SPU_SRCS) $(ROOT)/src/pc/gfx/c1_vtx.h source/game/c1_spu_audio.h
+	@mkdir -p $(dir $@)
+	$(SPU_CC) $(SPU_CFLAGS) -I$(ROOT)/src/pc/gfx -Isource/game $(SPU_SRCS) -o $@
+
+$(OBJ)/plat/c1_spu_elf.o: $(OBJ)/spu/c1_spu.elf
+	@mkdir -p $(dir $@)
+	cd $(dir $<) && ppu-objcopy -I binary -O elf64-powerpc -B powerpc:common64 \
+	  --rename-section .data=.rodata,alloc,load,readonly,data,contents c1_spu.elf $(abspath $@)
 
 # --wrap=NSInit: demo runs enter the level as from the main menu (c1_glue.c).
 $(TARGET).elf: $(OBJS)

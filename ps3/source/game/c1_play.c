@@ -112,24 +112,40 @@ static void use(int tex, int blend, int shade)
 float c1_ot_zoom = 1.0f;
 int c1_keep_on = 0;                  /* between KeepBegin and KeepEnd (soft.c) */
 #define KEEP_MAX 64
-static uintptr_t s_keep_lo[KEEP_MAX], s_keep_hi[KEEP_MAX];
+static uint32_t s_keep_lo[KEEP_MAX], s_keep_hi[KEEP_MAX];
 static int s_keep_n = 0;
 static int s_kept = 0;            /* zoom_of's: the HUD's (not narrowed) */
 
+void SwDeferFlush(void);          /* soft.c: the models waiting, into the table first */
+
 void C1P_KeepBegin(void)
 {
+    SwDeferFlush();
     c1_keep_on = 1;
-    if (s_keep_n < KEEP_MAX) s_keep_lo[s_keep_n] = (uintptr_t)(uint32_t)context.prims_tail;
+    if (s_keep_n < KEEP_MAX) s_keep_lo[s_keep_n] = (uint32_t)(uintptr_t)context.prims_tail;
 }
 
 void C1P_KeepEnd(void)
 {
+    SwDeferFlush();
     c1_keep_on = 0;
     if (s_keep_n < KEEP_MAX) {
-        s_keep_hi[s_keep_n] = (uintptr_t)(uint32_t)context.prims_tail;
+        s_keep_hi[s_keep_n] = (uint32_t)(uintptr_t)context.prims_tail;
         if (s_keep_hi[s_keep_n] > s_keep_lo[s_keep_n]) s_keep_n++;
     }
 }
+
+/* the frame being drawn (C1P_DrawOT's job: on the render thread when there
+ * is one, so not the game's arrays, which already hold the next frame's) */
+typedef struct {
+    int n;                                   /* primitives */
+    int keep_n;
+    uint32_t keep_lo[KEEP_MAX], keep_hi[KEEP_MAX];
+    float zoom;                              /* c1_ot_zoom */
+    int xf_n;                                /* c1_xf_n */
+    /* then: uint32_t prims[n]; float xf[xf_n][C1_XF_FLOATS]; float kz[xf_n] */
+} ot_job_t;
+static const ot_job_t *s_job;
 
 static float zoom_of(const void *prim)
 {
@@ -137,11 +153,10 @@ static float zoom_of(const void *prim)
     int i;
 
     s_kept = 1;
-    if (c1_ot_zoom == 1.0f) return 1.0f;
-    for (i = 0; i < s_keep_n; i++)
-        if (a >= s_keep_lo[i] && a < s_keep_hi[i]) return 1.0f;
+    for (i = 0; i < s_job->keep_n; i++)
+        if (a >= s_job->keep_lo[i] && a < s_job->keep_hi[i]) return 1.0f;
     s_kept = 0;
-    return c1_ot_zoom;
+    return s_job->zoom;
 }
 
 static float s_z = 1.0f;          /* this primitive's */
@@ -220,7 +235,7 @@ static void gvert(const vec *v, const rgba *c, const fvec *uv, int m)
 static int xf_of(int flags)
 {
     int m = (flags & PRIM_FLAG_GPU) ? ((unsigned)flags >> 16) & 0x7FFF : -1;
-    if (m >= 0 && m < c1_xf_n) return m;
+    if (m >= 0 && m < s_job->xf_n) return m;
     return s_z == 1.0f ? 0 : 1;              /* screen space */
 }
 
@@ -233,36 +248,40 @@ static int blend_of(int flags)
     }
 }
 
-/* GLDraw: the ordering table, in order. */
-void C1P_DrawOT(void)
+/* GLDraw: the ordering table, in order. Here (the game's thread) its
+ * primitives become a list, with what drawing them needs; the render thread
+ * (ps3_rsx.c) makes their vertices (ot_draw). Without it, ot_draw at once. */
+#define OT_MAX 65536
+static uint32_t s_lin[OT_MAX];
+
+static void ot_draw(void *arg)
 {
     static const int quad[6] = { 0, 1, 3, 3, 2, 0 };
-    prim_struct *prim = (prim_struct *)context.ot;
-    int guard = 0, i;
+    const ot_job_t *j = (const ot_job_t *)arg;
+    const uint32_t *list = (const uint32_t *)(j + 1);
+    const float *xf = (const float *)(list + ((j->n + 3) & ~3));
+    const float *kz = xf + j->xf_n * C1_XF_FLOATS;
+    int k, i;
 
+    s_job = j;
     s_n = 0;
     s_tex = s_blend = s_shade = -1;
     s_rec_on = 1;
     s_rec_nv = s_rec_nb = 0;
-    /* the GPU renderer's transforms: the screen's, then soft.c's */
-    s_3d = c1_xf_n > 2;
+    /* the GPU renderer's transforms: the screen's (made by C1P_DrawOT), then soft.c's */
+    s_3d = j->xf_n > 2;
     s_rec_3d = s_3d;
     if (s_3d) {
-        float *r0 = c1_xf[0], *r1 = c1_xf[1];
-        memset(r0, 0, 2 * C1_XF_FLOATS * sizeof(float));
-        r0[0] = r0[5] = r0[11] = 1.0f;                      /* x, y, w 1 */
-        r1[0] = r1[5] = c1_ot_zoom; r1[11] = 1.0f;          /* narrowed */
-        c1_xf_kz[0] = 0.0f;
-        c1_xf_kz[1] = c1_ot_zoom;
-        PS3_Rsx_SetTransforms(&c1_xf[0][0], c1_xf_n);
-        s_rec_xf_n = c1_xf_n;
-        memcpy(s_rec_xf, c1_xf, (size_t)c1_xf_n * sizeof(c1_xf[0]));
-        memcpy(s_rec_kz, c1_xf_kz, (size_t)c1_xf_n * sizeof(float));
+        PS3_Rsx_SetTransforms(xf, j->xf_n);
+        s_rec_xf_n = j->xf_n;
+        memcpy(s_rec_xf, xf, (size_t)j->xf_n * sizeof(s_rec_xf[0]));
+        memcpy(s_rec_kz, kz, (size_t)j->xf_n * sizeof(float));
     }
-    s_rec_zoom = c1_ot_zoom;
+    s_rec_zoom = j->zoom;
     s_inset = PS3_Rsx_Filtering();
     s_inset_tex = -1;
-    while (prim && guard++ < 400000) {
+    for (k = 0; k < j->n; k++) {
+        prim_struct *prim = (prim_struct *)(uintptr_t)list[k];
         s_z = zoom_of(prim);
         if (prim->type == 1) {
             poly3i *p = (poly3i *)prim;
@@ -288,15 +307,55 @@ void C1P_DrawOT(void)
             else
                 for (i = 0; i < 6; i++) vert(&p->verts[quad[i]], &p->colors[quad[i]], &uv[quad[i]]);
         }
-        /* links are 32 bits: everything lives below 4 GB */
-        prim = (prim_struct *)(uintptr_t)((uint32_t)prim->next & ~3u);
     }
     flush();
     s_rec_on = 0;
-    s_keep_n = 0;
     s_z = 1.0f;
     s_kept = 0;
     s_3d = 0;
+}
+
+void C1P_DrawOT(void)
+{
+    static ot_job_t local[1 + (OT_MAX * 4 + C1_XF_MAX * (C1_XF_FLOATS + 1) * 4) / sizeof(ot_job_t) + 1];
+    prim_struct *prim = (prim_struct *)context.ot;
+    ot_job_t *j;
+    uint32_t *list;
+    float *xf;
+    int n = 0, guard = 0, xn = c1_xf_n;
+    unsigned size;
+
+    while (prim && guard++ < 400000) {
+        if (prim->type && n < OT_MAX) s_lin[n++] = (uint32_t)(uintptr_t)prim;
+        /* links are 32 bits: everything lives below 4 GB */
+        prim = (prim_struct *)(uintptr_t)((uint32_t)prim->next & ~3u);
+    }
+    if (xn > 2) {                            /* the screen's two transforms */
+        float *r0 = c1_xf[0], *r1 = c1_xf[1];
+        memset(r0, 0, 2 * C1_XF_FLOATS * sizeof(float));
+        r0[0] = r0[5] = r0[11] = 1.0f;                      /* x, y, w 1 */
+        r1[0] = r1[5] = c1_ot_zoom; r1[11] = 1.0f;          /* narrowed */
+        c1_xf_kz[0] = 0.0f;
+        c1_xf_kz[1] = c1_ot_zoom;
+    }
+    else xn = 0;
+    size = sizeof(ot_job_t) + ((n + 3) & ~3) * 4 + xn * (C1_XF_FLOATS + 1) * 4;
+    j = (ot_job_t *)PS3_Rsx_CallBegin(ot_draw, size);
+    if (!j) j = local;
+    j->n = n;
+    j->keep_n = s_keep_n;
+    memcpy(j->keep_lo, s_keep_lo, sizeof(j->keep_lo));
+    memcpy(j->keep_hi, s_keep_hi, sizeof(j->keep_hi));
+    j->zoom = c1_ot_zoom;
+    j->xf_n = xn;
+    list = (uint32_t *)(j + 1);
+    memcpy(list, s_lin, (size_t)n * 4);
+    xf = (float *)(list + ((n + 3) & ~3));
+    memcpy(xf, c1_xf, (size_t)xn * C1_XF_FLOATS * sizeof(float));
+    memcpy(xf + xn * C1_XF_FLOATS, c1_xf_kz, (size_t)xn * sizeof(float));
+    if (j == local) ot_draw(j);
+    else PS3_Rsx_CallEnd();
+    s_keep_n = 0;
 }
 
 /* GLDrawRect: x, y in the 512x240 frame (0,0 top left). */
@@ -390,35 +449,47 @@ void C1P_FrameDrawn(void)
 /* the last frame again: its images, then its ordering table. With the
  * narrowing of now (the Options over a paused level show its changes;
  * 16:9 / 4:3, the resolution and the filter are applied when drawn) */
-void C1P_DrawFrozen(void)
+static void frozen_draw(void *arg)
 {
     static float xf[C1_XF_MAX][C1_XF_FLOATS];
     static c1_dvert_t v[BATCH_MAX];
+    float zoom = *(float *)arg;
     int i, j, k;
 
-    for (i = 0; i < s_img_last_n; i++)
-        PS3_Rsx_Image(s_img_last[i].w, s_img_last[i].h, s_img_last[i].pix, s_img_last[i].x, s_img_last[i].y);
     if (s_rec_3d) {
         memcpy(xf, s_rec_xf, (size_t)s_rec_xf_n * sizeof(xf[0]));
         for (i = 0; i < s_rec_xf_n; i++)
-            if (s_rec_kz[i] > 0.0f && s_rec_kz[i] != c1_ot_zoom)
-                for (k = 0; k < 8; k++) xf[i][k] *= c1_ot_zoom / s_rec_kz[i];   /* rows 0, 1 */
+            if (s_rec_kz[i] > 0.0f && s_rec_kz[i] != zoom)
+                for (k = 0; k < 8; k++) xf[i][k] *= zoom / s_rec_kz[i];   /* rows 0, 1 */
         PS3_Rsx_SetTransforms(&xf[0][0], s_rec_xf_n);
     }
     for (i = 0; i < s_rec_nb; i++) {
         rec_batch_t *b = &s_rec_b[i];
         if (s_rec_3d)
             PS3_Rsx_Draw3(&s_rec_g[b->first], b->n, b->tex, b->blend, b->shade);
-        else if (s_rec_zoom == c1_ot_zoom || b->n > BATCH_MAX)
+        else if (s_rec_zoom == zoom || b->n > BATCH_MAX)
             PS3_Rsx_Draw(&s_rec_v[b->first], b->n, b->tex, b->blend, b->shade);
         else {
-            float f = c1_ot_zoom / s_rec_zoom;
+            float f = zoom / s_rec_zoom;
             memcpy(v, &s_rec_v[b->first], (size_t)b->n * sizeof(c1_dvert_t));
             for (j = 0; j < b->n; j++)
                 if (s_rec_z[b->first + j]) { v[j].x *= f; v[j].y *= f; }
             PS3_Rsx_Draw(v, b->n, b->tex, b->blend, b->shade);
         }
     }
+}
+
+void C1P_DrawFrozen(void)
+{
+    float *z;
+    int i;
+
+    for (i = 0; i < s_img_last_n; i++)
+        PS3_Rsx_Image(s_img_last[i].w, s_img_last[i].h, s_img_last[i].pix, s_img_last[i].x, s_img_last[i].y);
+    z = (float *)PS3_Rsx_CallBegin(frozen_draw, 16);
+    if (!z) { float now = c1_ot_zoom; frozen_draw(&now); return; }
+    *z = c1_ot_zoom;
+    PS3_Rsx_CallEnd();
 }
 
 /* A line of text in the 8x16 font: each font pixel px x py frame pixels (the

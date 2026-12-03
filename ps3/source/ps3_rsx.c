@@ -40,11 +40,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <malloc.h>
 #include <unistd.h>
 
 #include <ppu-types.h>
 #include <rsx/rsx.h>
 #include <rsx/gcm_sys.h>
+#include <sys/thread.h>
+#include <lv2/thread.h>
+#include <sys/mutex.h>
+#include <sys/cond.h>
+#include <sys/systime.h>
 
 #include "game/ps3_draw.h"
 #include "ps3_video.h"
@@ -133,7 +139,7 @@ static rtex_t s_rt;
 static int    s_off = 0;                /* this frame goes through s_rt */
 static u32    s_rw, s_rh;               /* its size this frame */
 
-void PS3_Rsx_SetDisplay(int filter, int wide, int res)
+static void rx_SetDisplay(int filter, int wide, int res)
 {
     s_filter = filter;
     s_wide = wide;
@@ -165,7 +171,7 @@ static void set_area(u32 W, u32 H)
     s_vy = (H - s_vh) / 2;
 }
 
-void PS3_Rsx_SetOverscan(int percent)
+static void rx_SetOverscan(int percent)
 {
     s_overscan = percent < 0 ? 0 : percent > 10 ? 10 : percent;
 }
@@ -350,7 +356,7 @@ void PS3_Rsx_Shutdown(void)
 
 /* ------------------------------------------------------------------ */
 
-void PS3_Rsx_SetFrameRate(int fps)
+static void rx_SetFrameRate(int fps)
 {
     PS3_Video_SetFrameRate(fps);
 }
@@ -397,7 +403,7 @@ static void use_program(gcmContextData *ctx, int p)
     s_prog = p;
 }
 
-void PS3_Rsx_BeginFrame(void)
+static void rx_BeginFrame(void)
 {
     gcmContextData *ctx = PS3_Video_Context();
     u32 W = PS3_Video_Width(), H = PS3_Video_Height();
@@ -442,10 +448,10 @@ void PS3_Rsx_BeginFrame(void)
 
 static void present_offscreen(void);
 
-void PS3_Rsx_EndFrame(void)
+static void rx_EndFrame(void)
 {
     if (!s_ready) return;
-    if (!s_in_frame) PS3_Rsx_BeginFrame();     /* a frame with nothing drawn: black */
+    if (!s_in_frame) rx_BeginFrame();     /* a frame with nothing drawn: black */
     if (s_off) present_offscreen();
     s_in_frame = 0;
     PS3_Video_EndFrame();
@@ -508,7 +514,7 @@ static void draw_verts(const c1_dvert_t *v, int n, rtex_t *tex, int blend, int s
     int i;
 
     if (!s_ready || !ctx || n < 3) return;
-    if (!s_in_frame) PS3_Rsx_BeginFrame();
+    if (!s_in_frame) rx_BeginFrame();
 
     bytes = (u32)n * (u32)sizeof(rvert_t);
     if (s_head + bytes > RING_SEG_SIZE) {
@@ -552,7 +558,7 @@ static void draw_verts(const c1_dvert_t *v, int n, rtex_t *tex, int blend, int s
         ps3_logf("[rsx] first draw: %d vertices", n);
 }
 
-void PS3_Rsx_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade)
+static void rx_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade)
 {
     rtex_t *t = &s_tex[0];
 
@@ -573,12 +579,12 @@ void PS3_Rsx_TexDims(int id, int *w, int *h)
     if (id > 0 && id <= MAX_TEX && s_tex[id].used) { *w = s_tex[id].w; *h = s_tex[id].h; }
 }
 
-void PS3_Rsx_SetTransforms(const float *xf, int count)
+static void rx_SetTransforms(const float *xf, int count)
 {
     int i, k;
 
     if (!s_ready) return;
-    if (!s_in_frame) PS3_Rsx_BeginFrame();      /* s_xscale is this frame's */
+    if (!s_in_frame) rx_BeginFrame();      /* s_xscale is this frame's */
     if (count > C1_XF_MAX) count = C1_XF_MAX;
     for (i = 0; i < count; i++, xf += C1_XF_FLOATS)
         for (k = 0; k < 4; k++) {
@@ -599,7 +605,7 @@ static void draw_verts3(const c1_gvert_t *v, int n, rtex_t *tex, int blend, int 
     int i, m;
 
     if (!s_ready || !ctx || n < 3) return;
-    if (!s_in_frame) PS3_Rsx_BeginFrame();
+    if (!s_in_frame) rx_BeginFrame();
 
     bytes = (u32)n * (u32)sizeof(rvert3_t);
     if (s_head + bytes > RING_SEG_SIZE) {
@@ -646,7 +652,7 @@ static void draw_verts3(const c1_gvert_t *v, int n, rtex_t *tex, int blend, int 
     s_verts += (u32)n;
 }
 
-void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
+static void rx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
 {
     rtex_t *t = &s_tex[0];
 
@@ -657,7 +663,7 @@ void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
     draw_verts3(v, n, t, blend, shade);
 }
 
-void PS3_Rsx_Image(int w, int h, const uint32_t *pix, int x, int y)
+static void rx_Image(int w, int h, const uint32_t *pix, int x, int y)
 {
     rtex_t *t = &s_img[s_frames % IMG_COPIES];   /* not one the RSX may still read */
     c1_dvert_t v[6];
@@ -738,10 +744,13 @@ static void present_offscreen(void)
 
 /* ------------------------------------------------------------------ */
 
+static void rt_drain(void);
+
 int PS3_Rsx_TexCreate(int w, int h, const uint32_t *pix)
 {
     int id;
 
+    rt_drain();                         /* the render thread idle: the table is ours */
     if (!s_ready || w <= 0 || h <= 0 || w > 4096 || h > 4096) return 0;
     for (id = 1; id <= MAX_TEX; id++)
         if (!s_tex[id].used) break;
@@ -755,7 +764,7 @@ int PS3_Rsx_TexCreate(int w, int h, const uint32_t *pix)
     return id;
 }
 
-void PS3_Rsx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix)
+static void rx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix)
 {
     if (id <= 0 || id > MAX_TEX || !s_tex[id].used) return;
     tex_write(&s_tex[id], x, y, w, h, pix);
@@ -766,6 +775,7 @@ void PS3_Rsx_TexDelete(int id)
     rtex_t *t;
 
     if (id <= 0 || id > MAX_TEX || !s_tex[id].used) return;
+    rt_drain();
     t = &s_tex[id];
     /* Only at level changes (tex.c), between frames: the RSX is told to
      * finish first rather than keep a free list. */
@@ -775,3 +785,318 @@ void PS3_Rsx_TexDelete(int id)
     t->used = 0;
     if (s_cur_tex == t) s_cur_valid = 0;
 }
+
+/* ------------------------------------------------------------------ */
+/* THE RENDER THREAD (patch 23): the PPU's second hardware thread draws the
+ * frame while the game works out the next one. Every PS3_Rsx_ call of the
+ * game's thread goes into a queue (with a copy of its vertices, pixels...)
+ * and this thread does them in order: the RSX's commands come from it only.
+ * The game's ordering table goes as the list of its primitives (c1_play.c),
+ * and the vertices are made here. The game is at most one frame ahead
+ * (PS3_Rsx_EndFrame waits), and its primitives' memory is used again only
+ * once this thread is done with it (PS3_Rsx_WaitFrames, c1_glue.c).
+ * Off (nothread.txt in USRDIR, Select + R3 with logs.txt): as before. */
+
+enum { Q_SKIP = 1, Q_BEGIN, Q_END, Q_DRAW, Q_DRAW3, Q_XFORMS, Q_IMAGE, Q_DISPLAY,
+       Q_OVERSCAN, Q_RATE, Q_TEXSUB, Q_CALL };
+
+typedef struct { u32 type, size, a, b; } qh_t;      /* 16 bytes, then the payload */
+typedef struct { int tex, blend, shade, n; } qdraw_t;
+typedef struct { int w, h, x, y; } qimg_t;
+typedef struct { void (*fn)(void *); u32 pad; } qcall_t;
+
+#define Q_BYTES (16 * 1024 * 1024)
+static u8 *s_q = NULL;
+static volatile u32 s_qw = 0, s_qr = 0;           /* bytes written, read (wrap at 2^32) */
+static volatile u32 s_fin = 0, s_fout = 0;        /* frames queued, done */
+static sys_mutex_t s_qm;
+static sys_cond_t s_qdata, s_qspace;
+static sys_ppu_thread_t s_rt_thr = 0;
+static volatile int s_rt_on = 0, s_rt_quit = 0;
+static u32 s_qpos, s_qsize;                       /* the entry being written */
+static unsigned long long s_rt_us = 0;            /* this thread's work, for [perf] */
+extern unsigned long long C1_TimeUs(void);
+
+static int on_rt(void)
+{
+    sys_ppu_thread_t id;
+
+    if (!s_rt_on) return 1;
+    sysThreadGetId(&id);
+    return id == s_rt_thr;
+}
+
+static void *q_begin(u32 type, u32 payload)
+{
+    u32 size = (u32)((sizeof(qh_t) + payload + 15) & ~15u), pos, room;
+
+    sysMutexLock(s_qm, 0);
+    for (;;) {
+        pos = s_qw % Q_BYTES;
+        room = Q_BYTES - pos;
+        if (Q_BYTES - (s_qw - s_qr) >= (size > room ? room + size : size)) break;
+        sysCondWait(s_qspace, 0);
+    }
+    if (size > room) {                            /* a skip to the start */
+        qh_t *h = (qh_t *)(s_q + pos);
+        h->type = Q_SKIP; h->size = room;
+        __asm__ volatile ("lwsync" ::: "memory");
+        s_qw += room;
+        pos = 0;
+    }
+    sysMutexUnlock(s_qm);
+    s_qpos = pos; s_qsize = size;
+    ((qh_t *)(s_q + pos))->type = type;
+    return s_q + pos + sizeof(qh_t);
+}
+
+static void q_end(void)
+{
+    ((qh_t *)(s_q + s_qpos))->size = s_qsize;
+    __asm__ volatile ("lwsync" ::: "memory");
+    sysMutexLock(s_qm, 0);
+    s_qw += s_qsize;
+    sysCondSignal(s_qdata);
+    sysMutexUnlock(s_qm);
+}
+
+static void rt_do(qh_t *h)
+{
+    u8 *p = (u8 *)(h + 1);
+
+    switch (h->type) {
+    case Q_BEGIN:   rx_BeginFrame(); break;
+    case Q_END:     rx_EndFrame(); break;
+    case Q_DRAW:  { qdraw_t *d = (qdraw_t *)p; rx_Draw((const c1_dvert_t *)(d + 1), d->n, d->tex, d->blend, d->shade); break; }
+    case Q_DRAW3: { qdraw_t *d = (qdraw_t *)p; rx_Draw3((const c1_gvert_t *)(d + 1), d->n, d->tex, d->blend, d->shade); break; }
+    case Q_XFORMS:  rx_SetTransforms((const float *)p, (int)h->a); break;
+    case Q_IMAGE: { qimg_t *m = (qimg_t *)p; rx_Image(m->w, m->h, (const uint32_t *)(m + 1), m->x, m->y); break; }
+    case Q_DISPLAY: { int *v = (int *)p; rx_SetDisplay(v[0], v[1], v[2]); break; }
+    case Q_OVERSCAN: rx_SetOverscan((int)h->a); break;
+    case Q_RATE:    rx_SetFrameRate((int)h->a); break;
+    case Q_TEXSUB: { int *v = (int *)p; rx_TexSub(v[0], v[1], v[2], v[3], v[4], (const uint32_t *)(v + 8)); break; }
+    case Q_CALL:  { qcall_t *c = (qcall_t *)p; c->fn(c + 1); break; }
+    default: break;
+    }
+}
+
+static void rt_main(void *arg)
+{
+    qh_t *h;
+    unsigned long long t0;
+
+    (void)arg;
+    sysThreadGetId((sys_ppu_thread_t *)&s_rt_thr);
+    for (;;) {
+        sysMutexLock(s_qm, 0);
+        while (s_qr == s_qw && !s_rt_quit) sysCondWait(s_qdata, 0);
+        if (s_qr == s_qw && s_rt_quit) { sysMutexUnlock(s_qm); break; }
+        sysMutexUnlock(s_qm);
+        __asm__ volatile ("lwsync" ::: "memory");
+        h = (qh_t *)(s_q + s_qr % Q_BYTES);
+        t0 = C1_TimeUs();
+        if (h->type != Q_SKIP) rt_do(h);
+        s_rt_us += C1_TimeUs() - t0;
+        sysMutexLock(s_qm, 0);
+        s_qr += h->size;
+        if (h->type == Q_END) s_fout++;
+        sysCondSignal(s_qspace);
+        sysMutexUnlock(s_qm);
+    }
+    sysThreadExit(0);
+}
+
+int PS3_Rsx_StartThread(void)
+{
+    sys_mutex_attr_t ma;
+    sys_cond_attr_t ca;
+    sys_ppu_thread_t id;
+
+    if (s_rt_on || !s_ready) return 0;
+    if (!s_q) s_q = (u8 *)memalign(128, Q_BYTES);
+    if (!s_q) { ps3_log("[rsx] *** no memory for the render thread's queue ***"); return -1; }
+    memset(&ma, 0, sizeof(ma));
+    ma.attr_protocol = SYS_MUTEX_PROTOCOL_FIFO;
+    ma.attr_recursive = SYS_MUTEX_ATTR_NOT_RECURSIVE;
+    ma.attr_pshared = SYS_MUTEX_ATTR_NOT_PSHARED;
+    ma.attr_adaptive = SYS_MUTEX_ATTR_NOT_ADAPTIVE;
+    strcpy(ma.name, "c1rq");
+    if (sysMutexCreate(&s_qm, &ma) != 0) return -1;
+    memset(&ca, 0, sizeof(ca));
+    ca.attr_pshared = SYS_COND_ATTR_PSHARED;
+    strcpy(ca.name, "c1rd");
+    if (sysCondCreate(&s_qdata, s_qm, &ca) != 0) return -1;
+    strcpy(ca.name, "c1rs");
+    if (sysCondCreate(&s_qspace, s_qm, &ca) != 0) return -1;
+    s_qw = s_qr = 0; s_fin = s_fout = 0; s_rt_quit = 0;
+    if (sysThreadCreate(&id, rt_main, NULL, 1000, 256 * 1024, THREAD_JOINABLE, "c1render") != 0) {
+        ps3_log("[rsx] *** the render thread did not start ***");
+        return -1;
+    }
+    s_rt_thr = id;
+    __asm__ volatile ("sync" ::: "memory");
+    s_rt_on = 1;
+    ps3_log("[rsx] render thread on: the frame is drawn while the game works out the next");
+    return 0;
+}
+
+static void rt_drain(void)
+{
+    if (!s_rt_on || on_rt()) return;
+    sysMutexLock(s_qm, 0);
+    while (s_qr != s_qw) sysCondWait(s_qspace, 0);
+    sysMutexUnlock(s_qm);
+    __asm__ volatile ("lwsync" ::: "memory");
+}
+
+void PS3_Rsx_StopThread(void)
+{
+    u64 ret;
+
+    if (!s_rt_on) return;
+    rt_drain();
+    sysMutexLock(s_qm, 0);
+    s_rt_quit = 1;
+    sysCondSignal(s_qdata);
+    sysMutexUnlock(s_qm);
+    sysThreadJoin(s_rt_thr, &ret);
+    s_rt_on = 0;
+    sysCondDestroy(s_qdata);
+    sysCondDestroy(s_qspace);
+    sysMutexDestroy(s_qm);
+    ps3_log("[rsx] render thread off");
+}
+
+int PS3_Rsx_ThreadOn(void) { return s_rt_on; }
+
+/* the game's thread: at most maxpending frames still to draw */
+void PS3_Rsx_WaitFrames(int maxpending)
+{
+    if (!s_rt_on || on_rt()) return;
+    sysMutexLock(s_qm, 0);
+    while ((int)(s_fin - s_fout) > maxpending) sysCondWait(s_qspace, 0);
+    sysMutexUnlock(s_qm);
+    __asm__ volatile ("lwsync" ::: "memory");
+}
+
+unsigned long long PS3_Rsx_RenderUs(void)
+{
+    unsigned long long t = s_rt_us;
+    s_rt_us = 0;
+    return t;
+}
+
+/* ---- the calls: here, or into the queue ---- */
+
+void PS3_Rsx_BeginFrame(void)
+{
+    if (on_rt()) { rx_BeginFrame(); return; }
+    q_begin(Q_BEGIN, 0); q_end();
+}
+
+void PS3_Rsx_EndFrame(void)
+{
+    if (on_rt()) { rx_EndFrame(); return; }
+    q_begin(Q_END, 0); q_end();
+    s_fin++;
+    PS3_Rsx_WaitFrames(1);              /* at most this frame and the one being drawn */
+}
+
+void PS3_Rsx_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade)
+{
+    qdraw_t *d;
+
+    if (on_rt()) { rx_Draw(v, n, tex, blend, shade); return; }
+    if (n <= 0) return;
+    d = (qdraw_t *)q_begin(Q_DRAW, sizeof(qdraw_t) + (u32)n * sizeof(c1_dvert_t));
+    d->tex = tex; d->blend = blend; d->shade = shade; d->n = n;
+    memcpy(d + 1, v, (size_t)n * sizeof(c1_dvert_t));
+    q_end();
+}
+
+void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
+{
+    qdraw_t *d;
+
+    if (on_rt()) { rx_Draw3(v, n, tex, blend, shade); return; }
+    if (n <= 0) return;
+    d = (qdraw_t *)q_begin(Q_DRAW3, sizeof(qdraw_t) + (u32)n * sizeof(c1_gvert_t));
+    d->tex = tex; d->blend = blend; d->shade = shade; d->n = n;
+    memcpy(d + 1, v, (size_t)n * sizeof(c1_gvert_t));
+    q_end();
+}
+
+void PS3_Rsx_SetTransforms(const float *xf, int count)
+{
+    void *p;
+
+    if (on_rt()) { rx_SetTransforms(xf, count); return; }
+    if (count > C1_XF_MAX) count = C1_XF_MAX;
+    p = q_begin(Q_XFORMS, (u32)count * C1_XF_FLOATS * sizeof(float));
+    ((qh_t *)(s_q + s_qpos))->a = (u32)count;
+    memcpy(p, xf, (size_t)count * C1_XF_FLOATS * sizeof(float));
+    q_end();
+}
+
+void PS3_Rsx_Image(int w, int h, const uint32_t *pix, int x, int y)
+{
+    qimg_t *m;
+
+    if (on_rt()) { rx_Image(w, h, pix, x, y); return; }
+    if (w <= 0 || h <= 0 || w > 1024 || h > 1024) return;
+    m = (qimg_t *)q_begin(Q_IMAGE, sizeof(qimg_t) + (u32)(w * h) * 4);
+    m->w = w; m->h = h; m->x = x; m->y = y;
+    memcpy(m + 1, pix, (size_t)w * h * 4);
+    q_end();
+}
+
+void PS3_Rsx_SetDisplay(int filter, int wide, int res)
+{
+    int *v;
+
+    if (on_rt()) { rx_SetDisplay(filter, wide, res); return; }
+    v = (int *)q_begin(Q_DISPLAY, 16);
+    v[0] = filter; v[1] = wide; v[2] = res;
+    q_end();
+}
+
+void PS3_Rsx_SetOverscan(int percent)
+{
+    if (on_rt()) { rx_SetOverscan(percent); return; }
+    q_begin(Q_OVERSCAN, 0);
+    ((qh_t *)(s_q + s_qpos))->a = (u32)percent;
+    q_end();
+}
+
+void PS3_Rsx_SetFrameRate(int fps)
+{
+    if (on_rt()) { rx_SetFrameRate(fps); return; }
+    q_begin(Q_RATE, 0);
+    ((qh_t *)(s_q + s_qpos))->a = (u32)fps;
+    q_end();
+}
+
+void PS3_Rsx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix)
+{
+    int *v;
+
+    if (on_rt()) { rx_TexSub(id, x, y, w, h, pix); return; }
+    if (w <= 0 || h <= 0) return;
+    v = (int *)q_begin(Q_TEXSUB, 32 + (u32)(w * h) * 4);
+    v[0] = id; v[1] = x; v[2] = y; v[3] = w; v[4] = h;
+    memcpy(v + 8, pix, (size_t)w * h * 4);
+    q_end();
+}
+
+/* fn(arg) on the render thread, in order (arg: size bytes, copied) */
+void *PS3_Rsx_CallBegin(void (*fn)(void *), u32 size)
+{
+    qcall_t *c;
+
+    if (on_rt()) return NULL;           /* (the caller does it itself) */
+    c = (qcall_t *)q_begin(Q_CALL, sizeof(qcall_t) + size);
+    c->fn = fn;
+    return c + 1;
+}
+
+void PS3_Rsx_CallEnd(void) { q_end(); }
