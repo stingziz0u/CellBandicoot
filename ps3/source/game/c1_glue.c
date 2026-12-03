@@ -244,6 +244,19 @@ static void HashPrims(int *count, uint32_t *hash)
                            (unsigned)c->c[2] >> 24, texid > 0, flags,
                            texid > 0 ? (int)(uv->x * 100000) : 0, texid > 0 ? (int)(uv->y * 100000) : 0, bk);
 #endif
+#ifdef C1_HOSTTEST
+                /* PRIMSIG=1: all but the vertices and the GPU transform, the
+                   same with either renderer (GPU=1 or not) */
+                { static int sig = -1;
+                  if (sig < 0) sig = getenv("PRIMSIG") && atoi(getenv("PRIMSIG"));
+                  if (sig) {
+                      for (j = 0; j < 3; j++) h = H(h, c->c[j]);
+                      if (texid > 0) { h = HF(h, uv->x); h = HF(h, uv->y); }
+                      h = H(h, texid > 0);
+                      h = H(h, flags & 0x7FFF);
+                      continue;
+                  } }
+#endif
                 for (j = 0; j < 3; j++) { h = H(h, v->c[j]); h = H(h, c->c[j]); }
                 if (texid > 0) { h = HF(h, uv->x); h = HF(h, uv->y); }
                 h = H(h, texid > 0);
@@ -395,7 +408,11 @@ static void FrameRate(void)
         int wide = s_play ? C1_MenuWide() : s_wide_test;
         /* 16:9 narrowed: 0 the whole 16:9 view .. 10 as wide as 4:3's (the
            picture 4/3 bigger, its top and bottom past the screen) */
-        float z = wide ? 1.0f + (float)(s_play ? C1_MenuWideFov() : 0) / 30.0f : 1.0f;
+        /* only in the levels: not the title, the map, the menus, the level's
+           end screen, the intro and the ending */
+        int lvl = ns.ldat && ns.ldat->lid != LID_TITLE && ns.ldat->lid != LID_LEVELEND
+                  && ns.ldat->lid != LID_INTRO && ns.ldat->lid != LID_GAMEWIN;
+        float z = wide && lvl ? 1.0f + (float)(s_play ? C1_MenuWideFov() : 0) / 30.0f : 1.0f;
         c1_ot_zoom = z;
         c1_world_fill = wide || ext_config.fps_mode;
         c1_view_half_w = (int)((wide ? 342 : 256) / z) + 1;
@@ -430,8 +447,8 @@ static ticks_t s_fade_hold_t0;
  * edge polygons (soft.c); draw: GLUpdate to the frame's end (drawing the
  * ordering table, the RSX commands); flip: PS3_Rsx_EndFrame (waiting for
  * the RSX / the screen); pace: sleeping to hold 30 or 60 fps. In ms. */
-unsigned long long c1_fill_us = 0;
-static struct { unsigned long long out, game, game_max, fill, draw, draw_max, flip, flip_max, pace; int n; } s_perf;
+unsigned long long c1_fill_us = 0, c1_list_us = 0, c1_obj_us = 0;   /* soft.c */
+static struct { unsigned long long out, game, game_max, fill, list, obj, draw, draw_max, flip, flip_max, pace; int n; } s_perf;
 
 static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsigned long long t_out,
                       unsigned long long pace_us)
@@ -442,14 +459,17 @@ static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsig
     s_perf.draw += d; if (d > s_perf.draw_max) s_perf.draw_max = d;
     s_perf.flip += f; if (f > s_perf.flip_max) s_perf.flip_max = f;
     s_perf.fill += c1_fill_us; c1_fill_us = 0;
+    s_perf.list += c1_list_us; c1_list_us = 0;
+    s_perf.obj += c1_obj_us; c1_obj_us = 0;
     s_perf.pace += pace_us;
     s_perf.out = t_out;
     if (++s_perf.n == 600) {
         int n = s_perf.n;
         extern int c1_gpu;
-        C1_Log("[perf] %s renderer, %d frames at %s, ms per frame: game %.2f (max %.2f), of it 16:9/60 fill %.2f; draw %.2f (max %.2f); flip %.2f (max %.2f); pace %.2f",
+        C1_Log("[perf] %s renderer, %d frames at %s, ms per frame: game %.2f (max %.2f), of it worlds %.2f, 16:9/60 fill %.2f, objects %.2f; draw %.2f (max %.2f); flip %.2f (max %.2f); pace %.2f",
                c1_gpu ? "GPU" : "PSX", n, ext_config.fps_mode ? "60" : "30",
-               s_perf.game / 1000.0 / n, s_perf.game_max / 1000.0, s_perf.fill / 1000.0 / n,
+               s_perf.game / 1000.0 / n, s_perf.game_max / 1000.0, s_perf.list / 1000.0 / n,
+               s_perf.fill / 1000.0 / n, s_perf.obj / 1000.0 / n,
                s_perf.draw / 1000.0 / n, s_perf.draw_max / 1000.0,
                s_perf.flip / 1000.0 / n, s_perf.flip_max / 1000.0, s_perf.pace / 1000.0 / n);
         memset(&s_perf, 0, sizeof(s_perf));
@@ -601,11 +621,13 @@ void GLUpdate(void)
 #ifdef C1_HOSTTEST
         {
             extern int c1_gpucheck;
-            extern unsigned c1_gc_verts, c1_gc_far, c1_gc_faces, c1_gc_facebad;
+            extern unsigned c1_gc_verts, c1_gc_far;
             extern double c1_gc_maxerr;
+            extern unsigned c1_pc_calls, c1_pc_bad;
+            if (c1_pc_calls) printf("P calls %u different %u\n", c1_pc_calls, c1_pc_bad);
             if (c1_gpucheck > 0)
-                printf("G verts %u off (more than the PSX rounding) %u maxerr %.3f faces %u wrong %u\n", c1_gc_verts, c1_gc_far,
-                       c1_gc_maxerr, c1_gc_faces, c1_gc_facebad);
+                printf("G verts %u off (more than the PSX rounding) %u maxerr %.3f\n", c1_gc_verts, c1_gc_far,
+                       c1_gc_maxerr);
         }
 #endif
         done = 1;

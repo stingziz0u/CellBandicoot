@@ -100,6 +100,7 @@ static void               *s_vp_ucode = NULL;
 static rsxVertexProgram   *s_vp3 = NULL;      /* the GPU renderer's */
 static void               *s_vp3_ucode = NULL;
 static int                 s_prog = -1;        /* loaded: 0 s_vp, 1 s_vp3 */
+static u32                 s_ring_loc = GCM_LOCATION_RSX;   /* where the ring is */
 static float               s_xf[C1_XF_MAX][C1_XF_FLOATS];   /* in clip space */
 static int                 s_xf_n = 0;
 static rsxFragmentProgram *s_fp = NULL;
@@ -280,12 +281,29 @@ int PS3_Rsx_Init(void)
     }
     if (load_shaders() < 0) return -1;
 
-    s_ring = (uint8_t *)rsxMemalign(128, RING_SEGMENTS * RING_SEG_SIZE);
-    if (!s_ring) {
-        ps3_log("[rsx] *** rsxMemalign failed for the vertex ring ***");
-        return -1;
+    /* in main memory (the RSX's IO area): the PPU writes it through its
+     * cache. In RSX memory every vertex the PPU wrote went out over the bus
+     * uncached: about 4 ms a frame at 16:9 (patch 21's log), most of the
+     * draw time. RSX memory if the IO area has no room. */
+    {
+        void *io = NULL;
+        u32 io_size = 0;
+        PS3_Video_HostArea(&io, &io_size);
+        if (io && io_size >= RING_SEGMENTS * RING_SEG_SIZE &&
+            rsxAddressToOffset(io, &s_ring_off) == 0) {
+            s_ring = (uint8_t *)io;
+            s_ring_loc = GCM_LOCATION_CELL;
+        }
     }
-    rsxAddressToOffset(s_ring, &s_ring_off);
+    if (!s_ring) {
+        s_ring = (uint8_t *)rsxMemalign(128, RING_SEGMENTS * RING_SEG_SIZE);
+        if (!s_ring) {
+            ps3_log("[rsx] *** rsxMemalign failed for the vertex ring ***");
+            return -1;
+        }
+        rsxAddressToOffset(s_ring, &s_ring_off);
+        s_ring_loc = GCM_LOCATION_RSX;
+    }
 
     /* bound when a draw has no texture (the shader ignores it then) */
     for (i = 0; i < 16 * 16; i++) white[i] = 0xFFFFFFFFu;
@@ -303,10 +321,11 @@ int PS3_Rsx_Init(void)
     }
 
     set_area(PS3_Video_Width(), PS3_Video_Height());
-    ps3_logf("[rsx] game area %ux%u at (%u,%u) of %ux%u; vertex ring %d x %u KB",
+    ps3_logf("[rsx] game area %ux%u at (%u,%u) of %ux%u; vertex ring %d x %u KB in %s memory",
              (unsigned)s_vw, (unsigned)s_vh, (unsigned)s_vx, (unsigned)s_vy,
              (unsigned)PS3_Video_Width(), (unsigned)PS3_Video_Height(),
-             RING_SEGMENTS, (unsigned)(RING_SEG_SIZE / 1024));
+             RING_SEGMENTS, (unsigned)(RING_SEG_SIZE / 1024),
+             s_ring_loc == GCM_LOCATION_CELL ? "main" : "RSX");
     s_ready = 1;
     ps3_log("[rsx] backend ready");
     return 0;
@@ -518,13 +537,13 @@ static void draw_verts(const c1_dvert_t *v, int n, rtex_t *tex, int blend, int s
     apply_state(ctx, tex, blend);
     use_program(ctx, 0);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_POS, 0, off + 0,
-                             sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+                             sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_F32, s_ring_loc);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX0, 0, off + 16,
-                             sizeof(rvert_t), 2, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+                             sizeof(rvert_t), 2, GCM_VERTEX_DATA_TYPE_F32, s_ring_loc);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_COLOR0, 0, off + 24,
-                             sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_U8, GCM_LOCATION_RSX);
+                             sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_U8, s_ring_loc);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_COLOR1, 0, off + 28,
-                             sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_U8, GCM_LOCATION_RSX);
+                             sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_U8, s_ring_loc);
     rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLES, 0, (u32)n);
 
     s_draws++;
@@ -546,6 +565,14 @@ void PS3_Rsx_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade)
 
 /* the GPU renderer: the transforms of the frame, the game's (the model to
  * the PSX screen) put in clip space as draw_verts does with the screen */
+int PS3_Rsx_Filtering(void) { return s_filter; }
+
+void PS3_Rsx_TexDims(int id, int *w, int *h)
+{
+    *w = *h = 0;
+    if (id > 0 && id <= MAX_TEX && s_tex[id].used) { *w = s_tex[id].w; *h = s_tex[id].h; }
+}
+
 void PS3_Rsx_SetTransforms(const float *xf, int count)
 {
     int i, k;
@@ -603,16 +630,16 @@ static void draw_verts3(const c1_gvert_t *v, int n, rtex_t *tex, int blend, int 
     apply_state(ctx, tex, blend);
     use_program(ctx, 1);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_POS, 0, off + 0,
-                             sizeof(rvert3_t), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+                             sizeof(rvert3_t), 4, GCM_VERTEX_DATA_TYPE_F32, s_ring_loc);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX0, 0, off + 16,
-                             sizeof(rvert3_t), 2, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+                             sizeof(rvert3_t), 2, GCM_VERTEX_DATA_TYPE_F32, s_ring_loc);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_COLOR0, 0, off + 24,
-                             sizeof(rvert3_t), 4, GCM_VERTEX_DATA_TYPE_U8, GCM_LOCATION_RSX);
+                             sizeof(rvert3_t), 4, GCM_VERTEX_DATA_TYPE_U8, s_ring_loc);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_COLOR1, 0, off + 28,
-                             sizeof(rvert3_t), 4, GCM_VERTEX_DATA_TYPE_U8, GCM_LOCATION_RSX);
+                             sizeof(rvert3_t), 4, GCM_VERTEX_DATA_TYPE_U8, s_ring_loc);
     for (i = 0; i < 3; i++)
         rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX0 + 1 + i, 0, off + 32 + 16 * i,
-                                 sizeof(rvert3_t), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+                                 sizeof(rvert3_t), 4, GCM_VERTEX_DATA_TYPE_F32, s_ring_loc);
     rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLES, 0, (u32)n);
 
     s_draws++;
@@ -698,13 +725,13 @@ static void present_offscreen(void)
                        GCM_TEXTURE_ZFUNC_NEVER, 0);
     use_program(ctx, 0);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_POS, 0, off + 0,
-                             sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+                             sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_F32, s_ring_loc);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX0, 0, off + 16,
-                             sizeof(rvert_t), 2, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+                             sizeof(rvert_t), 2, GCM_VERTEX_DATA_TYPE_F32, s_ring_loc);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_COLOR0, 0, off + 24,
-                             sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_U8, GCM_LOCATION_RSX);
+                             sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_U8, s_ring_loc);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_COLOR1, 0, off + 28,
-                             sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_U8, GCM_LOCATION_RSX);
+                             sizeof(rvert_t), 4, GCM_VERTEX_DATA_TYPE_U8, s_ring_loc);
     rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLES, 0, 6);
     s_cur_valid = 0;
 }

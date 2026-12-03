@@ -23,6 +23,7 @@ void PS3_Video_Clear(u32 color);
 u32  PS3_Video_Width(void);
 u32  PS3_Video_Height(void);
 gcmContextData *PS3_Video_Context(void);
+void PS3_Video_HostArea(void **base, u32 *size);   /* main memory the RSX reads */
 
 /* Indice del framebuffer que se esta dibujando (0..2). ps3_rsx.c lo usa para
  * elegir el segmento del ring de vertices que ya no esta en vuelo. */

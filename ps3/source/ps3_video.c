@@ -139,6 +139,16 @@ static int alloc_framebuffers(void)
     return 0;
 }
 
+/* the IO area past the command buffer (and 3 MB more, room for what
+ * rsxInit keeps there): main memory the RSX reads (ps3_rsx.c's vertices) */
+static void *s_host = NULL;
+#define RSX_HOST_FREE  (RSX_CB_SIZE + 3 * 1024 * 1024)
+void PS3_Video_HostArea(void **base, u32 *size)
+{
+    *base = s_host ? (u8 *)s_host + RSX_HOST_FREE : NULL;
+    *size = s_host ? RSX_HOST_SIZE - RSX_HOST_FREE : 0;
+}
+
 int PS3_Video_Init(void)
 {
     void *host_addr;
@@ -164,6 +174,7 @@ int PS3_Video_Init(void)
     ps3_logf("[video] host_addr=%p cb=0x%x io=0x%x",
              host_addr, RSX_CB_SIZE, RSX_HOST_SIZE);
 
+    s_host = host_addr;
     ret = rsxInit(&s_ctx, RSX_CB_SIZE, RSX_HOST_SIZE, host_addr);
     ps3_logf("[video] rsxInit ret=%d ctx=%p", (int)ret, (void *)s_ctx);
     if (ret != 0 || !s_ctx) {

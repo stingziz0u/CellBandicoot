@@ -69,7 +69,7 @@ int c1_menu_hide_text = 0;
 /* ------------------------------------------------------------------ */
 /* options                                                             */
 
-static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0, 0, C1_RES_720, 0, 0, 0 };
+static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0, 0, C1_RES_720, 0, 4, 0 };   /* 16:9 narrower view 4: the middle ground (patch 22) */
 static int s_inited = 0;
 
 static const struct { const char *name; int *v; } s_cfg[] = {

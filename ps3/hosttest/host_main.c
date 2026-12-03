@@ -54,6 +54,8 @@ void PS3_Rsx_TexDelete(int id) { (void)id; }
 void PS3_Rsx_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade)
 { (void)v; (void)n; (void)tex; (void)blend; (void)shade; }
 void PS3_Rsx_SetTransforms(const float *xf, int count) { (void)xf; (void)count; }
+int PS3_Rsx_Filtering(void) { return 0; }
+void PS3_Rsx_TexDims(int id, int *w, int *h) { (void)id; *w = *h = 0; }
 void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
 { (void)v; (void)n; (void)tex; (void)blend; (void)shade; }
 void PS3_Rsx_Image(int w, int h, const uint32_t *pix, int x, int y)

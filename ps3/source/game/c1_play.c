@@ -51,11 +51,13 @@ extern rgb8 sky_color;
 #define BATCH_MAX 8190       /* vertices, a multiple of 3 */
 
 static c1_dvert_t s_batch[BATCH_MAX];
+static uint8_t    s_batch_z[BATCH_MAX];      /* 1: narrowed (not the HUD's) */
 static c1_gvert_t s_gbatch[BATCH_MAX];       /* the GPU renderer's */
 static int s_n, s_tex = -1, s_blend = -1, s_shade = -1, s_3d = 0;
 
 #define PRIM_FLAG_GPU 0x8000                 /* soft.c */
 extern float c1_xf[C1_XF_MAX][C1_XF_FLOATS];
+extern float c1_xf_kz[C1_XF_MAX];            /* the narrowing in it; 0 the HUD's */
 extern int c1_xf_n;
 
 /* The ordering table's batches of the last frame, kept: GLUpdate empties
@@ -66,6 +68,9 @@ extern int c1_xf_n;
 typedef struct { int first, n, tex, blend, shade; } rec_batch_t;
 static c1_dvert_t  s_rec_v[REC_VERTS];
 static c1_gvert_t  s_rec_g[REC_VERTS];       /* or these, with s_rec_xf */
+static uint8_t     s_rec_z[REC_VERTS];       /* s_batch_z's */
+static float       s_rec_zoom = 1.0f;        /* c1_ot_zoom then */
+static float       s_rec_kz[C1_XF_MAX];
 static rec_batch_t s_rec_b[REC_BATCHES];
 static int s_rec_nv = 0, s_rec_nb = 0, s_rec_on = 0, s_rec_3d = 0;
 static float s_rec_xf[C1_XF_MAX][C1_XF_FLOATS];
@@ -80,7 +85,10 @@ static void flush(void)
             rec_batch_t *b = &s_rec_b[s_rec_nb++];
             b->first = s_rec_nv; b->n = s_n; b->tex = s_tex; b->blend = s_blend; b->shade = s_shade;
             if (s_3d) memcpy(&s_rec_g[s_rec_nv], s_gbatch, (size_t)s_n * sizeof(c1_gvert_t));
-            else      memcpy(&s_rec_v[s_rec_nv], s_batch, (size_t)s_n * sizeof(c1_dvert_t));
+            else {
+                memcpy(&s_rec_v[s_rec_nv], s_batch, (size_t)s_n * sizeof(c1_dvert_t));
+                memcpy(&s_rec_z[s_rec_nv], s_batch_z, (size_t)s_n);
+            }
             s_rec_nv += s_n;
         }
     }
@@ -106,6 +114,7 @@ int c1_keep_on = 0;                  /* between KeepBegin and KeepEnd (soft.c) *
 #define KEEP_MAX 64
 static uintptr_t s_keep_lo[KEEP_MAX], s_keep_hi[KEEP_MAX];
 static int s_keep_n = 0;
+static int s_kept = 0;            /* zoom_of's: the HUD's (not narrowed) */
 
 void C1P_KeepBegin(void)
 {
@@ -126,18 +135,61 @@ static float zoom_of(const void *prim)
 {
     uintptr_t a = (uintptr_t)prim;
     int i;
+
+    s_kept = 1;
     if (c1_ot_zoom == 1.0f) return 1.0f;
     for (i = 0; i < s_keep_n; i++)
         if (a >= s_keep_lo[i] && a < s_keep_hi[i]) return 1.0f;
+    s_kept = 0;
     return c1_ot_zoom;
 }
 
 static float s_z = 1.0f;          /* this primitive's */
 
+/* Smooth textures: a polygon's texture is a piece of the atlas, and the
+ * filter reads half a texel past its edges: the next piece, or nothing
+ * (black). The texture coordinates are kept half a texel inside the piece
+ * the polygon's span (the black lines on the sand). */
+static int s_inset = 0, s_inset_tex = -1;
+static float s_hu, s_hv;
+static fvec s_uv[4];
+
+static const fvec *inset(const fvec *uv, int n, int tex)
+{
+    float u0, u1, v0, v1, cu, cv;
+    int i;
+
+    if (!s_inset || tex <= 0) return uv;
+    if (tex != s_inset_tex) {
+        int w = 0, h = 0;
+        PS3_Rsx_TexDims(tex, &w, &h);
+        s_hu = w > 0 ? 0.5f / (float)w : 0.0f;
+        s_hv = h > 0 ? 0.5f / (float)h : 0.0f;
+        s_inset_tex = tex;
+    }
+    u0 = u1 = uv[0].x; v0 = v1 = uv[0].y;
+    for (i = 1; i < n; i++) {
+        if (uv[i].x < u0) u0 = uv[i].x;
+        if (uv[i].x > u1) u1 = uv[i].x;
+        if (uv[i].y < v0) v0 = uv[i].y;
+        if (uv[i].y > v1) v1 = uv[i].y;
+    }
+    cu = (u0 + u1) * 0.5f; cv = (v0 + v1) * 0.5f;
+    u0 += s_hu; u1 -= s_hu; v0 += s_hv; v1 -= s_hv;
+    if (u0 > u1) u0 = u1 = cu;
+    if (v0 > v1) v0 = v1 = cv;
+    for (i = 0; i < n; i++) {
+        s_uv[i].x = uv[i].x < u0 ? u0 : (uv[i].x > u1 ? u1 : uv[i].x);
+        s_uv[i].y = uv[i].y < v0 ? v0 : (uv[i].y > v1 ? v1 : uv[i].y);
+    }
+    return s_uv;
+}
+
 static void vert(const vec *v, const rgba *c, const fvec *uv)
 {
-    c1_dvert_t *o = &s_batch[s_n++];
+    c1_dvert_t *o = &s_batch[s_n];
 
+    s_batch_z[s_n++] = !s_kept;
     o->x = (float)v->x * s_z;
     o->y = (float)v->y * s_z;
     o->u = uv->x;
@@ -200,33 +252,41 @@ void C1P_DrawOT(void)
         memset(r0, 0, 2 * C1_XF_FLOATS * sizeof(float));
         r0[0] = r0[5] = r0[11] = 1.0f;                      /* x, y, w 1 */
         r1[0] = r1[5] = c1_ot_zoom; r1[11] = 1.0f;          /* narrowed */
+        c1_xf_kz[0] = 0.0f;
+        c1_xf_kz[1] = c1_ot_zoom;
         PS3_Rsx_SetTransforms(&c1_xf[0][0], c1_xf_n);
         s_rec_xf_n = c1_xf_n;
         memcpy(s_rec_xf, c1_xf, (size_t)c1_xf_n * sizeof(c1_xf[0]));
+        memcpy(s_rec_kz, c1_xf_kz, (size_t)c1_xf_n * sizeof(float));
     }
+    s_rec_zoom = c1_ot_zoom;
+    s_inset = PS3_Rsx_Filtering();
+    s_inset_tex = -1;
     while (prim && guard++ < 400000) {
         s_z = zoom_of(prim);
         if (prim->type == 1) {
             poly3i *p = (poly3i *)prim;
             int tex = p->texid > 0 ? p->texid : 0;
             use(tex, blend_of(p->flags), tex ? C1_SHADE_TEX2X : C1_SHADE_COLOR);
+            const fvec *uv = inset(p->uvs, 3, tex);
             if (s_3d) {
                 int m = xf_of(p->flags);
-                for (i = 0; i < 3; i++) gvert(&p->verts[i], &p->colors[i], &p->uvs[i], m);
+                for (i = 0; i < 3; i++) gvert(&p->verts[i], &p->colors[i], &uv[i], m);
             }
             else
-                for (i = 0; i < 3; i++) vert(&p->verts[i], &p->colors[i], &p->uvs[i]);
+                for (i = 0; i < 3; i++) vert(&p->verts[i], &p->colors[i], &uv[i]);
         }
         else if (prim->type >= 2) {
             poly4i *p = (poly4i *)prim;
             int tex = (prim->type == 2 && p->texid > 0) ? p->texid : 0;   /* type 3: no texture */
             use(tex, blend_of(p->flags), tex ? C1_SHADE_TEX2X : C1_SHADE_COLOR);
+            const fvec *uv = inset(p->uvs, 4, tex);
             if (s_3d) {
                 int m = xf_of(p->flags);
-                for (i = 0; i < 6; i++) gvert(&p->verts[quad[i]], &p->colors[quad[i]], &p->uvs[quad[i]], m);
+                for (i = 0; i < 6; i++) gvert(&p->verts[quad[i]], &p->colors[quad[i]], &uv[quad[i]], m);
             }
             else
-                for (i = 0; i < 6; i++) vert(&p->verts[quad[i]], &p->colors[quad[i]], &p->uvs[quad[i]]);
+                for (i = 0; i < 6; i++) vert(&p->verts[quad[i]], &p->colors[quad[i]], &uv[quad[i]]);
         }
         /* links are 32 bits: everything lives below 4 GB */
         prim = (prim_struct *)(uintptr_t)((uint32_t)prim->next & ~3u);
@@ -235,6 +295,7 @@ void C1P_DrawOT(void)
     s_rec_on = 0;
     s_keep_n = 0;
     s_z = 1.0f;
+    s_kept = 0;
     s_3d = 0;
 }
 
@@ -326,18 +387,38 @@ void C1P_FrameDrawn(void)
     s_img_now_n = 0;
 }
 
-/* the last frame again: its images, then its ordering table */
+/* the last frame again: its images, then its ordering table. With the
+ * narrowing of now (the Options over a paused level show its changes;
+ * 16:9 / 4:3, the resolution and the filter are applied when drawn) */
 void C1P_DrawFrozen(void)
 {
-    int i;
+    static float xf[C1_XF_MAX][C1_XF_FLOATS];
+    static c1_dvert_t v[BATCH_MAX];
+    int i, j, k;
+
     for (i = 0; i < s_img_last_n; i++)
         PS3_Rsx_Image(s_img_last[i].w, s_img_last[i].h, s_img_last[i].pix, s_img_last[i].x, s_img_last[i].y);
-    if (s_rec_3d) PS3_Rsx_SetTransforms(&s_rec_xf[0][0], s_rec_xf_n);
-    for (i = 0; i < s_rec_nb; i++)
+    if (s_rec_3d) {
+        memcpy(xf, s_rec_xf, (size_t)s_rec_xf_n * sizeof(xf[0]));
+        for (i = 0; i < s_rec_xf_n; i++)
+            if (s_rec_kz[i] > 0.0f && s_rec_kz[i] != c1_ot_zoom)
+                for (k = 0; k < 8; k++) xf[i][k] *= c1_ot_zoom / s_rec_kz[i];   /* rows 0, 1 */
+        PS3_Rsx_SetTransforms(&xf[0][0], s_rec_xf_n);
+    }
+    for (i = 0; i < s_rec_nb; i++) {
+        rec_batch_t *b = &s_rec_b[i];
         if (s_rec_3d)
-            PS3_Rsx_Draw3(&s_rec_g[s_rec_b[i].first], s_rec_b[i].n, s_rec_b[i].tex, s_rec_b[i].blend, s_rec_b[i].shade);
-        else
-            PS3_Rsx_Draw(&s_rec_v[s_rec_b[i].first], s_rec_b[i].n, s_rec_b[i].tex, s_rec_b[i].blend, s_rec_b[i].shade);
+            PS3_Rsx_Draw3(&s_rec_g[b->first], b->n, b->tex, b->blend, b->shade);
+        else if (s_rec_zoom == c1_ot_zoom || b->n > BATCH_MAX)
+            PS3_Rsx_Draw(&s_rec_v[b->first], b->n, b->tex, b->blend, b->shade);
+        else {
+            float f = c1_ot_zoom / s_rec_zoom;
+            memcpy(v, &s_rec_v[b->first], (size_t)b->n * sizeof(c1_dvert_t));
+            for (j = 0; j < b->n; j++)
+                if (s_rec_z[b->first + j]) { v[j].x *= f; v[j].y *= f; }
+            PS3_Rsx_Draw(v, b->n, b->tex, b->blend, b->shade);
+        }
+    }
 }
 
 /* A line of text in the 8x16 font: each font pixel px x py frame pixels (the

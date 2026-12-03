@@ -82,6 +82,8 @@ void PS3_Rsx_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade);
 /* The GPU renderer: the frame's transforms (count of them, C1_XF_FLOATS
  * each), then triangles of c1_gvert_t that use them, as PS3_Rsx_Draw. */
 void PS3_Rsx_SetTransforms(const float *xf, int count);
+int  PS3_Rsx_Filtering(void);                        /* Smooth textures on */
+void PS3_Rsx_TexDims(int id, int *w, int *h);        /* 0 0: no such texture */
 void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade);
 
 /* An image drawn as it is (the title screens): w x h pixels at (x, y) of

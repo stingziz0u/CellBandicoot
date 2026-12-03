@@ -357,6 +357,13 @@ void SwVoiceSetGain(int voice_idx, float gain)
 
 /* ------------------------------------------------------------------ */
 /* music (midi.c)                                                      */
+/* [music] in the log (logs.txt), hosttest MIDILOG=1: what midi.c asked of
+   each sequence */
+#ifdef C1_HOSTTEST
+#define SLOG(...) do { if (getenv("MIDILOG")) { printf("SEP " __VA_ARGS__); printf("\n"); } } while (0)
+#else
+#define SLOG(...) C1_Log("[music] " __VA_ARGS__)
+#endif
 
 typedef struct {
     tsf *synth;
@@ -477,6 +484,8 @@ void SwSepClose(int san)
 void SwSepSetVol(int san, int seq_num, uint32_t voll, uint32_t volr)
 {
     midi_context_t *c = &midi_contexts[seq_num & 1];
+    if (c->vol[0] != (float)((double)voll / 0x7F))   /* (the title sets it every frame) */
+        SLOG("sequence %d: volume %u %u (was %.2f)", seq_num, (unsigned)voll, (unsigned)volr, c->vol[0]);
 
     (void)san;
     C1_AudioLock();
@@ -488,6 +497,7 @@ void SwSepSetVol(int san, int seq_num, uint32_t voll, uint32_t volr)
 void SwSepPlay(int san, int seq_num, int mode, int loops)
 {
     midi_context_t *c = &midi_contexts[seq_num & 1];
+    SLOG("sequence %d: play (playing %d, at %d ms)", seq_num, c->playing, (int)c->ms);
 
     (void)san;
     C1_AudioLock();
@@ -503,6 +513,7 @@ void SwSepPlay(int san, int seq_num, int mode, int loops)
 void SwSepStop(int san, int seq_num)
 {
     midi_context_t *c = &midi_contexts[seq_num & 1];
+    SLOG("sequence %d: stop (playing %d, at %d ms)", seq_num, c->playing, (int)c->ms);
 
     (void)san;
     C1_AudioLock();
@@ -516,6 +527,7 @@ void SwSepStop(int san, int seq_num)
 void SwSepPause(int san, int seq_num)
 {
     midi_context_t *c = &midi_contexts[seq_num & 1];
+    SLOG("sequence %d: pause (playing %d, at %d ms)", seq_num, c->playing, (int)c->ms);
 
     (void)san;
     C1_AudioLock();
@@ -527,6 +539,7 @@ void SwSepPause(int san, int seq_num)
 void SwSepReplay(int san, int seq_num)
 {
     midi_context_t *c = &midi_contexts[seq_num & 1];
+    SLOG("sequence %d: replay (playing %d, at %d ms)", seq_num, c->playing, (int)c->ms);
 
     (void)san;
     C1_AudioLock();

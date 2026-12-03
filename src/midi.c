@@ -1,3 +1,15 @@
+/* CellBandicoot: the music's changes in the log ([music], logs.txt; hosttest
+   MIDILOG=1): a checkpoint changed the level's music (patch 21) */
+#if defined(C1_HOSTTEST)
+#include <stdio.h>
+#include <stdlib.h>
+#define MLOG(...) do { if (getenv("MIDILOG")) { printf("MIDI " __VA_ARGS__); printf("\n"); } } while (0)
+#elif defined(__PS3__)
+void C1_Log(const char *fmt, ...);
+#define MLOG(...) C1_Log("[music] " __VA_ARGS__)
+#else
+#define MLOG(...)
+#endif
 #include "midi.h"
 #ifndef PSX
 #include "pc/sound/util.h"
@@ -140,6 +152,7 @@ void MidiResetFadeStep() {
 
 //----- (800313C4) --------------------------------------------------------
 void MidiTogglePlayback(int a1) {
+  MLOG("toggle %x: %d sequences, state %d, second at %d", a1, seq_count, midi_state, (int)seq2_vol);
   if (seq_count < 2) { return; } /* return if less than 2 seqs */
   if (midi_state != 3) { return; } /* return if not resuming playback */
   if (a1 >> 8 == 3) {
@@ -244,6 +257,10 @@ int MidiOpenAndPlay(eid_t *eid) {
   uint32_t vol;
   int i, ii, flag;
 
+  { static eid_t last_eid = 0; static int last_state = -1;   /* (a level without music asks every frame) */
+    if (*eid != last_eid || midi_state != last_state)
+      MLOG("open %08x (playing %08x), state %d, vab %d, second at %d", (unsigned)*eid, (unsigned)cur_midi_eid, midi_state, vab_id, (int)seq2_vol);
+    last_eid = *eid; last_state = midi_state; }
   if (seq2_vol) { return -1; } /* error if playback is paused and 80061914 or 80061918 */
   flag = (vab_id == -1);
   if (midi_state == 1) { /* currently stopped? */
@@ -318,6 +335,7 @@ void MidiUpdate(void *en_ref) {
       return;
     /* playback not paused, vab is already open, and haven't already scheduled a fade? */
     if (!seq2_vol && vab_id != -1 && !next_midi) {
+      MLOG("zone's music %08x: fading out %08x", (unsigned)(ref->is_eid?ref->eid:ref->en->eid), (unsigned)cur_midi_eid);
       SepSetDecrescendo(sep_access_num, midi_seqs[0].num, seq_vol>>7, 31); /* fade out in 31 ticks */
       midi_fade_counter = 30; /* [re]set fade counter */
       next_midi = ref->en; /* set target midi entry */

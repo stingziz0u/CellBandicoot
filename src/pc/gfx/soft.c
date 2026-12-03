@@ -108,24 +108,77 @@ int SwRotTransPers(vec *in, vec *out, vec *trans, mat16 *m_rot, vec2 *offs, uint
   return res;
 }
 
+#ifdef C1_HOSTTEST
+#include <stdio.h>
+#include <stdlib.h>
+#endif
+/* CellBandicoot: SwRotTransPers with one division in doubles instead of two
+   64-bit integer ones (slow on the PPU): the quotient from the double, then
+   made exact with its remainder; the same screen x and y, to the bit
+   (hosttest: PERSCHECK=1 compares every call). When it returns 0 (the
+   vertex is culled) out has the view's vertex: the callers drop it. */
+static inline int32_t SwPersAxis(int32_t off, int32_t r, uint32_t proj, int32_t z, double inv) {
+  int64_t a, q, m;
+
+  a = (int64_t)r*(proj<<16);
+  q = (int64_t)((double)a*inv);
+  m = a - q*z;
+  if (a >= 0) { if (m < 0) { q--; } else if (m >= z) { q++; } }
+  else        { if (m > 0) { q++; } else if (m <= -z) { q--; } }
+  return ((int64_t)(off<<16)+q)>>16;
+}
+
+#ifdef C1_HOSTTEST
+static int c1_perscheck = -1;
+unsigned c1_pc_calls, c1_pc_bad;
+#endif
+
+static int SwRotTransPersF(vec *in, vec *out, vec *trans, mat16 *m_rot, vec2 *offs, uint32_t proj) {
+  vec r_vert, s_vert;
+  double inv;
+
+  if (!SwRotTrans(in, &r_vert, trans, m_rot)) { *out = r_vert; return 0; }
+  if (r_vert.z == 0) { r_vert.z = 1; }
+  inv = 1.0/(double)r_vert.z;
+  s_vert.x = SwPersAxis(offs->x, r_vert.x, proj, r_vert.z, inv);
+  s_vert.y = SwPersAxis(offs->y, r_vert.y, proj, r_vert.z, inv);
+  s_vert.z = r_vert.z;
+  *out = s_vert;
+#ifdef C1_HOSTTEST
+  if (c1_perscheck < 0) { c1_perscheck = getenv("PERSCHECK") && atoi(getenv("PERSCHECK")); }
+  if (c1_perscheck) {
+    vec o;
+    int res = SwRotTransPers(in, &o, trans, m_rot, offs, proj);
+    c1_pc_calls++;
+    (void)res;
+    if (o.x != s_vert.x || o.y != s_vert.y || o.z != s_vert.z) { c1_pc_bad++; }
+  }
+#endif
+  if (s_vert.x < -0x400 || s_vert.x > 0x3FF
+   || s_vert.y < -0x400 || s_vert.y > 0x3FF)
+    return 0;
+  return 1;
+}
+
 /* CellBandicoot: the GPU renderer (Options: Renderer GPU, c1_gpu 1). The
-   polygons go into the ordering table as before (the same order, the same
-   colours, textures and culling by depth), but with the vertices of the
-   model or the world, not the screen's: the RSX transforms them (rotation,
-   translation, perspective: the GTE's work, SwRotTransPers), with the
-   polygon's transform from c1_xf (rows of the model to the screen, made by
-   SwGpuXform; prim->flags has PRIM_FLAG_GPU and the row's index from bit 16;
-   ps3/source/game/c1_play.c draws them). Only the depth is worked out here,
-   for the table's order and to drop what is behind the camera: a third of
-   the rotation, no division. The faces turned away are found with the
-   model's vertices (SwGpuFace). Not drawn by the GPU: sprites, fragments,
-   text (a few vertices each) and the dark2 worlds' (their shader uses the
-   screen's x and y): as before, in screen space. Unlike the PSX, a polygon
-   partly off the screen is not dropped (the RSX clips it): no holes at the
-   edges. c1_gpu 0: the PSX's way, as before (the "PSX" renderer). */
+   polygons go into the ordering table as before: the same ones (culled the
+   PSX's way), in the same order, with the same colours and textures. What
+   changes is what the RSX gets: the vertices of the model or the world, not
+   the screen's, and the polygon's transform in c1_xf (rows of the model to
+   the screen, made by SwGpuXform; prim->flags has PRIM_FLAG_GPU and the
+   row's index from bit 16; ps3/source/game/c1_play.c draws them): the RSX
+   transforms what is drawn, in floats (no PSX jitter, textures perspective
+   correct). The CPU still works out each vertex the PSX's way, for the
+   table's order and what is culled (patch 21 drew what the PSX drops, and
+   put the worlds in the table by the world's own depth: objects vanished
+   behind the ground). Not drawn by the GPU: sprites, fragments, text (a few
+   vertices each) and the dark2 worlds' (their shader uses the screen's x and
+   y): as before, in screen space. c1_gpu 0: the "PSX" renderer. */
 #include "ps3_draw.h"
+extern unsigned long long C1_TimeUs(void), c1_fill_us, c1_list_us, c1_obj_us;   /* [perf] (c1_glue.c) */
 int c1_gpu = 0;
 float c1_xf[C1_XF_MAX][C1_XF_FLOATS];
+float c1_xf_kz[C1_XF_MAX];           /* the narrowing in each, 0 the HUD's (c1_play.c) */
 int c1_xf_n = 2;                     /* 0 and 1: the screen's (c1_play.c) */
 extern float c1_ot_zoom;             /* the 16:9 narrower view (c1_play.c) */
 extern int c1_keep_on;               /* a HUD object: not narrowed */
@@ -141,6 +194,7 @@ static int SwGpuXform(mat16 *m_rot, vec *trans, sw_transform_struct *p) {
   if (c1_xf_n >= C1_XF_MAX) { return -1; }
   r = c1_xf[c1_xf_n];
   z = c1_keep_on ? 1.0f : c1_ot_zoom;
+  c1_xf_kz[c1_xf_n] = c1_keep_on ? 0.0f : z;
   pr = (float)p->screen_proj;
   ox = (float)p->screen.x;
   oy = (float)p->screen.y;
@@ -157,72 +211,12 @@ static int SwGpuXform(mat16 *m_rot, vec *trans, sw_transform_struct *p) {
   return c1_xf_n++;
 }
 
-/* the depth, as SwRotTrans has it (the same integers) */
-static inline int32_t SwGpuZ(vec *v, vec *t, mat16 *m_rot) {
-#define r m_rot->m
-  return (int64_t)((int64_t)(t->z<<12)+(r[2][0]*v->x)+(r[2][1]*v->y)+(r[2][2]*v->z))>>12;
-#undef r
-}
-
-/* the screen's x and y (not narrowed), for the 16:9 / 60 fps fill's edges */
-static void SwGpuScreen(vec *v, vec *t, mat16 *m_rot, sw_transform_struct *p,
-  int32_t z, int32_t *sx, int32_t *sy) {
-  float vx, vy, f;
-#define r m_rot->m
-  vx = (float)((int64_t)(r[0][0]*v->x)+(r[0][1]*v->y)+(r[0][2]*v->z))*(1.0f/4096.0f) + (float)t->x;
-  vy = (float)((int64_t)(r[1][0]*v->x)+(r[1][1]*v->y)+(r[1][2]*v->z))*(1.0f/4096.0f) + (float)t->y;
-#undef r
-  f = (float)p->screen_proj/(float)(z > 0 ? z : 1);
-  *sx = p->screen.x + (int32_t)(vx*f);
-  *sy = p->screen.y + (int32_t)(vy*f);
-}
-
-/* Which way a polygon faces, from the model's vertices: the sign of the
-   screen's ndot is that of det(v0,v1,v2) in view space (all in front of
-   the camera), which is det(R)*(m0.n) + (adj(R)*T).n with n the model's
-   (m1-m0)x(m2-m0): two dot products per polygon (d and a once per model). */
-typedef struct { double d, a[3]; } sw_gpu_face;
-
-static void SwGpuFaceInit(sw_gpu_face *f, mat16 *m_rot, vec *t) {
-  double R[3][3], C[3][3];
-  int i, j;
-
-  for (i=0;i<3;i++)
-    for (j=0;j<3;j++)
-      R[i][j] = (double)m_rot->m[i][j]/4096.0;
-  C[0][0] = R[1][1]*R[2][2]-R[1][2]*R[2][1];
-  C[0][1] = R[1][2]*R[2][0]-R[1][0]*R[2][2];
-  C[0][2] = R[1][0]*R[2][1]-R[1][1]*R[2][0];
-  C[1][0] = R[0][2]*R[2][1]-R[0][1]*R[2][2];
-  C[1][1] = R[0][0]*R[2][2]-R[0][2]*R[2][0];
-  C[1][2] = R[0][1]*R[2][0]-R[0][0]*R[2][1];
-  C[2][0] = R[0][1]*R[1][2]-R[0][2]*R[1][1];
-  C[2][1] = R[0][2]*R[1][0]-R[0][0]*R[1][2];
-  C[2][2] = R[0][0]*R[1][1]-R[0][1]*R[1][0];
-  f->d = R[0][0]*C[0][0]+R[0][1]*C[0][1]+R[0][2]*C[0][2];
-  for (i=0;i<3;i++) /* adj = C transposed */
-    f->a[i] = C[0][i]*t->x + C[1][i]*t->y + C[2][i]*t->z;
-}
-
-static inline int32_t SwGpuFace(sw_gpu_face *f, vec *m0, vec *m1, vec *m2) {
-  double e1[3], e2[3], n[3], d;
-
-  e1[0] = m1->x-m0->x; e1[1] = m1->y-m0->y; e1[2] = m1->z-m0->z;
-  e2[0] = m2->x-m0->x; e2[1] = m2->y-m0->y; e2[2] = m2->z-m0->z;
-  n[0] = e1[1]*e2[2]-e1[2]*e2[1];
-  n[1] = e1[2]*e2[0]-e1[0]*e2[2];
-  n[2] = e1[0]*e2[1]-e1[1]*e2[0];
-  d = f->d*(m0->x*n[0]+m0->y*n[1]+m0->z*n[2]) + f->a[0]*n[0]+f->a[1]*n[1]+f->a[2]*n[2];
-  return d > 0 ? 1 : (d < 0 ? -1 : 0);
-}
-
 #ifdef C1_HOSTTEST
-#include <stdlib.h>
 #define GC_ABS(a) ((a) < 0 ? -(a) : (a))
 /* GPUCHECK=1: every GPU vertex also through SwRotTransPers, the shader's
-   sums done here in floats, the two compared (and the faces) */
+   sums done here in floats, the two compared */
 int c1_gpucheck = -1;
-unsigned c1_gc_verts, c1_gc_far, c1_gc_faces, c1_gc_facebad;
+unsigned c1_gc_verts, c1_gc_far;
 double c1_gc_maxerr;
 static void SwGpuCheckVert(int m, vec *u, vec *t, mat16 *m_rot, sw_transform_struct *p) {
   vec s;
@@ -243,35 +237,10 @@ static void SwGpuCheckVert(int m, vec *u, vec *t, mat16 *m_rot, sw_transform_str
     if (getenv("GPUCHECKV") && c1_gc_far < 12) printf("GV e %.2f s %d %d %d u %d %d %d t %d %d %d gpu %.2f %.2f w %.2f\n", e, s.x, s.y, s.z, u->x, u->y, u->z, t->x, t->y, t->z,
       (r[0]*u->x+r[1]*u->y+r[2]*u->z+r[3])/w, (r[4]*u->x+r[5]*u->y+r[6]*u->z+r[7])/w, w); }
 }
-static void SwGpuCheckFace(int32_t g, vec *u, vec *t, mat16 *m_rot, sw_transform_struct *p) {
-  vec s[3];
-  int32_t ndot;
-  int i;
-
-  for (i=0;i<3;i++)
-    if (!SwRotTransPers(&u[i], &s[i], t, m_rot, &p->screen, p->screen_proj)) { return; }
-  ndot = (s[0].x*s[1].y) + (s[1].x*s[2].y) + (s[2].x*s[0].y)
-       - (s[0].x*s[2].y) - (s[1].x*s[0].y) - (s[2].x*s[1].y);
-  if (ndot == 0 || g == 0) { return; }  /* edge on: either */
-  c1_gc_faces++;
-  if ((ndot < 0) != (g < 0)) {
-    /* the screen's integers round: the same with the exact projection? */
-    double x[3], y[3], z, e;
-    for (i=0;i<3;i++) {
-      double vx = ((double)m_rot->m[0][0]*u[i].x+(double)m_rot->m[0][1]*u[i].y+(double)m_rot->m[0][2]*u[i].z)/4096.0+t->x;
-      double vy = ((double)m_rot->m[1][0]*u[i].x+(double)m_rot->m[1][1]*u[i].y+(double)m_rot->m[1][2]*u[i].z)/4096.0+t->y;
-      z = ((double)m_rot->m[2][0]*u[i].x+(double)m_rot->m[2][1]*u[i].y+(double)m_rot->m[2][2]*u[i].z)/4096.0+t->z;
-      x[i] = vx*p->screen_proj/z; y[i] = vy*p->screen_proj/z;
-    }
-    e = (x[1]-x[0])*(y[2]-y[0]) - (y[1]-y[0])*(x[2]-x[0]);
-    if ((e < 0) != (g < 0)) { c1_gc_facebad++; }
-  }
-}
 #define GPUCHECK (c1_gpucheck < 0 ? (c1_gpucheck = getenv("GPUCHECK") && atoi(getenv("GPUCHECK"))) : c1_gpucheck)
 #else
 #define GPUCHECK 0
 #define SwGpuCheckVert(m,u,t,r,p)
-#define SwGpuCheckFace(g,u,t,r,p)
 #endif
 
 #define SwZeroMat(m) \
@@ -628,13 +597,13 @@ void SwTransformSvtx(
   rect28 *regions,
   int flag,
   sw_transform_struct *params) {
+  unsigned long long t_obj = C1_TimeUs();   /* CellBandicoot: [perf] */
   svtx_vertex *verts, *vert, *poly_verts[3];
   tgeo_polygon *poly;
   tgeo_texinfo *texinfos, info;
   vec u_vert, r_verts[3], m_verts[3], n, ldir;
   fvec uvs[4]; /* only first 3 are used */
   mat16_t lm, cm;
-  sw_gpu_face gface;
   int gm;
   rgb8 color, bc;
   srgb color16;
@@ -650,7 +619,6 @@ void SwTransformSvtx(
   verts = frame->vertices;
   texinfos = header->texinfos;
   gm = c1_gpu ? SwGpuXform(&params->m_rot, &params->trans, params) : -1;
-  if (gm >= 0) { SwGpuFaceInit(&gface, &params->m_rot, &params->trans); }
   for (i=0;i<(int)header->poly_count;i++) {
     poly=&polys[i];
     if (((tgeo_texinfo*)&((uint32_t*)texinfos)[poly->texinfo_idx])->type == 1)
@@ -680,29 +648,17 @@ void SwTransformSvtx(
                         hq.interp, hq.is_last_frame, &u_vert);
       if (gm >= 0) {
         m_verts[ii] = u_vert;
-        r_verts[ii].x = r_verts[ii].y = 0;
-        r_verts[ii].z = SwGpuZ(&u_vert, &params->trans, &params->m_rot);
-        res = r_verts[ii].z > 0;
         if (GPUCHECK) { SwGpuCheckVert(gm, &u_vert, &params->trans, &params->m_rot, params); }
       }
-      else
       if (ext_config.enable_hwpersp)
         res = SwRotTrans(&u_vert, &r_verts[ii], &params->trans, &params->m_rot);
       else
 #endif
-      res = SwRotTransPers(&u_vert, &r_verts[ii], &params->trans, &params->m_rot,
+      res = SwRotTransPersF(&u_vert, &r_verts[ii], &params->trans, &params->m_rot,
         &params->screen, params->screen_proj);
       if (!res) { break; }
     }
     if (!res) { continue; }
-    if (gm >= 0) {
-      if (!info.no_cull) {
-        ndot = SwGpuFace(&gface, &m_verts[0], &m_verts[1], &m_verts[2]);
-        if (GPUCHECK) { SwGpuCheckFace(ndot, m_verts, &params->trans, &params->m_rot, params); }
-        if (ndot == 0 || (ndot ^ cull_face) < 0) { continue; }
-      }
-    }
-    else
 #ifdef CFLAGS_EXTENSIONS
     if (!ext_config.enable_hwpersp)
 #endif
@@ -787,6 +743,7 @@ void SwTransformSvtx(
     ((poly3i * P32 *)ot)[z_idx] = prim;
     *prims_tail+=sizeof(poly3i);
   }
+  c1_obj_us += C1_TimeUs() - t_obj;
 }
 
 void SwTransformCvtx(
@@ -800,13 +757,13 @@ void SwTransformCvtx(
   rect28 *regions,
   int shamt,
   sw_transform_struct *params) {
+  unsigned long long t_obj = C1_TimeUs();   /* CellBandicoot: [perf] */
   cvtx_vertex *verts, *vert, *poly_verts[3];
   tgeo_polygon *poly;
   tgeo_texinfo *texinfos, info;
   vec u_vert, r_verts[3], m_verts[3];
   fvec uvs[4]; /* only first 3 are used */
   rgb8 u_color, color;
-  sw_gpu_face gface;
   int gm;
   poly3i *prim, *next;
   int32_t ndot;
@@ -818,7 +775,6 @@ void SwTransformCvtx(
   verts = frame->vertices;
   texinfos = header->texinfos;
   gm = c1_gpu ? SwGpuXform(&params->m_rot, &params->trans, params) : -1;
-  if (gm >= 0) { SwGpuFaceInit(&gface, &params->m_rot, &params->trans); }
   for (i=0;i<(int)header->poly_count;i++) {
     poly=&polys[i];
     if (((tgeo_texinfo*)&((uint32_t*)texinfos)[poly->texinfo_idx])->type == 1)
@@ -848,27 +804,18 @@ void SwTransformCvtx(
                         hq.interp, hq.is_last_frame, &u_vert);
       if (gm >= 0) {
         m_verts[ii] = u_vert;
-        r_verts[ii].x = r_verts[ii].y = 0;
-        r_verts[ii].z = SwGpuZ(&u_vert, &params->trans, &params->m_rot);
-        res = r_verts[ii].z > 0;
         if (GPUCHECK) { SwGpuCheckVert(gm, &u_vert, &params->trans, &params->m_rot, params); }
       }
-      else
       if (ext_config.enable_hwpersp)
         res = SwRotTrans(&u_vert, &r_verts[ii], &params->trans, &params->m_rot);
       else
 #endif
-      res = SwRotTransPers(&u_vert, &r_verts[ii], &params->trans, &params->m_rot,
+      res = SwRotTransPersF(&u_vert, &r_verts[ii], &params->trans, &params->m_rot,
         &params->screen, params->screen_proj);
       if (!res) { break; }
     }
     if (!res) { continue; }
     idx_adj = 0;
-    if (gm >= 0) {
-      ndot = SwGpuFace(&gface, &m_verts[0], &m_verts[1], &m_verts[2]);
-      if (GPUCHECK) { SwGpuCheckFace(ndot, m_verts, &params->trans, &params->m_rot, params); }
-    }
-    else
     ndot = (r_verts[0].x*r_verts[1].y) + (r_verts[1].x*r_verts[2].y)
          + (r_verts[2].x*r_verts[0].y) - (r_verts[0].x*r_verts[2].y)
          - (r_verts[1].x*r_verts[0].y) - (r_verts[2].x*r_verts[1].y);
@@ -918,6 +865,7 @@ void SwTransformCvtx(
     ((poly3i * P32 *)ot)[z_idx] = prim;
     *prims_tail+=sizeof(poly3i);
   }
+  c1_obj_us += C1_TimeUs() - t_obj;
 }
 
 void SwTransformSprite(
@@ -1059,7 +1007,6 @@ static inline wgeo_vertex *SwWorldVertex(vert_id vert_id) {
 int c1_world_fill = 0;
 int c1_view_half_w = 256;            /* 256 at 4:3, 342 at 16:9 (less narrowed) */
 int c1_view_half_h = 120;
-extern unsigned long long C1_TimeUs(void), c1_fill_us;
 /* a fill world's vertices, transformed once per frame (no pre-shader): the
    polygons share them, 3 per polygon was most of the fill's time */
 static vec fill_rv[4096];
@@ -1067,6 +1014,8 @@ static uint16_t fill_vgen[4096];
 static uint8_t fill_vres[4096];
 static uint16_t fill_vgen_cur = 0;
 static int fill_cache = 0;           /* on while one world's fill runs */
+static uint8_t fill_voc[4096];       /* FillPrepass */
+static int fill_pre = 0;
 #define FILL_EDGE 24                 /* frame pixels: the band at the 4:3 edges */
 #define FILL_MAX_DRAWN 8000
 static uint16_t fill_mark[8][4096];
@@ -1132,32 +1081,11 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
       vert_id.vert_idx = ii;
       pre_shader(vert_id, &u_verts[ii], &colors[ii], params);
     }
-    if (gm >= 0 && fill_cache) {
+    if (gm >= 0 && GPUCHECK) { SwGpuCheckVert(gm, &u_verts[ii], &world->trans, &params->m_rot, params); }
+    if (fill_cache) {
       int vi = poly_verts[ii] - verts;
       if (fill_vgen[vi] != fill_vgen_cur) {
-        vec *fv = &fill_rv[vi];
-        fv->z = SwGpuZ(&u_verts[ii], &world->trans, &params->m_rot);
-        fill_vres[vi] = fv->z > 0;
-        if (fv->z > 0)
-          SwGpuScreen(&u_verts[ii], &world->trans, &params->m_rot, params, fv->z, &fv->x, &fv->y);
-        fill_vgen[vi] = fill_vgen_cur;
-      }
-      res = fill_vres[vi];
-      r_verts[ii] = fill_rv[vi];
-    }
-    else if (gm >= 0) {
-      r_verts[ii].x = r_verts[ii].y = 0;
-      r_verts[ii].z = SwGpuZ(&u_verts[ii], &world->trans, &params->m_rot);
-      res = r_verts[ii].z > 0;
-      if (res && extra)
-        SwGpuScreen(&u_verts[ii], &world->trans, &params->m_rot, params, r_verts[ii].z,
-          &r_verts[ii].x, &r_verts[ii].y);
-      if (GPUCHECK) { SwGpuCheckVert(gm, &u_verts[ii], &world->trans, &params->m_rot, params); }
-    }
-    else if (fill_cache) {
-      int vi = poly_verts[ii] - verts;
-      if (fill_vgen[vi] != fill_vgen_cur) {
-        fill_vres[vi] = SwRotTransPers(&u_verts[ii], &fill_rv[vi], &world->trans,
+        fill_vres[vi] = SwRotTransPersF(&u_verts[ii], &fill_rv[vi], &world->trans,
           &params->m_rot, &params->screen, params->screen_proj) ? 1 : 0;
         fill_vgen[vi] = fill_vgen_cur;
       }
@@ -1172,7 +1100,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
     }
     else
 #endif
-    res = SwRotTransPers(&u_verts[ii], &r_verts[ii], &world->trans, &params->m_rot,
+    res = SwRotTransPersF(&u_verts[ii], &r_verts[ii], &world->trans, &params->m_rot,
       &params->screen, params->screen_proj);
     if (!res) { break; }
     if (post_shader) {
@@ -1230,7 +1158,8 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   }
   else
 #endif
-  z_sum = prim->verts[0].z+prim->verts[1].z+prim->verts[2].z;
+  /* the view's depth (not the prim's: the GPU's are the world's own) */
+  z_sum = r_verts[0].z+r_verts[1].z+r_verts[2].z;
   z_idx = far - (z_sum/32);
   z_idx = limit(z_idx, 0, 0x7FF);
   if (extra) /* behind all the list's: its slots 0..slots-1, by its depth */
@@ -1277,6 +1206,7 @@ static void SwTransformAndShadeWorlds(
 
   int wm[8];
 
+  t0 = C1_TimeUs();
   poly_ids = poly_id_list->ids;
   min_z_idx = 0x7FF;
   for (i=0;i<8;i++) { wm[i] = -2; }
@@ -1284,6 +1214,7 @@ static void SwTransformAndShadeWorlds(
     SwWorldPoly(params, poly_ids[i].world_idx, poly_ids[i].poly_idx, ot, far,
       anim_counter, prims_tail, pre_shader, post_shader, &min_z_idx, 0, 0,
       SwWorldXform(wm, params, poly_ids[i].world_idx, post_shader));
+  c1_list_us += C1_TimeUs() - t0;
   if (!c1_world_fill || !cur_zone) { return; }
 #ifdef CFLAGS_EXTENSIONS
   if (ext_config.enable_hwpersp) { return; }
@@ -1299,9 +1230,62 @@ static void SwTransformAndShadeWorlds(
 /* a new world for the vertex cache; none with a pre-shader (it moves the
    vertices per polygon: the water's ripple) */
 static void FillCacheWorld(sw_shader_t pre_shader) {
+  fill_pre = 0;
   if (pre_shader) { fill_cache = 0; return; }
   if (++fill_vgen_cur == 0) { memset(fill_vgen, 0, sizeof(fill_vgen)); fill_vgen_cur = 1; }
   fill_cache = 1;
+}
+
+/* All the world's vertices first (the PSX's way, into the cache), each with
+   where it falls: then a polygon the fill would drop (off the view, inside
+   the 4:3, a vertex the PSX culls) costs a few bit operations, not the
+   whole SwWorldPoly (most of the fill's polygons are dropped: the fill was
+   most of the CPU's time at 16:9 / 60 fps). The same polygons as before. */
+#define OC_L   1      /* left of the view */
+#define OC_R   2
+#define OC_T   4
+#define OC_B   8
+#define OC_IN  16     /* inside the 4:3 less the band */
+#define OC_BAD 32     /* culled (SwRotTransPers) */
+static void FillPrepass(sw_transform_struct *params, zone_world *world) {
+  wgeo_vertex *vert;
+  vec u, *rv;
+  int32_t hw, hh;
+  int i, n, oc;
+
+  n = (int)world->header->vert_count;
+  if (!fill_cache || n > 4096) { return; }
+  hw = c1_view_half_w; hh = c1_view_half_h;
+  vert = world->vertices;
+  for (i=0;i<n;i++,vert++) {
+    u.x = (int16_t)(vert->x*8);
+    u.y = (int16_t)(vert->y*8);
+    u.z = (int16_t)((vert->z8+(vert->z2<<8)+(vert->z3<<10))*8);
+    rv = &fill_rv[i];
+    fill_vres[i] = SwRotTransPersF(&u, rv, &world->trans, &params->m_rot,
+      &params->screen, params->screen_proj) ? 1 : 0;
+    fill_vgen[i] = fill_vgen_cur;
+    oc = fill_vres[i] ? 0 : OC_BAD;
+    if (rv->x < -hw) { oc |= OC_L; }
+    if (rv->x >  hw) { oc |= OC_R; }
+    if (rv->y < -hh) { oc |= OC_T; }
+    if (rv->y >  hh) { oc |= OC_B; }
+    if (rv->x > -256+FILL_EDGE && rv->x < 256-FILL_EDGE
+     && rv->y > -120+FILL_EDGE && rv->y < 120-FILL_EDGE) { oc |= OC_IN; }
+    fill_voc[i] = oc;
+  }
+  fill_pre = 1;
+}
+
+/* 1: SwWorldPoly would drop it (extra 1) */
+static inline int FillDrops(zone_world *world, int poly_idx) {
+  wgeo_polygon *poly;
+  int a, b, c;
+
+  if (!fill_pre) { return 0; }
+  poly = &world->polygons[poly_idx];
+  a = fill_voc[poly->a_idx]; b = fill_voc[poly->b_idx]; c = fill_voc[poly->c_idx];
+  return ((a|b|c) & OC_BAD) || ((a&b&c) & (OC_L|OC_R|OC_T|OC_B|OC_IN));
 }
 
 static void SwFillWorlds(
@@ -1343,14 +1327,16 @@ static void SwFillWorlds(
     n = (int)wh->poly_count;
     if (n > 4096) { n = 4096; }
     FillCacheWorld(pre_shader);
+    FillPrepass(params, &params->worlds[world_idx]);
     gm = SwWorldXform(wm, params, world_idx, post_shader);
     for (poly_idx=0;poly_idx<n;poly_idx++) {
       if (fill_mark[world_idx][poly_idx] == fill_gen) { continue; }
+      if (FillDrops(&params->worlds[world_idx], poly_idx)) { continue; }
       drawn += SwWorldPoly(params, world_idx, poly_idx, ot, far, anim_counter,
         prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm);
-      if (drawn >= FILL_MAX_DRAWN) { fill_cache = 0; return; }
+      if (drawn >= FILL_MAX_DRAWN) { fill_cache = fill_pre = 0; return; }
     }
-    fill_cache = 0;
+    fill_cache = fill_pre = 0;
   }
   /* the neighbor zones' worlds that are in memory, not this zone's: the
      geometry of the next areas, seen past the 4:3 */
@@ -1383,14 +1369,16 @@ static void SwFillWorlds(
       n = (int)wh->poly_count;
       if (n > 4096) { n = 4096; }
       FillCacheWorld(pre_shader);
+      FillPrepass(&fill_params, nw);
       gm = c1_gpu && post_shader != SwDark2Shader
         ? SwGpuXform(&fill_params.m_rot, &nw->trans, &fill_params) : -1;
       for (poly_idx=0;poly_idx<n;poly_idx++) {
+        if (FillDrops(nw, poly_idx)) { continue; }
         drawn += SwWorldPoly(&fill_params, 0, poly_idx, ot, far, anim_counter,
           prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm);
-        if (drawn >= FILL_MAX_DRAWN) { fill_cache = 0; return; }
+        if (drawn >= FILL_MAX_DRAWN) { fill_cache = fill_pre = 0; return; }
       }
-      fill_cache = 0;
+      fill_cache = fill_pre = 0;
     }
   }
 }
