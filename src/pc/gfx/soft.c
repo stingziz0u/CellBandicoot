@@ -1114,30 +1114,33 @@ void *c1_fillprims[65536]; int c1_fillprims_n;   /* DUMP: which are the fill's *
 #endif
 /* Where a fill polygon goes in the ordering table. The list's polygons get
    the PSX's slots: each no nearer than the one before, so most end up 4 to
-   60 slots behind their depth. fill_lmap: by true depth, the slot the list
-   gave a polygon of that depth; fill_fmap (FillMap): from it, for any depth,
-   the slot among the list's polygons of the same depth (in front of the
-   farther ones, behind the nearer ones). Before (patch 23) a fill polygon
+   60 slots behind their depth. fill_lmap: by true depth, the lowest slot
+   the list gave a polygon of that depth; fill_fmap (FillMap): from it, for
+   any depth, a slot behind all the list's polygons nearer than it. Before (patch 23) a fill polygon
    went behind all the list's: at the 16:9 sides, a polygon the list dropped
    as the camera moved went behind everything and vanished, and came back
    when the list took it again. */
-static int fill_map_on;
+static int fill_map_on, fill_tfar;
 static int16_t fill_lmap[0x800], fill_fmap[0x800];
 
 static void FillMap(int slots) {
-  int t, tmin, tmax, run;
+  int t, tmin, tmax, m;
 
   for (tmin=0;tmin<0x800 && fill_lmap[tmin]<0;tmin++);
   for (tmax=0x7FF;tmax>=0 && fill_lmap[tmax]<0;tmax--);
-  run = 0;
-  for (t=0;t<0x800;t++) {
+  /* from the nearest down: the lowest slot the list gave a polygon of this
+     depth or nearer; a fill polygon goes there, behind every list polygon
+     in front of it (the list's slots lag behind their depths: by its own
+     depth it covered nearer walls; patch 30) */
+  m = 0x7FF;
+  for (t=0x7FF;t>=0;t--) {
+    if (t > tmax) { fill_fmap[t] = (int16_t)t; continue; }   /* nearer than all the list's */
+    if (fill_lmap[t] >= 0 && fill_lmap[t] < m) { m = fill_lmap[t]; }
     if (t < tmin) {          /* farther than all the list's: behind them */
       fill_fmap[t] = (int16_t)(slots > 0 ? (t * slots) / 0x800 : 0);
       continue;
     }
-    if (t > tmax) { fill_fmap[t] = (int16_t)(t > run ? t : run); continue; }
-    if (fill_lmap[t] > run) { run = fill_lmap[t]; }
-    fill_fmap[t] = (int16_t)run;
+    fill_fmap[t] = (int16_t)(m > 0 ? m - 1 : 0);   /* one slot back: drawn before them */
   }
 }
 static int fill_nb_n;
@@ -1304,8 +1307,12 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
        as the list draws its own backdrop first */
     if (world->header->is_backdrop)
       z_idx = slots > 0 ? (z_idx * slots) / 0x800 : 0;
-    else
+    else {
+      /* farther than all the list's world (past the level's draw distance:
+         fogged solid, it covered the sky; patch 30's video 23): left out */
+      if (z_true < fill_tfar - 8) { return 0; }
       z_idx = fill_fmap[z_idx];
+    }
   }
 #ifdef CFLAGS_EXTENSIONS
   else if (ext_config.enable_hwpersp) {}
@@ -1314,7 +1321,10 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
     *min_z_idx = z_idx;
   else
     z_idx = *min_z_idx;
-  if (fill_map_on && z_idx > fill_lmap[z_true]) { fill_lmap[z_true] = (int16_t)z_idx; }
+  if (fill_map_on) {
+    if (fill_lmap[z_true] < 0 || z_idx < fill_lmap[z_true]) { fill_lmap[z_true] = (int16_t)z_idx; }
+    if (!world->header->is_backdrop && z_true < fill_tfar) { fill_tfar = z_true; }
+  }
 #ifdef C1_HOSTTEST
   if (c1_fillprims_n < 65536) { c1_fillprims[c1_fillprims_n++] = (char*)prim + (extra ? 1 : 0); }
 #endif
@@ -1522,6 +1532,7 @@ static void SwTransformAndShadeWorlds(
 #endif
   fill_map_on = fill;
   if (fill) { memset(fill_lmap, 0xFF, sizeof(fill_lmap)); }
+  fill_tfar = 0x800;
   for (i=poly_id_list->len-1;i>=0;i--)
     SwWorldPoly(params, poly_ids[i].world_idx, poly_ids[i].poly_idx, ot, far,
       anim_counter, prims_tail, pre_shader, post_shader, &min_z_idx, 0, 0,
