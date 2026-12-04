@@ -48,10 +48,24 @@ The decompilation has no memory card, so CellBandicoot has its own saves:
 - **OPTIONS** on the title, or **R1** while paused in a level or on the map:
   - Display / Performance: 30 or 60 fps; resolution 240p (the PSX's
     512x240), 480p or 720p, scaled to the screen; 4:3 or 16:9 (a wider view,
-    not stretched); smooth textures; frame rate on screen;
+    not stretched; **experimental**: harmless graphical glitches may show,
+    mostly at the sides); the 16:9 view's narrowing, 7 by default (below 7
+    the sides show holes: the levels were never modelled there, the game was
+    made for a 4:3 picture under 240 lines); smooth textures; frame rate on
+    screen;
   - Audio: music and effects volume, stereo or mono;
-  - Controls: the left stick, jump on Cross or Circle;
+  - Controls: Rebind buttons (jump, spin, a second spin, show HUD, pause;
+    X on one and press the new button), Stick settings (the left stick
+    moves Crash, invert X/Y, deadzone, sensitivity), Vibration, Restore
+    defaults;
+  - QoL changes, all off by default: the gem even after dying, boxes that
+    stay broken through checkpoints, an It's About Time style ring around
+    Crash's shadow, buffer jump, coyote time, a box counter (top middle,
+    after a box breaks and with the HUD button);
   - Save game (in a level or on the map): the progress into a slot.
+
+Crash's shadow falls on boxes and platforms too (before patch 41 it fell
+through them to the ground below).
 
 Options are kept in `USRDIR/options.cfg`.
 

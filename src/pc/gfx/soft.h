@@ -87,6 +87,7 @@ extern void SwTransformWorldsDark2(poly_id_list *poly_id_list, void *ot,
 #include "level.h"
 extern void SwTransformZoneQuery(zone_query *query, void *ot, void * P32 *prims_tail);
 extern void SwDrawWallMap(uint32_t *wall_bitmap, void *ot, void * P32 *prims_tail);
+extern void SwShadowRing(vec *pos, int r_out, int r_in, int size, void *ot, void * P32 *prims_tail);
 extern void SwTransformObjectBounds(gool_bound *bounds, int count, void *ot,
   void * P32 *prims_tail);
 #endif

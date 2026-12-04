@@ -293,6 +293,8 @@ void CoreLoop(lid_t lid) {
       SwDrawWallMap(wall_bitmap, ot, GLGetPrimsTail());
     if (ext_config.show_objbounds)
       SwTransformObjectBounds(object_bounds, object_bound_count, ot, GLGetPrimsTail());
+    { /* CellBandicoot: the QoL options' drawing (ps3/source/game/c1_qol.c) */
+      extern void C1_QolDraw(void*); C1_QolDraw(ot); }
 #endif
 #ifndef PSX
     GLClear();

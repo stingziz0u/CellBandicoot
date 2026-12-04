@@ -32,6 +32,7 @@ done
 $CC $F -c "$ROOT/ps3/source/game/c1_glue.c" -o "$O/c1_glue.o"
 $CC $F -c "$ROOT/ps3/source/game/c1_play.c" -o "$O/c1_play.o"
 $CC $F -c "$ROOT/ps3/source/game/c1_menu.c" -o "$O/c1_menu.o"
+$CC $F -c "$ROOT/ps3/source/game/c1_qol.c" -o "$O/c1_qol.o"
 $CC $F -c "$ROOT/ps3/source/game/c1_ext.c" -o "$O/c1_ext.o"
 $CC $F -c "$ROOT/ps3/source/game/c1_sound.c" -o "$O/c1_sound.o"
 $CC $F -c "$ROOT/ps3/source/game/c1_spu_audio.c" -o "$O/c1_spu_audio.o"

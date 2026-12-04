@@ -73,9 +73,24 @@ int c1_menu_hide_text = 0;
  * never modelled (the camera did not see them); 0 the whole 16:9 for whoever
  * wants it */
 #define C1_WIDE_FOV_DEFAULT 7
-static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0, 0, C1_RES_720, 0, C1_WIDE_FOV_DEFAULT, 0 };
+static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0, 0, C1_RES_720, 0, C1_WIDE_FOV_DEFAULT, 0,
+    { C1_BTN_CROSS, C1_BTN_SQUARE, C1_BTN_CIRCLE, C1_BTN_TRIANGLE, C1_BTN_START }, 0, 0, 3, 5, 1 };
 static int s_inited = 0;
 static int s_fov7 = 0;               /* options.cfg already has patch 36's default */
+static int s_binds = 0;              /* options.cfg has patch 41's buttons */
+
+/* Controls: Restore defaults */
+static void controls_defaults(void)
+{
+    s_opt.stick = 1;
+    s_opt.bind[C1_ACT_JUMP] = C1_BTN_CROSS;     s_opt.bind[C1_ACT_SPIN] = C1_BTN_SQUARE;
+    s_opt.bind[C1_ACT_SPIN2] = C1_BTN_CIRCLE;   s_opt.bind[C1_ACT_HUD] = C1_BTN_TRIANGLE;
+    s_opt.bind[C1_ACT_PAUSE] = C1_BTN_START;
+    s_opt.stick_inv_x = s_opt.stick_inv_y = 0;
+    s_opt.stick_dz = 3;
+    s_opt.stick_sens = 5;
+    s_opt.vibration = 1;
+}
 
 static const struct { const char *name; int *v; } s_cfg[] = {
     { "music", &s_opt.music },       { "sfx", &s_opt.sfx },
@@ -85,6 +100,15 @@ static const struct { const char *name; int *v; } s_cfg[] = {
     { "fps60", &s_opt.fps60 },       { "resolution", &s_opt.res },
     { "overscan", &s_opt.overscan }, { "wide_fov", &s_opt.wide_fov },
     { "psx_renderer", &s_opt.psx_renderer }, { "fov7", &s_fov7 },
+    { "bind_jump", &s_opt.bind[C1_ACT_JUMP] },   { "bind_spin", &s_opt.bind[C1_ACT_SPIN] },
+    { "bind_spin2", &s_opt.bind[C1_ACT_SPIN2] }, { "bind_hud", &s_opt.bind[C1_ACT_HUD] },
+    { "bind_pause", &s_opt.bind[C1_ACT_PAUSE] }, { "binds", &s_binds },
+    { "stick_invert_x", &s_opt.stick_inv_x },    { "stick_invert_y", &s_opt.stick_inv_y },
+    { "stick_deadzone", &s_opt.stick_dz },       { "stick_sensitivity", &s_opt.stick_sens },
+    { "vibration", &s_opt.vibration },
+    { "qol_gem_deaths", &c1_qol.gem_deaths },    { "qol_boxes_stay", &c1_qol.boxes_stay },
+    { "qol_shadow_ring", &c1_qol.shadow_iat },   { "qol_buffer_jump", &c1_qol.buffer_jump },
+    { "qol_coyote", &c1_qol.coyote },            { "qol_box_counter", &c1_qol.box_counter },
 };
 #define NCFG (int)(sizeof(s_cfg) / sizeof(s_cfg[0]))
 
@@ -101,7 +125,7 @@ static void options_load(void)
 
     cfg_path(path, sizeof(path));
     f = fopen(path, "r");
-    if (!f) { s_fov7 = 1; return; }          /* the defaults already */
+    if (!f) { s_fov7 = 1; s_binds = 1; return; }   /* the defaults already */
     while (fgets(line, sizeof(line), f)) {
         char *eq = strchr(line, '=');
         if (!eq) continue;
@@ -122,6 +146,32 @@ static void options_load(void)
     s_opt.fps60 = s_opt.fps60 != 0;
     s_opt.psx_renderer = s_opt.psx_renderer != 0;
     s_opt.wide = s_opt.wide != 0;
+    /* patch 41: the buttons. An older options.cfg: its jump button (cross
+       or circle) into them once */
+    if (!s_binds) {
+        if (s_opt.jump_circle) {
+            s_opt.bind[C1_ACT_JUMP] = C1_BTN_CIRCLE;
+            s_opt.bind[C1_ACT_SPIN2] = C1_BTN_CROSS;
+        }
+        s_binds = 1;
+    }
+    s_opt.jump_circle = 0;
+    { int i, j, bad = 0;
+      for (i = 0; i < C1_ACT_COUNT; i++) {
+          int lo = i == C1_ACT_SPIN2 ? C1_BTN_NONE : C1_BTN_CROSS;
+          if (s_opt.bind[i] < lo || s_opt.bind[i] >= C1_BTN_COUNT) bad = 1;
+          for (j = 0; j < i; j++) if (s_opt.bind[i] && s_opt.bind[i] == s_opt.bind[j]) bad = 1;
+      }
+      if (bad) controls_defaults(); }
+    s_opt.stick = s_opt.stick != 0;
+    s_opt.stick_inv_x = s_opt.stick_inv_x != 0;
+    s_opt.stick_inv_y = s_opt.stick_inv_y != 0;
+    if (s_opt.stick_dz < 0 || s_opt.stick_dz > 10) s_opt.stick_dz = 3;
+    if (s_opt.stick_sens < 1 || s_opt.stick_sens > 10) s_opt.stick_sens = 5;
+    s_opt.vibration = s_opt.vibration != 0;
+    c1_qol.gem_deaths = c1_qol.gem_deaths != 0;   c1_qol.boxes_stay = c1_qol.boxes_stay != 0;
+    c1_qol.shadow_iat = c1_qol.shadow_iat != 0;   c1_qol.buffer_jump = c1_qol.buffer_jump != 0;
+    c1_qol.coyote = c1_qol.coyote != 0;           c1_qol.box_counter = c1_qol.box_counter != 0;
 }
 
 int C1_MenuFps60(void) { return s_opt.fps60; }
@@ -409,9 +459,11 @@ typedef struct {
     int min, max;
     const char *const *names;   /* NULL: a 0..max bar */
     int action;
+    const char *help;    /* two lines (a \n between) under the list, the cursor on it */
 } item_t;
 
-enum { ACT_NONE, ACT_BACK, ACT_DISPLAY, ACT_AUDIO, ACT_CONTROLS, ACT_SAVE, ACT_LOAD };
+enum { ACT_NONE, ACT_BACK, ACT_DISPLAY, ACT_AUDIO, ACT_CONTROLS, ACT_SAVE, ACT_LOAD,
+       ACT_QOL, ACT_REBIND, ACT_STICK, ACT_RESTORE };
 
 static const char *const k_offon[] = { "Off", "On" };
 static const char *const k_aspect[] = { "4:3", "16:9" };
@@ -420,7 +472,13 @@ static const char *const k_renderer[] = { "GPU", "PSX (CPU)" };
 static const char *const k_res[] = { "240p", "480p", "720p" };
 static const char *const k_overscan[] = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" };
 static const char *const k_sound[] = { "Stereo", "Mono" };
-static const char *const k_jump[] = { "Cross", "Circle" };
+static const char *const k_btn[C1_BTN_COUNT] = { "None", "Cross", "Circle", "Square", "Triangle",
+                                                 "L1", "R1", "L2", "R2", "Start" };
+static const unsigned k_btn_bit[C1_BTN_COUNT] = { 0, 0x0040, 0x0020, 0x0080, 0x0010,
+                                                  0x0004, 0x0008, 0x0001, 0x0002, 0x0800 };
+static const char *const k_act_name[C1_ACT_COUNT] = { "JUMP", "SPIN", "SPIN", "SHOW HUD", "PAUSE" };
+static int s_val_x = 300;          /* the values' column (QoL: its long names) */
+static int s_no_help = 0;          /* a warning in the help's place */
 
 static unsigned s_prev;           /* buttons last frame */
 static int s_quit;
@@ -456,9 +514,80 @@ static void draw_items(const char *title_text, const item_t *items, int n, int c
         }
         if (sel) text(60, y, ">", ST_SEL);
         text(72, y, items[i].label, sel ? ST_SEL : ST_NORM);
-        if (line[0]) text(300, y, line, sel ? ST_SEL : ST_NORM);
+        if (line[0]) text(s_val_x, y, line, sel ? ST_SEL : ST_NORM);
+    }
+    if (items[cur].help && !s_no_help) {
+        char l1[64];
+        const char *nl = strchr(items[cur].help, '\n');
+        if (nl) {
+            snprintf(l1, sizeof(l1), "%.*s", (int)(nl - items[cur].help), items[cur].help);
+            text_center(180, l1, ST_HINT);
+            text_center(190, nl + 1, ST_HINT);
+        }
+        else text_center(185, items[cur].help, ST_HINT);
     }
     text_center(204, "X CHOOSE  O BACK  LEFT/RIGHT CHANGE", ST_HINT);
+}
+
+/* the Rebind screen: each button for one action. Taking one in use swaps
+   it with that action (the second spin may have none: then the other
+   action takes the next free one) */
+static int s_bind_msg;
+static char s_bind_msg_text[48];
+
+static int is_bind(const int *v) { return v >= s_opt.bind && v < s_opt.bind + C1_ACT_COUNT; }
+
+static int bind_set(int a, int b)
+{
+    int j, old = s_opt.bind[a];
+    if (b == old) return 1;
+    if (b == C1_BTN_NONE && a != C1_ACT_SPIN2) return 0;
+    for (j = 0; j < C1_ACT_COUNT; j++)
+        if (j != a && b != C1_BTN_NONE && s_opt.bind[j] == b) {
+            if (old == C1_BTN_NONE && j != C1_ACT_SPIN2) return 0;   /* it would be left without */
+            s_opt.bind[j] = old;
+        }
+    s_opt.bind[a] = b;
+    return 1;
+}
+
+static void bind_cycle(int a, int dir)
+{
+    int b = s_opt.bind[a], k;
+    for (k = 0; k < C1_BTN_COUNT; k++) {
+        b = (b + dir + C1_BTN_COUNT) % C1_BTN_COUNT;
+        if (bind_set(a, b)) return;
+    }
+}
+
+static void draw_items(const char *title_text, const item_t *items, int n, int cur);
+
+/* X on an action: the next button pressed (5 seconds, then nothing) */
+static void bind_capture(const char *title_text, const item_t *items, int n, int cur, int a, int *first)
+{
+    int t, b;
+    unsigned e;
+    char line[48];
+
+    snprintf(line, sizeof(line), "PRESS THE BUTTON FOR %s", k_act_name[a]);
+    for (t = 0; t < 300 && !s_quit; t++) {
+        backdrop(*first);
+        *first = 0;
+        draw_items(title_text, items, n, cur);
+        C1P_DrawShade(90, 172, 332, 28, 0, 0, 0, 200);
+        text_center(176, line, ST_SEL);
+        text_center(188, "(WAIT TO CANCEL)", ST_HINT);
+        bars_and_show();
+        e = menu_frame();
+        for (b = C1_BTN_CROSS; b < C1_BTN_COUNT; b++)
+            if (e & k_btn_bit[b]) {
+                if (!bind_set(a, b)) {
+                    snprintf(s_bind_msg_text, sizeof(s_bind_msg_text), "%s IS IN USE", k_btn[b]);
+                    s_bind_msg = 90;
+                }
+                return;
+            }
+    }
 }
 
 static int run_items(const char *title_text, item_t *items, int n, int *first)
@@ -471,13 +600,16 @@ static int run_items(const char *title_text, item_t *items, int n, int *first)
         unsigned e;
         backdrop(*first);
         *first = 0;
+        /* the original was made for a 4:3 picture under 240 lines: past
+           it whole parts of the levels were never modelled */
+        s_no_help = items[cur].value == &s_opt.wide_fov && s_opt.wide_fov < C1_WIDE_FOV_DEFAULT;
         draw_items(title_text, items, n, cur);
-        if (items[cur].value == &s_opt.wide_fov && s_opt.wide_fov < C1_WIDE_FOV_DEFAULT) {
-            /* the original was made for a 4:3 picture under 240 lines: past
-               it whole parts of the levels were never modelled */
+        if (s_no_help) {
             text_center(180, "BELOW 7 THE SIDES SHOW HOLES:", ST_WARN);
             text_center(190, "THE LEVELS WERE NEVER MODELLED THERE", ST_WARN);
         }
+        s_no_help = 0;
+        if (s_bind_msg > 0) { text_center(166, s_bind_msg_text, ST_WARN); s_bind_msg--; }
         bars_and_show();
         s_last_cur = cur;
 
@@ -485,7 +617,13 @@ static int run_items(const char *title_text, item_t *items, int n, int *first)
         if (s_quit) return ACT_BACK;
         if (e & B_UP)   cur = (cur + n - 1) % n;
         if (e & B_DOWN) cur = (cur + 1) % n;
-        if (items[cur].value && (e & (B_LEFT | B_RIGHT | B_CROSS))) {
+        if (is_bind(items[cur].value) && (e & (B_LEFT | B_RIGHT | B_CROSS))) {
+            int a = (int)(items[cur].value - s_opt.bind);
+            if (e & B_CROSS) bind_capture(title_text, items, n, cur, a, first);
+            else bind_cycle(a, (e & B_LEFT) ? -1 : 1);
+            C1_ApplyOptions(&s_opt);
+        }
+        else if (items[cur].value && (e & (B_LEFT | B_RIGHT | B_CROSS))) {
             int v = *items[cur].value + ((e & B_LEFT) ? -1 : 1);
             if (v > items[cur].max) v = (e & B_CROSS) ? items[cur].min : items[cur].max;
             if (v < items[cur].min) v = items[cur].min;
@@ -583,6 +721,7 @@ static int options_top(item_t *top, int in_game)
     top[n++] = (item_t){ "Display / Performance", NULL, 0, 0, NULL, ACT_DISPLAY };
     top[n++] = (item_t){ "Audio", NULL, 0, 0, NULL, ACT_AUDIO };
     top[n++] = (item_t){ "Controls", NULL, 0, 0, NULL, ACT_CONTROLS };
+    top[n++] = (item_t){ "QoL changes", NULL, 0, 0, NULL, ACT_QOL, "OPTIONAL MODERN CONVENIENCES\nALL OFF BY DEFAULT" };
     if (in_game) top[n++] = (item_t){ "Save game", NULL, 0, 0, NULL, ACT_SAVE };
     /* the title: LOAD GAME is on the main menu */
     top[n++] = (item_t){ "Back", NULL, 0, 0, NULL, ACT_BACK };
@@ -591,7 +730,7 @@ static int options_top(item_t *top, int in_game)
 
 static int run_options(int in_game, int *first)
 {
-    item_t top[6];
+    item_t top[8];
     int n = options_top(top, in_game), act;
 
     for (;;) {
@@ -601,8 +740,10 @@ static int run_options(int in_game, int *first)
             item_t it[] = {
                 { "Frame rate", &s_opt.fps60, 0, 1, k_fps, 0 },
                 { "Resolution", &s_opt.res, C1_RES_240, C1_RES_720, k_res, 0 },
-                { "Screen", &s_opt.wide, 0, 1, k_aspect, 0 },
-                { "16:9 narrower view", &s_opt.wide_fov, 0, 10, k_overscan, 0 },
+                { "Screen", &s_opt.wide, 0, 1, k_aspect, 0,
+                  "16:9 IS EXPERIMENTAL: HARMLESS GRAPHICAL\nGLITCHES MAY SHOW, MOSTLY AT THE SIDES" },
+                { "16:9 narrower view", &s_opt.wide_fov, 0, 10, k_overscan, 0,
+                  "16:9 ONLY: HOW CLOSE TO 4:3'S VIEW. 7 (DEFAULT)\nHIDES WHAT THE LEVELS NEVER MODELLED" },
                 { "TV overscan", &s_opt.overscan, 0, 10, k_overscan, 0 },
                 { "Smooth textures", &s_opt.filter, 0, 1, k_offon, 0 },
                 { "Show frame rate", &s_opt.show_fps, 0, 1, k_offon, 0 },
@@ -621,12 +762,65 @@ static int run_options(int in_game, int *first)
             run_items("AUDIO", it, 4, first);
         }
         else if (act == ACT_CONTROLS) {
+            for (;;) {
+                item_t it[] = {
+                    { "Rebind buttons", NULL, 0, 0, NULL, ACT_REBIND },
+                    { "Stick settings", NULL, 0, 0, NULL, ACT_STICK },
+                    { "Vibration", &s_opt.vibration, 0, 1, k_offon, 0 },
+                    { "Restore defaults", NULL, 0, 0, NULL, ACT_RESTORE, "THE BUTTONS, THE STICK AND\nTHE VIBRATION AS THEY CAME" },
+                    { "Back", NULL, 0, 0, NULL, ACT_BACK },
+                };
+                int c = run_items("CONTROLS", it, 5, first);
+                if (s_quit || c == ACT_BACK) break;
+                if (c == ACT_REBIND) {
+                    const char *h = "X: PRESS THE NEW BUTTON  LEFT/RIGHT: CHOOSE\nA BUTTON IN USE SWAPS WITH THAT ACTION";
+                    item_t rb[] = {
+                        { "Jump", &s_opt.bind[C1_ACT_JUMP], 1, C1_BTN_COUNT - 1, k_btn, 0, h },
+                        { "Spin", &s_opt.bind[C1_ACT_SPIN], 1, C1_BTN_COUNT - 1, k_btn, 0, h },
+                        { "Spin (second button)", &s_opt.bind[C1_ACT_SPIN2], 0, C1_BTN_COUNT - 1, k_btn, 0, h },
+                        { "Show HUD", &s_opt.bind[C1_ACT_HUD], 1, C1_BTN_COUNT - 1, k_btn, 0, h },
+                        { "Pause", &s_opt.bind[C1_ACT_PAUSE], 1, C1_BTN_COUNT - 1, k_btn, 0, h },
+                        { "Back", NULL, 0, 0, NULL, ACT_BACK },
+                    };
+                    run_items("REBIND BUTTONS", rb, 6, first);
+                }
+                else if (c == ACT_STICK) {
+                    item_t st[] = {
+                        { "Left stick moves Crash", &s_opt.stick, 0, 1, k_offon, 0 },
+                        { "Invert X axis", &s_opt.stick_inv_x, 0, 1, k_offon, 0 },
+                        { "Invert Y axis", &s_opt.stick_inv_y, 0, 1, k_offon, 0 },
+                        { "Deadzone", &s_opt.stick_dz, 0, 10, k_overscan, 0, "HOW FAR THE STICK MOVES BEFORE\nIT COUNTS AT ALL (3 DEFAULT)" },
+                        { "Sensitivity", &s_opt.stick_sens, 1, 10, k_overscan, 0, "HIGHER: A SMALLER PUSH MOVES CRASH\n(5 DEFAULT)" },
+                        { "Back", NULL, 0, 0, NULL, ACT_BACK },
+                    };
+                    run_items("STICK SETTINGS", st, 6, first);
+                }
+                else if (c == ACT_RESTORE) {
+                    controls_defaults();
+                    C1_ApplyOptions(&s_opt);
+                    message("Controls restored", first);
+                }
+            }
+        }
+        else if (act == ACT_QOL) {
             item_t it[] = {
-                { "Left stick moves Crash", &s_opt.stick, 0, 1, k_offon, 0 },
-                { "Jump button", &s_opt.jump_circle, 0, 1, k_jump, 0 },
+                { "Gem can be obtained even if you die", &c1_qol.gem_deaths, 0, 1, k_offon, 0,
+                  "DYING PAST A CHECKPOINT NO LONGER\nLOSES THE LEVEL'S GEM" },
+                { "Boxes remain cleared through checkpoints", &c1_qol.boxes_stay, 0, 1, k_offon, 0,
+                  "BOXES BROKEN BEFORE DYING STAY BROKEN\nAND COUNTED WHEN YOU RESTART" },
+                { "It's About Time style shadow", &c1_qol.shadow_iat, 0, 1, k_offon, 0,
+                  "A MARKED RING AROUND CRASH'S SHADOW\nTO JUDGE THE LANDINGS" },
+                { "Buffer jump", &c1_qol.buffer_jump, 0, 1, k_offon, 0,
+                  "JUMP PRESSED JUST BEFORE LANDING\nJUMPS AS SOON AS CRASH LANDS" },
+                { "Coyote time", &c1_qol.coyote, 0, 1, k_offon, 0,
+                  "JUMP FOR A FEW FRAMES AFTER\nWALKING OFF A LEDGE" },
+                { "Box counter", &c1_qol.box_counter, 0, 1, k_offon, 0,
+                  "BOXES BROKEN / THE LEVEL'S, TOP MIDDLE: AFTER\nA BOX BREAKS AND WITH THE HUD BUTTON" },
                 { "Back", NULL, 0, 0, NULL, ACT_BACK },
             };
-            run_items("CONTROLS", it, 3, first);
+            s_val_x = 410;
+            run_items("QOL CHANGES", it, 7, first);
+            s_val_x = 300;
         }
         else if (act == ACT_SAVE) {
             int slot = run_slots(1, first);
@@ -661,7 +855,7 @@ static void draw_static(int kind, int cur)
     if (kind == PEND_LOAD)
         draw_slots(0, cur, -1);
     else {
-        item_t top[6];
+        item_t top[8];
         int n = options_top(top, 0);
         draw_items("OPTIONS", top, n, cur < n ? cur : 0);
     }

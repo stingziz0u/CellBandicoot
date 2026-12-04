@@ -2179,6 +2179,50 @@ void SwDrawWallMap(uint32_t *wall_bitmap, void *ot, void * P32 *prims_tail) {
   *prims_tail+=sizeof(poly4i);
 }
 
+/* CellBandicoot (Options, QoL: It's About Time style shadow): a dark ring
+   around Crash's shadow, flat on what the shadow lies on, in the table at
+   the shadow's own depth. pos in the objects' units; radii >> 8. */
+void SwShadowRing(vec *pos, int r_out, int r_in, int size, void *ot, void * P32 *prims_tail) {
+  static const int16_t k_cs[17][2] = {
+    {4096,0},{3784,1567},{2896,2896},{1567,3784},{0,4096},{-1567,3784},{-2896,2896},{-3784,1567},
+    {-4096,0},{-3784,-1567},{-2896,-2896},{-1567,-3784},{0,-4096},{1567,-3784},{2896,-2896},{3784,-1567},{4096,0} };
+  vec u, o[17], in[17], zero;
+  rgb8 color;
+  poly4i *prim;
+  int i, ok[17], z_idx, far;
+  int32_t z_sum;
+
+  SwDeferFlush();
+  zero.x = 0; zero.y = 0; zero.z = 0;
+  for (i=0;i<17;i++) {
+    u.x = (pos->x >> 8) + (k_cs[i][0] * r_out >> 12) - (cam_trans.x >> 8);
+    u.y = (pos->y >> 8) + 3 - (cam_trans.y >> 8);
+    u.z = (pos->z >> 8) + (k_cs[i][1] * r_out >> 12) - (cam_trans.z >> 8);
+    ok[i] = SwRotTransPers(&u, &o[i], &zero, &ms_cam_rot, &params.screen, params.screen_proj);
+    u.x = (pos->x >> 8) + (k_cs[i][0] * r_in >> 12) - (cam_trans.x >> 8);
+    u.z = (pos->z >> 8) + (k_cs[i][1] * r_in >> 12) - (cam_trans.z >> 8);
+    ok[i] = ok[i] && SwRotTransPers(&u, &in[i], &zero, &ms_cam_rot, &params.screen, params.screen_proj);
+  }
+  color.r = 120; color.g = 120; color.b = 120;   /* subtracted: a dark ring */
+  far = size + 0x800 - params.screen_proj/2;
+  for (i=0;i<16;i++) {
+    if (!ok[i] || !ok[i+1]) { continue; }
+    prim = (poly4i*)(*prims_tail);
+    prim->verts[0] = o[i];  prim->verts[1] = o[i+1];
+    prim->verts[2] = in[i]; prim->verts[3] = in[i+1];
+    prim->colors[0] = prim->colors[1] = prim->colors[2] = prim->colors[3] = Rgb8ToA32(color);
+    prim->texid = -1;
+    prim->flags = 2;
+    z_sum = prim->verts[0].z + prim->verts[1].z + prim->verts[2].z;
+    z_idx = far - (z_sum/32) - 1;                /* just over the shadow */
+    z_idx = limit(z_idx, 0, 0x7FF);
+    prim->next = ((poly4i * P32 *)ot)[z_idx];
+    prim->type = 3;
+    ((poly4i * P32 *)ot)[z_idx] = prim;
+    *prims_tail += sizeof(poly4i);
+  }
+}
+
 void SwTransformObjectBounds(gool_bound *bounds, int count, void *ot, void * P32 *prims_tail) {
   SwDeferFlush();
   gool_bound *bound;

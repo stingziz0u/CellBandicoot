@@ -197,10 +197,12 @@ static void renderer_frame(void)
     }
 }
 
+static void rumble_frame(void);
+
 int C1_FrameHook(int frame, int frames)
 {
     sysUtilCheckCallback();          /* without pumping the queue the event never arrives */
-    if (s_playing) { PS3_Pad_Frame(); recording_frame(); renderer_frame(); }
+    if (s_playing) { PS3_Pad_Frame(); recording_frame(); renderer_frame(); rumble_frame(); }
     else PS3_Test_Progress(frame, frames);
     return s_exit_requested;
 }
@@ -209,60 +211,89 @@ unsigned long long C1_TimeUs(void) { return sysGetSystemTime(); }
 void C1_SleepUs(unsigned us) { usleep(us); }
 
 /* The DualShock's buttons are the PSX's, bit for bit; the left stick works
- * as the d-pad (the game knows nothing of analog). */
-static int s_opt_stick = 1, s_opt_jump_circle = 0;
+ * as the d-pad (the game knows nothing of analog). Patch 41: the game's
+ * actions on the buttons the Options give them (C1_PadReadGame); the menus
+ * keep the buttons as they are (C1_PadRead). */
+static int s_opt_stick = 1, s_opt_inv_x = 0, s_opt_inv_y = 0, s_opt_thr = 64, s_opt_vibration = 1;
+static int s_bind[C1_ACT_COUNT] = { C1_BTN_CROSS, C1_BTN_SQUARE, C1_BTN_CIRCLE, C1_BTN_TRIANGLE, C1_BTN_START };
+static const u16 k_btn[C1_BTN_COUNT] = { 0, PAD_CROSS, PAD_CIRCLE, PAD_SQUARE, PAD_TRIANGLE,
+                                         PAD_L1, PAD_R1, PAD_L2, PAD_R2, PAD_START };
+/* what the game reads for each action: jump, spin (square), spin (circle), HUD, pause */
+static const u16 k_act[C1_ACT_COUNT] = { PAD_CROSS, PAD_SQUARE, PAD_CIRCLE, PAD_TRIANGLE, PAD_START };
 
 void C1_ApplyOptions(const c1_options *o)
 {
+    int i;
     PS3_Audio_SetVolume(o->music / 10.0f, o->sfx / 10.0f);
     PS3_Rsx_SetDisplay(o->filter, o->wide, o->res);
     PS3_Rsx_SetOverscan(o->overscan);
     PS3_Rsx_SetFrameRate(o->fps60 ? 60 : 30);
     s_opt_stick = o->stick;
-    s_opt_jump_circle = o->jump_circle;
+    s_opt_inv_x = o->stick_inv_x;
+    s_opt_inv_y = o->stick_inv_y;
+    PS3_Pad_SetDeadzone(o->stick_dz * 8);
+    s_opt_thr = 120 - o->stick_sens * 11;          /* 5: 65 of 127, as before */
+    for (i = 0; i < C1_ACT_COUNT; i++)
+        s_bind[i] = o->bind[i] >= 0 && o->bind[i] < C1_BTN_COUNT ? o->bind[i] : 0;
+    s_opt_vibration = o->vibration;
+    if (!s_opt_vibration) C1_Rumble(0, 0, 0);
 }
 
-const char *C1_SaveDir(void) { return PS3_USRDIR "/saves"; }
-
-int C1_LogOn(void) { return ps3_log_enabled(); }
-
-void C1_Log(const char *fmt, ...)
-{
-    char buf[256];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    ps3_log(buf);
-}
-
-/* the saves' date: the clock plus the console's time zone and summer time */
-unsigned long long C1_LocalTime(void)
-{
-    u64 sec = 0, nsec = 0;
-    s32 tz = 0, dst = 0;
-
-    sysGetCurrentTime(&sec, &nsec);
-    sysUtilGetSystemParamInt(SYSUTIL_SYSTEMPARAM_ID_TIMEZONE, &tz);
-    sysUtilGetSystemParamInt(SYSUTIL_SYSTEMPARAM_ID_SUMMERTIME, &dst);
-    return sec + (long long)tz * 60 + (dst ? 3600 : 0);
-}
-
+/* the menus' */
 unsigned C1_PadRead(void)
 {
     unsigned b = PS3_Pad_Buttons();
     int lx = PS3_Pad_LeftX(), ly = PS3_Pad_LeftY();
 
-    if (s_opt_stick) {
-        if (lx < -64) b |= PAD_LEFT;
-        if (lx >  64) b |= PAD_RIGHT;
-        if (ly < -64) b |= PAD_UP;
-        if (ly >  64) b |= PAD_DOWN;
-    }
-    if (s_opt_jump_circle && (b & (PAD_CROSS | PAD_CIRCLE)) != (PAD_CROSS | PAD_CIRCLE)
-        && (b & (PAD_CROSS | PAD_CIRCLE)))
-        b ^= PAD_CROSS | PAD_CIRCLE;                  /* swap them */
+    if (lx < -64) b |= PAD_LEFT;
+    if (lx >  64) b |= PAD_RIGHT;
+    if (ly < -64) b |= PAD_UP;
+    if (ly >  64) b |= PAD_DOWN;
     return b;
+}
+
+/* the game's (SwPadRead): the actions where the Options put them; the
+ * d-pad, select and the shoulders nobody took as they are */
+unsigned C1_PadReadGame(void)
+{
+    unsigned raw = PS3_Pad_Buttons(), b, taken = 0;
+    int i;
+
+    for (i = 0; i < C1_ACT_COUNT; i++) taken |= k_btn[s_bind[i]];
+    b = raw & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT | PAD_SELECT | PAD_L3 | PAD_R3
+               | PAD_L1 | PAD_R1 | PAD_L2 | PAD_R2) & ~taken;
+    for (i = 0; i < C1_ACT_COUNT; i++)
+        if (s_bind[i] && (raw & k_btn[s_bind[i]])) b |= k_act[i];
+    if (s_opt_stick) {
+        int lx = PS3_Pad_LeftX(), ly = PS3_Pad_LeftY();
+        if (s_opt_inv_x) lx = -lx;
+        if (s_opt_inv_y) ly = -ly;
+        if (lx < -s_opt_thr) b |= PAD_LEFT;
+        if (lx >  s_opt_thr) b |= PAD_RIGHT;
+        if (ly < -s_opt_thr) b |= PAD_UP;
+        if (ly >  s_opt_thr) b |= PAD_DOWN;
+    }
+    return b;
+}
+
+/* the motors for a while (C1_FrameHook stops them); the Options' Vibration */
+static unsigned long long s_rumble_until;
+void C1_Rumble(int small_on, int big, int ms)
+{
+    if (!s_opt_vibration || (!small_on && !big) || ms <= 0) {
+        s_rumble_until = 0;
+        PS3_Pad_Rumble(0, 0);
+        return;
+    }
+    s_rumble_until = sysGetSystemTime() + (unsigned long long)ms * 1000ull;
+    PS3_Pad_Rumble(small_on, big);
+}
+static void rumble_frame(void)
+{
+    if (s_rumble_until && sysGetSystemTime() >= s_rumble_until) {
+        s_rumble_until = 0;
+        PS3_Pad_Rumble(0, 0);
+    }
 }
 
 /* ---- the game, on its own stack below 2 GB (it keeps addresses in 32 bits) ---- */

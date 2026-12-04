@@ -103,6 +103,9 @@ void PadUpdate() {
     if (i == 0)
       PadUpdatePbak(pad);
     pad->tapped = (~pad->held_prev & pad->held) & 0xF9FF; /* select bits for buttons not held in previous frame (except L3 & R3) */
+#ifdef CFLAGS_EXTENSIONS
+    { extern void C1_QolPad(void*); if (i == 0 && pad_lock == 0) C1_QolPad(pad); }   /* the QoL jumps */
+#endif
   }
 #ifdef CFLAGS_EXTENSIONS
   PadUpdateHist();

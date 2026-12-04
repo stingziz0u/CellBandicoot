@@ -58,6 +58,7 @@
 gl_context context;
 extern ns_struct ns;
 extern int done, paused, use_cd;
+extern pad pads[2];
 extern rgb8 sky_color, next_sky_color;
 extern gool_handle handles[8];
 extern gool_object *objects;
@@ -816,6 +817,8 @@ void GLUpdate(void)
         { char *e = getenv("DUMP"), *ev = getenv("DUMPEVERY");
           dumping = (e && atoi(e) == frame) || (ev && atoi(ev) > 0 && frame % atoi(ev) == 0);
           if (dumping && ev) printf("D %d\n", frame); }
+        if (getenv("BOXHIST")) { static lid_t bl = (lid_t)-1; extern void C1_QolBoxHist(void);
+          if (ns.ldat && cur_zone && ns.ldat->lid != bl) { bl = ns.ldat->lid; C1_QolBoxHist(); } }
 #endif
         HashPrims(&np, &hp);
     }
@@ -875,6 +878,18 @@ void GLUpdate(void)
     if (getenv("FADELOG") && fade_counter) printf("FADE f %d counter %d step %d\n", frame, fade_counter, fade_step);
 #endif
     if (s_play) C1_MenuUnderlay();                /* a title menu coming or going */
+    /* patch 41 (logs.txt): the title's screens, to find the logo's yellow
+     * seen before its time now and then: each change of screen, fade or
+     * display flags, with the frame's polygon count */
+    if (s_play && C1_LogOn() && ns.ldat && ns.ldat->lid == LID_TITLE) {
+        static int ts = -1, fd = 9999, fl = -1;
+        int fdir = fade_counter > 0 ? 1 : fade_counter < 0 ? -1 : 0;
+        if (title_state != ts || fdir != fd || (int)(cur_display_flags & 0x200000) != fl) {
+            C1_Log("[title] f %d state %d -> %d fade %d (%d) flags %x prims %d hold %d",
+                   frame, ts, (int)title_state, fade_counter, fdir, (unsigned)cur_display_flags, np, s_fade_hold);
+            ts = title_state; fd = fdir; fl = (int)(cur_display_flags & 0x200000);
+        }
+    }
 #ifdef C1_HOSTTEST
     if (getenv("TRANSLOG")) printf("T f %d lid %d fade %d prims %d skip %d flags %x\n", frame, (int)ns.ldat->lid, fade_counter, np, ns.draw_skip_counter, (unsigned)cur_display_flags);
 #endif
@@ -916,6 +931,8 @@ void GLUpdate(void)
         C1P_DrawRect(0, 0, 512, 12, 0, 0, 0);
         C1P_DrawRect(0, 228, 512, 12, 0, 0, 0);
         { const char *n = C1_Notice(); if (n) C1P_DrawText(4, 1, n, 255, 230, 64); }
+        C1_QolFrame((pads[0].held & 0x10) != 0);  /* the QoL options (c1_qol.c): the HUD's button */
+        C1_QolHud();                              /* the box counter */
         DiagFrame();                              /* the fill's diagnostics (logs.txt) */
         C1P_FrameDrawn();
         C1_MenuFrame();                           /* Options, saves (c1_menu.c) */
@@ -963,7 +980,7 @@ uint32_t SwPadRead(int idx)
 {
     uint32_t b = 0;
 
-    if (s_play) return idx == 0 ? C1_PadRead() << 16 : 0;
+    if (s_play) return idx == 0 ? C1_PadReadGame() << 16 : 0;   /* the Options' buttons */
 
     /* pad 1 goes in the high half, as in pc/pad.c (PadUpdate shifts it down) */
 #ifdef C1_HOSTTEST

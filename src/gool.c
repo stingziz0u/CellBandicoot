@@ -136,6 +136,10 @@ gool_handle handles[8];            /* 80060DB8 */
 gool_handle free_objects;          /* 80060DF8 */
 gool_object *cur_obj;              /* 80060E00 */
 uint32_t frames_elapsed;           /* 80060E04 */
+#ifdef CFLAGS_EXTENSIONS
+gool_object *c1_shadow_obj;        /* CellBandicoot: Crash's shadow, the frame it was placed */
+uint32_t c1_shadow_stamp;
+#endif
 gool_bound object_bounds[96];      /* 80060E08 */
 int object_bound_count;            /* 80061888 */
 gool_globals globals;              /* 8006188C */
@@ -719,6 +723,9 @@ gool_object *GoolObjectSpawn(entry *zone, int entity_idx) {
     prev_box_entity = entity; /* set for next call */
   }
   id = entity->id;
+#ifdef CFLAGS_EXTENSIONS
+  { extern void C1_QolBoxSpawned(int); if (entity->type == 0x22) C1_QolBoxSpawned(id); }
+#endif
   spawn = spawns[id];
   if ((spawn & 1) || (spawn & 2)) { /* already spawned? */
     if (entity->type == 0x22)
@@ -1045,6 +1052,10 @@ void GoolUpdateObjects(int flag) {
 
 #ifdef CFLAGS_EXTENSIONS
   hq.crash_updated = 0;
+  { /* CellBandicoot: last frame's bounds, for Crash's shadow (level.c) */
+    extern gool_bound c1_prev_bounds[96]; extern int c1_prev_bound_count;
+    memcpy(c1_prev_bounds, object_bounds, sizeof(gool_bound) * object_bound_count);
+    c1_prev_bound_count = object_bound_count; }
 #endif
   object_bound_count = 0;
   draw_count_ro = draw_count;
@@ -3708,6 +3719,12 @@ static inline void GoolOpReactSolidSurfaces(gool_object *obj, uint32_t instructi
     if (obj == crash || obj->parent == crash)
       ZoneFindNearestObjectNode2(obj, &trans2);
     *((gool_objnode*)&obj->misc_node) = ZoneFindNearestObjectNode(obj, &trans);
+#ifdef CFLAGS_EXTENSIONS
+    if (crash && obj->parent == crash && obj != crash) {
+      c1_shadow_obj = obj;
+      c1_shadow_stamp = frames_elapsed;
+    }
+#endif
     if (G_OPB(instruction) != 0xBE0)
       *v_out1 = trans3;
     *v_out2 = trans;
@@ -3754,6 +3771,9 @@ int GoolSendEvent(gool_object *sender, gool_object *recipient, uint32_t event, i
   if (sender)
     sender->misc_flag = !!recipient;
   if (!recipient) { return SUCCESS; }
+#ifdef CFLAGS_EXTENSIONS
+  if (recipient == crash) { extern void C1_QolCrashEvent(uint32_t); C1_QolCrashEvent(event); }   /* the vibration */
+#endif
   recipient->interrupter = sender;
   res = ERROR_INVALID_STATERETURN; /* set default (for when no ESR) */
   if (recipient->ep) { /* recipient has event service routine? */

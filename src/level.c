@@ -48,6 +48,10 @@ extern uint16_t level_spawns[GOOL_LEVEL_SPAWN_COUNT];
 extern gool_handle handles[8];
 extern gool_bound object_bounds[96];
 extern int object_bound_count;
+#ifdef CFLAGS_EXTENSIONS
+gool_bound c1_prev_bounds[96];     /* CellBandicoot: last frame's object_bounds (gool.c) */
+int c1_prev_bound_count;
+#endif
 extern uint32_t screen_proj;
 
 #ifdef PSX
@@ -523,6 +527,15 @@ void LevelRestart(level_state *state) {
   int i, idx;
   gool_object *collider;
 
+#ifdef CFLAGS_EXTENSIONS
+  /* the QoL options (ps3/source/game/c1_qol.c): the spawns and the box
+     count before this death */
+  extern void C1_QolRestoreSpawns(uint32_t*, const uint32_t*, int);
+  extern int C1_QolRestoreBoxCount(int, int, int);
+  static uint32_t qol_spawns[GOOL_SPAWN_COUNT];
+  int qol_boxes = box_count;
+  memcpy(qol_spawns, spawns, sizeof(qol_spawns));
+#endif
   bonus_round = 0;
   if (state->lid != ns.ldat->lid) { /* saved state for level different from cur? */
     next_lid = -2;
@@ -558,6 +571,9 @@ void LevelRestart(level_state *state) {
     }
     for (i=0;i<(int)(sizeof(spawns)/sizeof(uint32_t));i++)
       spawns[i] &= ~1;
+#ifdef CFLAGS_EXTENSIONS
+    C1_QolRestoreSpawns(spawns, qol_spawns, (int)(sizeof(spawns)/sizeof(uint32_t)));
+#endif
   }
   zone_eid = state->zone;
   zone = (entry*)NSOpen(&zone_eid, 1, 1);
@@ -599,10 +615,15 @@ void LevelRestart(level_state *state) {
   }
   LevelInitMisc(0);
   if (first_spawn) {
+#ifdef CFLAGS_EXTENSIONS
+    box_count = C1_QolRestoreBoxCount(state->_box_count, qol_boxes, checkpoint_id != -1);
+    first_spawn = 0;
+#else
     box_count = state->_box_count;
     first_spawn = 0;
     if (checkpoint_id != -1)
       box_count -= 0x100;
+#endif
   }
 }
 
@@ -1164,6 +1185,25 @@ gool_objnode ZoneFindNearestObjectNode(gool_object *obj, vec *v) {
     v->y = y_max; /* replace with max object y */
     res.obj = found_max; /* put max object in the result */
   }
+#ifdef CFLAGS_EXTENSIONS
+  /* CellBandicoot: Crash's shadow updates before nearly every object has
+     put its bound in the list (0 to 3 of them, measured): it fell
+     through boxes and platforms to the ground. Last frame's whole list
+     puts it on top of them; only the height changes, the result stays. */
+  if (obj && crash && obj->parent == crash && obj != crash) {
+    int top = res.value ? v->y : -999999999;
+    for (i=0;i<c1_prev_bound_count;i++) {
+      bound = &c1_prev_bounds[i];
+      if (bound->obj == crash || !(bound->obj->status_b & 0x20000)) { continue; }
+      if (bound->p1.x <= va.x && va.x <= bound->p2.x
+        && bound->p1.z <= va.z && va.z <= bound->p2.z
+        && bound->p2.y > top && bound->p2.y <= va.y + 2000)
+        top = bound->p2.y;
+    }
+    if (res.value && top > v->y)
+      v->y = top;
+  }
+#endif
   return res; /* return; either obj or node */
 }
 

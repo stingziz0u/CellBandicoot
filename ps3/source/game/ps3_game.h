@@ -56,13 +56,25 @@ typedef struct {
     int wide;                /* 16:9: the view widened, more of the world at the sides */
     int show_fps;
     int stick;               /* the left stick moves Crash too */
-    int jump_circle;         /* jump on circle, spin on cross */
+    int jump_circle;         /* before patch 41: jump on circle (read once into bind[]) */
     int fps60;               /* 60 fps (the extensions' fps_mode 1) */
     int res;                 /* drawn at 0: 240, 1: 480, 2: 720 lines, scaled to the screen */
     int overscan;            /* TV overscan: the picture smaller by 0..10 % */
     int wide_fov;            /* 16:9: 0 the widest view .. 10 as wide as 4:3's */
     int psx_renderer;        /* 0: GPU (the RSX transforms), 1: PSX (the CPU, as the PSX) */
+    /* patch 41's Controls: the buttons (C1_BTN_*) of the game's jump, spin
+       (two), HUD and pause; the stick; the vibration */
+    int bind[5];
+    int stick_inv_x, stick_inv_y;
+    int stick_dz;            /* 0..10: the stick's dead zone, 3 = 24 of 128 */
+    int stick_sens;          /* 1..10: how far it is pushed to move, 5 = half */
+    int vibration;
 } c1_options;
+/* the bindable buttons, the Options' order (0: none) */
+enum { C1_BTN_NONE, C1_BTN_CROSS, C1_BTN_CIRCLE, C1_BTN_SQUARE, C1_BTN_TRIANGLE,
+       C1_BTN_L1, C1_BTN_R1, C1_BTN_L2, C1_BTN_R2, C1_BTN_START, C1_BTN_COUNT };
+/* the game's actions, in bind[] */
+enum { C1_ACT_JUMP, C1_ACT_SPIN, C1_ACT_SPIN2, C1_ACT_HUD, C1_ACT_PAUSE, C1_ACT_COUNT };
 #define C1_RES_240 0
 #define C1_RES_480 1
 #define C1_RES_720 2
@@ -84,6 +96,27 @@ const char *C1_SaveDir(void);                /* USRDIR/saves */
 unsigned long long C1_LocalTime(void);       /* seconds since 1970, local time */
 void C1_Log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* logs.txt */
 int  C1_LogOn(void);                         /* logs.txt is there */
+
+/* the Options' QoL changes (c1_qol.c; c1_menu.c sets them) */
+typedef struct {
+    int gem_deaths;          /* the gem even after dying past a checkpoint */
+    int boxes_stay;          /* boxes broken stay broken through checkpoints */
+    int shadow_iat;          /* It's About Time style shadow ring */
+    int buffer_jump;
+    int coyote;
+    int box_counter;
+} c1_qol_t;
+extern c1_qol_t c1_qol;
+/* box subtypes the level's total leaves out (c1_qol.c) */
+/* iron, iron arrow, bonus-round and 19: not in the gem total (checked
+   against every level's published box count) */
+#define C1_BOX_UNCOUNTED(s) ((s) == 5 || (s) == 7 || (s) == 15 || (s) == 19)
+int  C1_QolBoxTotal(void);
+void C1_QolFrame(int hud);                   /* each play frame (c1_glue.c) */
+void C1_QolHud(void);                        /* the box counter, in the overlay */
+/* the pad's motors for ms milliseconds (main.c; the Options' Vibration) */
+void C1_Rumble(int small_on, int big, int ms);
+void C1P_DrawTextScaled(float x, float y, const char *str, float px, float py, int r, int g, int b);
 
 /* the audio recording (USRDIR/audiodump.txt, R3): each effect's key on goes
  * in the recording's .txt (ps3_audio.c); not with C1_AudioLock held */
@@ -125,6 +158,7 @@ void C1_SleepUs(unsigned us);
 /* The pad of player 1 as the PSX reads it (pc/pad.h bits: 0x40 cross,
  * 0x800 start, 0x1000 up...); the left stick works as the d-pad. */
 unsigned C1_PadRead(void);
+unsigned C1_PadReadGame(void);               /* the game's: the Options' buttons (main.c) */
 /* the lock between the game thread and the audio thread */
 void C1_AudioLock(void);
 void C1_AudioUnlock(void);

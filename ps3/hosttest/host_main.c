@@ -38,7 +38,9 @@ unsigned long long C1_HostWallUs(void)   /* FRAMETIME (c1_glue.c) */
     return (unsigned long long)ts.tv_sec * 1000000ull + (unsigned long long)ts.tv_nsec / 1000;
 }
 void C1_SleepUs(unsigned us) { (void)us; }
+void C1_Rumble(int small_on, int big, int ms) { (void)small_on; (void)big; (void)ms; }
 unsigned C1_PadRead(void) { return 0; }
+unsigned C1_PadReadGame(void) { return 0; }
 void C1_AudioNote(int voice, unsigned pitch, int len, int loop) { (void)voice; (void)pitch; (void)len; (void)loop; }
 const char *C1_Notice(void) { return NULL; }
 void C1_AudioLock(void) { }
