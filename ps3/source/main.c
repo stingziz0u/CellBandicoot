@@ -154,11 +154,14 @@ static void renderer_frame(void)
         notice("Diag: frame written to the log", 120);
         return;
     }
-    if (select_held() && PS3_Pad_Pressed(PAD_L2)) {
-        extern int c1_fill_inband;
-        c1_fill_inband = !c1_fill_inband;
-        notice(c1_fill_inband ? "Fill inside the 4:3: on" : "Fill inside the 4:3: off", 120);
-        ps3_logf("[diag] fill inside the 4:3: %s", c1_fill_inband ? "on" : "off");
+    if (select_held() && PS3_Pad_Pressed(PAD_L2)) {   /* the zone's fill: the lists' margin, or all */
+        extern int c1_fill_lists;
+        char t[64];
+        c1_fill_lists = c1_fill_lists == 8 ? 16 : c1_fill_lists == 16 ? 4 : c1_fill_lists == 4 ? 0 : 8;
+        if (c1_fill_lists) snprintf(t, sizeof(t), "Fill: the lists of %d points each way", c1_fill_lists);
+        else snprintf(t, sizeof(t), "Fill: all the zone's geometry (patch 36)");
+        notice(t, 150);
+        ps3_logf("[diag] %s", t);
         return;
     }
     if (select_held() && PS3_Pad_Pressed(PAD_CIRCLE)) {

@@ -1422,6 +1422,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   return 1;
 }
 
+static void MarginBuild(poly_id_list *cur);
 static void SwFillWorlds(poly_id_list*, void*, int32_t, int, void * P32 *,
   sw_transform_struct*, sw_shader_t, sw_shader_t, int, int*);
 static void SwDark2Shader(vert_id, vec*, rgb8*, sw_transform_struct*);
@@ -1659,6 +1660,7 @@ static void SwTransformAndShadeWorlds(
   if (!fill) { return; }
   t0 = C1_TimeUs();
   FillMap(min_z_idx);
+  MarginBuild(poly_id_list);
   SwFillWorlds(poly_id_list, ot, far, anim_counter, prims_tail, params,
     pre_shader, post_shader, min_z_idx, wm);
   c1_fill_us += C1_TimeUs() - t0;
@@ -1684,6 +1686,76 @@ static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx, 
   if (hard) { c1_diag.drop_cull++; return 1; }
   if ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|(c1_fill_inband ? 0 : C1V_OC_IN))) { c1_diag.drop_view++; return 1; }
   return 0;
+}
+
+/* The fill's margin (patch 37): the zone's polygons the game's own lists
+   show from the camera's path points around this one (c1_fill_lists each
+   way; the list of a point is the one before it and its delta, as
+   LevelUpdate builds them): what the original shows of the level as the
+   camera moves, its geometry, not all of the zone's (the walls and leaves
+   left out for this point, the insides). Rebuilt when the point changes. */
+#include "slst.h"
+extern zone_path *cur_path;
+extern int32_t cur_progress;
+int c1_fill_lists = 8;               /* path points each way; 0: all the zone's polygons (Select+L2) */
+#define MG_MAX 8192
+static struct { poly_id_list h; poly_id ids[MG_MAX]; } mg_a, mg_b;
+static poly_id mg_union[MG_MAX];
+static int mg_n, mg_pt = -1, mg_set = -1;
+static uint16_t mg_mark[8][4096], mg_gen;
+static entry *mg_zone;
+static zone_path *mg_path;
+
+static void MarginAdd(poly_id_list *l, int count) {
+  int i;
+  for (i=0;i<(int)l->len;i++) {
+    poly_id p = l->ids[i];
+    if (mg_mark[p.world_idx][p.poly_idx] == mg_gen) { continue; }
+    mg_mark[p.world_idx][p.poly_idx] = mg_gen;
+    if (count && mg_n < MG_MAX) { mg_union[mg_n++] = p; }
+  }
+}
+
+static int MarginCopy(poly_id_list *cur) {
+  if (cur->len > MG_MAX) { return 0; }
+  mg_a.h.len = cur->len; mg_a.h.type = cur->type;
+  memcpy(mg_a.ids, cur->ids, cur->len*sizeof(poly_id));
+  return 1;
+}
+
+static void MarginBuild(poly_id_list *cur) {
+  zone_path *path = cur_path;
+  entry *slst;
+  poly_id_list *src, *dst, *t;
+  int pt, k, idx, n = c1_fill_lists;
+
+  if (!path || !cur_zone || n <= 0) { mg_n = 0; mg_pt = -1; return; }
+  pt = cur_progress >> 8;
+  if (cur_zone == mg_zone && path == mg_path && pt == mg_pt && n == mg_set) { return; }
+  slst = SwResident(&path->slst);
+  if (!slst) { return; }                       /* not in memory: the last one */
+  mg_zone = cur_zone; mg_path = path; mg_pt = pt; mg_set = n; mg_n = 0;
+  if (++mg_gen == 0) { memset(mg_mark, 0, sizeof(mg_mark)); mg_gen = 1; }
+  MarginAdd(cur, 0);                           /* this point's: not the margin's */
+  if (pt < 0 || pt >= (int)path->length) { return; }
+  /* ahead: items[idx+1] takes the list of idx to idx+1 */
+  if (!MarginCopy(cur)) { return; }
+  src = &mg_a.h; dst = &mg_b.h;
+  for (k=1,idx=pt;k<=n && idx+1<=(int)path->length-1;k++,idx++) {
+    t = SlstUpdate((slst_item*)slst->items[idx+1], src, dst, 1);
+    if (t->len > MG_MAX) { break; }
+    MarginAdd(t, 1);
+    dst = src; src = t;
+  }
+  /* behind: items[idx] takes it back to idx-1 */
+  if (!MarginCopy(cur)) { return; }
+  src = &mg_a.h; dst = &mg_b.h;
+  for (k=1,idx=pt;k<=n && idx-1>=0;k++,idx--) {
+    t = SlstUpdate((slst_item*)slst->items[idx], src, dst, 0);
+    if (t->len > MG_MAX) { break; }
+    MarginAdd(t, 1);
+    dst = src; src = t;
+  }
 }
 
 /* the fill: the zone's worlds (the polygons not in its list), then its
@@ -1714,6 +1786,20 @@ static void SwFillWorlds(
   if (++fill_gen == 0) { memset(fill_mark, 0, sizeof(fill_mark)); fill_gen = 1; }
   for (i=0;i<poly_id_list->len;i++)
     fill_mark[poly_ids[i].world_idx][poly_ids[i].poly_idx] = fill_gen;
+  if (c1_fill_lists > 0) {             /* the lists' margin (MarginBuild) */
+    c1_diag.margin = mg_n;
+    for (i=0;i<mg_n;i++) {
+      world_idx = mg_union[i].world_idx; poly_idx = mg_union[i].poly_idx;
+      if (world_idx >= (int)zh->world_count || !(wh = params->worlds[world_idx].header)) { continue; }
+      if (poly_idx >= (int)wh->poly_count || fill_mark[world_idx][poly_idx] == fill_gen) { continue; }
+      gm = SwWorldXform(wm, params, world_idx, post_shader);
+      if (FillDrops(&params->worlds[world_idx], wv_zone[world_idx], poly_idx, gm >= 0 && c1_relax_cull)) { continue; }
+      drawn += SwWorldPoly(params, world_idx, poly_idx, ot, far, anim_counter,
+        prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm, wv_zone[world_idx]);
+      if (drawn >= FILL_MAX_DRAWN) { c1_diag.max_hit = 1; return; }
+    }
+  }
+  else
   for (world_idx=0;world_idx<(int)zh->world_count && world_idx<8;world_idx++) {
     wh = params->worlds[world_idx].header;
     if (!wh) { continue; }

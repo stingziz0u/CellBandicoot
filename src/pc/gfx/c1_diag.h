@@ -36,6 +36,7 @@ typedef struct {
   int list_cull;                /* the list's polygons the PSX culls (not drawn) */
   int relaxed[4];               /* by origin: drawn though the PSX culls them (the GPU's) */
   int crash_z;                  /* Crash's depth (the front walls' limit), 0 none */
+  int margin;                   /* the lists' margin: polygons of the points around */
   int max_hit;                  /* FILL_MAX_DRAWN reached */
   int nb_n;
   c1_diag_nb_t nb[C1_DIAG_NB];
