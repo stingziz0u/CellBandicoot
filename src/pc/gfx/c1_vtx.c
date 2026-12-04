@@ -40,8 +40,18 @@ static inline int32_t floor_div(int32_t c, int32_t z)   /* z >= 1 */
   if (f > 2147483520.0f) { f = 2147483520.0f; }
   if (f < -2147483648.0f) { f = -2147483648.0f; }
   q = (int32_t)f;
-  while ((int64_t)q * z > c) { q--; }
-  while (((int64_t)q + 1) * z <= c) { q++; }
+  /* the estimate is within a few units; past 64 steps (it never should be)
+     the exact division, slow on the SPU but bounded */
+  {
+    int k = 0;
+    while ((int64_t)q * z > c && k < 64) { q--; k++; }
+    while (((int64_t)q + 1) * z <= c && k < 64) { q++; k++; }
+    if (k >= 64) {
+      int64_t qq = (int64_t)c / z;
+      if ((int64_t)c % z != 0 && c < 0) { qq--; }
+      q = (int32_t)qq;
+    }
+  }
 #else
   q = c / z;
   if ((c % z) != 0 && c < 0) { q--; }
@@ -63,8 +73,16 @@ static inline int rtp(const c1_vjob_t *j, int32_t x, int32_t y, int32_t z,
     return 0;
   if (rz == 0) { rz = 1; }
   if (j->proj <= 0xFFFF) {
-    *sx = j->ox + floor_div(rx*(int32_t)j->proj, rz);
-    *sy = j->oy + floor_div(ry*(int32_t)j->proj, rz);
+    int32_t cx = rx*(int32_t)j->proj, cy = ry*(int32_t)j->proj;
+    /* a quotient of 65536 or more is off the screen (culled below, the same
+       0 either way): not worked out. On the SPU its estimate could be far
+       off for such quotients (a vertex just in front of the camera): the
+       correction loops ran for seconds ("no answer in 100 ms") */
+    if ((int64_t)cx >= (int64_t)rz * 0x10000 || (int64_t)cx < -(int64_t)rz * 0x10000
+     || (int64_t)cy >= (int64_t)rz * 0x10000 || (int64_t)cy < -(int64_t)rz * 0x10000)
+      return 0;
+    *sx = j->ox + floor_div(cx, rz);
+    *sy = j->oy + floor_div(cy, rz);
   }
   else {                      /* (never: the game's projection is small) */
     *sx = ((int64_t)(j->ox<<16)+(((int64_t)rx*(j->proj<<16))/rz))>>16;

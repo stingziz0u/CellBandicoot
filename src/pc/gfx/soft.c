@@ -1240,6 +1240,16 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
     if (xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
       && ymin > -120+FILL_EDGE && ymax < 120-FILL_EDGE)
       return 0;
+    /* facing away (or edge-on): the PSX's lists hold the polygons that face
+       the camera (99.5% of theirs wind this way, hosttest); the rest of a
+       world, drawn among the list's by depth (FillMap), are the backs and
+       insides of its walls and leaves: big wrong polygons in front of the
+       camera, dark leaves */
+    {
+      int64_t cr = (int64_t)(r_verts[1].x-r_verts[0].x)*(r_verts[2].y-r_verts[0].y)
+                 - (int64_t)(r_verts[1].y-r_verts[0].y)*(r_verts[2].x-r_verts[0].x);
+      if (cr <= 0) { return 0; }
+    }
   }
   info_idx = poly->tinf_idx;
   tpag = tpags[poly->tpag_idx];

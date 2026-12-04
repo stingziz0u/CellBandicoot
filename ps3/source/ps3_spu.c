@@ -135,6 +135,7 @@ int PS3_Spu_Submit(c1_vslot_t *s)
     j->ea_done = (u32)(uintptr_t)C1V_DONE(s);
     __asm__ volatile ("sync" ::: "memory");
     w = s_rr++ % WORKERS;
+    s->raw[252] = (u8)w;                          /* (the log of a job not answered) */
     if (sysSpuThreadWriteMb(s_thr[w], (u32)(uintptr_t)s) != 0) return 0;
     s_jobs++;
     return 1;
@@ -167,8 +168,19 @@ void PS3_Spu_Wait(c1_vslot_t *s)
     u32 bytes = j->n * (j->kind == C1V_WORLD ? sizeof(c1_wv_t) : sizeof(c1_ov_t));
 
     if (!wait_done(s, j->seq)) {
-        ps3_logf("[spu] job %u (kind %u, %u vertices): no answer in 100 ms", (unsigned)j->seq,
-                 (unsigned)j->kind, (unsigned)j->n);
+        {
+            u32 tk = ((volatile u32 *)s->raw)[61];       /* raw[244]: the SPU took it */
+            int i;
+            ps3_logf("[spu] job %u (kind %u, %u vertices, in 0x%08x out 0x%08x, worker %u): no answer in 100 ms; %s",
+                     (unsigned)j->seq, (unsigned)j->kind, (unsigned)j->n, (unsigned)j->ea_in,
+                     (unsigned)j->ea_out, (unsigned)(s->raw[252]),
+                     tk == j->seq ? "an SPU took it and did not finish" : "no SPU took it");
+            for (i = 0; i < THREADS; i++) {
+                s32 st = 0;
+                s32 r = sysSpuThreadGetExitStatus(s_thr[i], &st);
+                ps3_logf("[spu] thread %d: %s (status %d)", i, r == 0 ? "exited" : "running or stopped", (int)st);
+            }
+        }
         off("an SPU did not answer");
         C1V_Run(j, in, nx, out);
         return;
