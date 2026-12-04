@@ -358,20 +358,27 @@ static void ot_draw(void *arg)
        each opaque 3D polygon writing its depth (always passing: the order
        stays the PSX's), the HUD's at the nearest; then the fill (the sides'
        polygons the 4:3 list leaves out) tested against it: shown only where
-       nothing nearer is. Before, the fill had a slot in the PSX's order,
-       which lags behind the depths: it covered nearer walls or went behind
-       farther ones (pop-in at the sides). */
-    for (pass = 0; pass < (j->depth ? 2 : 1); pass++)
+       nothing nearer is; inside the 4:3 view only where the list drew
+       nothing opaque (PS3_Rsx_FillBand: there the list leaves out on
+       purpose what stands between the camera and Crash). Before, the fill
+       had a slot in the PSX's order, which lags behind the depths: it
+       covered nearer walls or went behind farther ones (pop-in at the
+       sides). */
+    for (pass = 0; pass < (j->depth ? 2 : 1); pass++) {
+    if (pass) {                    /* the fill: in the 4:3 view only over the sky */
+        flush();
+        PS3_Rsx_FillBand(j->zoom);
+    }
     for (k = 0; k < j->n; k++) {
         prim_struct *prim = (prim_struct *)(uintptr_t)list[k];
         int pf = prim->type == 1 ? ((poly3i *)prim)->flags : prim->type >= 2 ? ((poly4i *)prim)->flags : 0;
         /* the fill's sky stays in the PSX's order (behind, soft.c) */
         int late = (pf & PRIM_FLAG_FILL) && !(pf & PRIM_FLAG_SKY);
-        if (j->depth && late != (pass == 1)) continue;
+        if (j->depth && late != (pass >= 1)) continue;
         s_z = zoom_of(prim);
         if (j->depth) {
             int opaque = (pf & 3) == 3, flat = s_kept || (pf & PRIM_FLAG_SCREEN);
-            if (pass == 1) s_dmode_next = opaque ? C1_DEPTH_TEST : C1_DEPTH_TEST_NOWRITE;
+            if (pass) s_dmode_next = opaque ? C1_DEPTH_TEST : C1_DEPTH_TEST_NOWRITE;
             else if (flat) s_dmode_next = opaque ? C1_DEPTH_WRITE_NEAR : C1_DEPTH_OFF;   /* the HUD: depth 0 */
             else if (!opaque || (pf & (PRIM_FLAG_SKY | PRIM_FLAG_BACKDROP | PRIM_FLAG_HIGHLIGHT)))
                 s_dmode_next = C1_DEPTH_OFF;   /* as c1's gl.c: no depth written */
@@ -402,6 +409,7 @@ static void ot_draw(void *arg)
             else
                 for (i = 0; i < 6; i++) vert(&p->verts[quad[i]], &p->colors[quad[i]], &uv[quad[i]]);
         }
+    }
     }
     flush();
     if (j->depth) PS3_Rsx_Depth(C1_DEPTH_OFF);

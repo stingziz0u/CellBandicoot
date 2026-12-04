@@ -1145,6 +1145,7 @@ static void FillMap(int slots) {
 }
 static int fill_nb_n;
 #define FILL_EDGE 24                 /* frame pixels: the band at the 4:3 edges */
+int c1_fill_inband = 1;              /* the polygons inside the 4:3 view too */
 #define FILL_MAX_DRAWN 8000
 static uint16_t fill_mark[8][4096];
 static uint16_t fill_gen = 0;
@@ -1167,6 +1168,8 @@ static entry *SwResident(void *ref_p) {
    gm: the world's GPU transform (SwGpuXform), or -1: the PSX's way.
    wv: the world's vertices worked out (SwWorldJobs), or 0.
    returns 1 if it went into the table. */
+static void SwFogShader(vert_id, vec*, rgb8*, sw_transform_struct*);
+static void SwDarkShader(vert_id, vec*, rgb8*, sw_transform_struct*);
 static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   void *ot, int32_t far, int anim_counter, void * P32 *prims_tail,
   sw_shader_t pre_shader, sw_shader_t post_shader, int *min_z_idx,
@@ -1244,7 +1247,9 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
     }
     if (xmax < -c1_view_half_w || xmin > c1_view_half_w || ymax < -c1_view_half_h || ymin > c1_view_half_h)
       return 0;
-    if (xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
+    /* inside the 4:3 view: kept since patch 33, shown only where the list
+       drew nothing opaque (the RSX's stencil, ps3_rsx.c): the holes */
+    if (!c1_fill_inband && xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
       && ymin > -120+FILL_EDGE && ymax < 120-FILL_EDGE)
       return 0;
     /* facing away (or edge-on): the PSX's lists hold the polygons that face
@@ -1312,9 +1317,15 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
     if (world->header->is_backdrop)
       z_idx = slots > 0 ? (z_idx * slots) / 0x800 : 0;
     else {
-      /* farther than all the list's world (past the level's draw distance:
-         fogged solid, it covered the sky; patch 30's video 23): left out */
-      if (z_true < fill_tfar - 8) { return 0; }
+      /* fogged solid (all its corners past the fog's end: patch 30's video
+         23, it covered the sky): left out. Not by the list's farthest
+         polygon any more (patch 31): it cut the far ground at the sides
+         (holes behind Crash, patch 32's video 24) */
+      if (post_shader == SwFogShader || post_shader == SwDarkShader) {
+        int32_t fend = (int32_t)(world->tag & 0xFFFF)
+                     + (0x1000 >> (((world->tag >> 16) & 0xFFFF) & 31));
+        if (r_verts[0].z >= fend && r_verts[1].z >= fend && r_verts[2].z >= fend) { return 0; }
+      }
       z_idx = fill_fmap[z_idx];
     }
   }

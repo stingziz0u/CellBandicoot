@@ -429,6 +429,7 @@ static void rx_BeginFrame(void)
     rsxSetDepthTestEnable(ctx, GCM_FALSE);
     rsxSetDepthWriteEnable(ctx, GCM_FALSE);
     rsxSetZMinMaxControl(ctx, GCM_TRUE, GCM_FALSE, GCM_FALSE);   /* the default */
+    rsxSetStencilTestEnable(ctx, GCM_FALSE);
     rsxSetCullFaceEnable(ctx, GCM_FALSE);
     rsxSetAlphaTestEnable(ctx, GCM_FALSE);
     rsxSetShadeModel(ctx, GCM_SHADE_MODEL_SMOOTH);
@@ -468,6 +469,7 @@ void PS3_Rsx_Depth(int mode)
         rsxSetDepthTestEnable(ctx, GCM_FALSE);
         rsxSetDepthWriteEnable(ctx, GCM_FALSE);
         rsxSetAlphaTestEnable(ctx, GCM_FALSE);
+        rsxSetStencilTestEnable(ctx, GCM_FALSE);
     }
     else {
         rsxSetDepthTestEnable(ctx, GCM_TRUE);
@@ -475,8 +477,53 @@ void PS3_Rsx_Depth(int mode)
         rsxSetDepthWriteEnable(ctx, mode == C1_DEPTH_TEST_NOWRITE ? GCM_FALSE : GCM_TRUE);
         rsxSetAlphaFunc(ctx, GCM_GREATER, 0);
         rsxSetAlphaTestEnable(ctx, GCM_TRUE);
+        /* the list's opaque polygons mark the stencil; the fill shows
+           where there is no mark (PS3_Rsx_FillBand) */
+        rsxSetStencilTestEnable(ctx, GCM_TRUE);
+        rsxSetTwoSidedStencilTestEnable(ctx, GCM_FALSE);
+        rsxSetStencilMask(ctx, 0xff);
+        if (mode == C1_DEPTH_WRITE || mode == C1_DEPTH_WRITE_NEAR) {
+            rsxSetStencilFunc(ctx, GCM_ALWAYS, 1, 0xff);
+            rsxSetStencilOp(ctx, GCM_KEEP, GCM_KEEP, GCM_REPLACE);
+        }
+        else {
+            rsxSetStencilFunc(ctx, GCM_EQUAL, 0, 0xff);
+            rsxSetStencilOp(ctx, GCM_KEEP, GCM_KEEP, GCM_KEEP);
+        }
     }
     s_depth = mode;
+}
+
+/* The fill inside the PSX's own 4:3 picture only where the list drew
+ * nothing opaque (the sky, holes): there the list leaves out on purpose what
+ * would stand between the camera and Crash (leaves, walls); drawn by depth
+ * they showed in front, flickering as the list changed (patch 32's video
+ * 24). The list's opaque polygons marked the stencil (PS3_Rsx_Depth); here
+ * the marks at the sides are cleared: there the depth alone decides. */
+void PS3_Rsx_FillBand(float zoom)
+{
+    gcmContextData *ctx = PS3_Video_Context();
+    u32 vx = s_off ? 0 : s_vx, vw = s_off ? s_rw : s_vw;
+    u32 sw = s_off ? s_rw : PS3_Video_Width(), sh = s_off ? s_rh : PS3_Video_Height();
+    float half = 256.0f * zoom * s_xscale;           /* clip space */
+    int a, b;
+
+    if (!s_ready || !ctx) return;
+    if (!s_in_frame) rx_BeginFrame();
+    if (half >= 1.0f) return;                        /* the 4:3 view is all */
+    a = (int)((1.0f - half) * 0.5f * (float)vw);     /* the left side's end */
+    b = (int)((1.0f + half) * 0.5f * (float)vw + 0.999f);   /* the right side's start */
+    rsxSetStencilMask(ctx, 0xff);
+    rsxSetClearDepthStencil(ctx, 0xffffff00u);
+    if (a > 0) {
+        rsxSetScissor(ctx, 0, 0, vx + a, sh);
+        rsxClearSurface(ctx, GCM_CLEAR_S);
+    }
+    if (b < (int)vw) {
+        rsxSetScissor(ctx, vx + b, 0, sw - (vx + b), sh);
+        rsxClearSurface(ctx, GCM_CLEAR_S);
+    }
+    rsxSetScissor(ctx, 0, 0, sw, sh);
 }
 
 static void rx_EndFrame(void)

@@ -494,6 +494,11 @@ static void FrameRate(void)
             c1_fill_depth = wide && (lvl || map) ? 2 : 1;
 #endif
             if (c1_fill_mode >= 2) c1_fill_depth = c1_fill_mode - 2;
+#ifdef C1_HOSTTEST
+            { extern int c1_fill_inband; static int ib = -1;
+              if (ib < 0) ib = getenv("FILLINBAND") ? atoi(getenv("FILLINBAND")) : 1;
+              c1_fill_inband = ib; }
+#endif
         }
         c1_view_half_w = (int)((wide ? 342 : 256) / z) + 1;
         c1_view_half_h = (int)(120 / z) + 1;
