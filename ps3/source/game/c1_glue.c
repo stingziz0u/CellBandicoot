@@ -544,10 +544,10 @@ static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsig
     /* a frame that missed its time (a dip): what it was made of */
     if (period > (ext_config.fps_mode ? 20000ull : 37000ull) && s_perf.slow < 8) {
         s_perf.slow++;
-        C1_Log("[perf] slow frame %.1f ms: game %.2f (worlds %.2f, fill %.2f, objects %.2f, waiting SPUs %.2f + %.2f), draw %.2f (waiting render thread %.2f), flip %.2f; render thread %.2f, RSX %.2f",
+        C1_Log("[perf] slow frame %.1f ms: game %.2f (worlds %.2f, fill %.2f, objects %.2f, waiting SPUs %.2f + %.2f), draw %.2f (waiting render thread %.2f), flip %.2f; render thread %.2f",
                period / 1000.0, fr.game / 1000.0, fr.list / 1000.0, fr.fill / 1000.0, fr.obj / 1000.0,
                fr.ww / 1000.0, fr.ow / 1000.0, fr.draw / 1000.0, fr.gw / 1000.0, fr.flip / 1000.0,
-               fr.rt / 1000.0, fr.gpu / 1000.0);
+               fr.rt / 1000.0);
     }
     s_perf.out = t_out;
     if (++s_perf.n == 600) {
@@ -560,11 +560,11 @@ static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsig
                s_perf.sum.draw * k, s_perf.max.draw / 1000.0, s_perf.sum.flip * k, s_perf.max.flip / 1000.0,
                s_perf.sum.pace * k);
         /* the second PPU thread's work (without waiting for the screen), the
-         * RSX's (its clock), the game waiting for them; the SPUs' jobs and
+         * game waiting for them; the SPUs' jobs and
          * the game waiting for them (worlds, objects) */
-        C1_Log("[perf] render thread %s: work %.2f (%.2f), waiting for the screen %.2f; RSX %.2f (%.2f); game waiting for it %.2f (%.2f); SPUs %s: jobs worlds %.1f + %.1f on the PPU, objects %.1f + %.1f on the PPU, waiting %.2f (%.2f) + %.2f (%.2f); %d slow frames",
+        C1_Log("[perf] render thread %s: work %.2f (%.2f), waiting for the screen %.2f; game waiting for it %.2f (%.2f); SPUs %s: jobs worlds %.1f + %.1f on the PPU, objects %.1f + %.1f on the PPU, waiting %.2f (%.2f) + %.2f (%.2f); %d slow frames",
                PS3_Rsx_ThreadOn() ? "on" : "off", s_perf.sum.rt * k, s_perf.max.rt / 1000.0, s_perf.sum.fw * k,
-               s_perf.sum.gpu * k, s_perf.max.gpu / 1000.0, s_perf.sum.gw * k, s_perf.max.gw / 1000.0,
+               s_perf.sum.gw * k, s_perf.max.gw / 1000.0,
                PS3_Spu_Enabled() ? "on" : "off",
                (double)s_perf.wj_spu / n, (double)s_perf.wj_ppu / n, (double)s_perf.oj_spu / n, (double)s_perf.oj_ppu / n,
                s_perf.sum.ww * k, s_perf.max.ww / 1000.0, s_perf.sum.ow * k, s_perf.max.ow / 1000.0, s_perf.slow);
