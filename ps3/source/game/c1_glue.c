@@ -497,6 +497,13 @@ static void FrameRate(void)
 #endif
             if (c1_fill_mode >= 2) c1_fill_depth = c1_fill_mode - 2;
 #ifdef C1_HOSTTEST
+            { static int fm = -1; if (fm < 0) fm = getenv("FILLMODE") ? atoi(getenv("FILLMODE")) : 0;
+              if (fm) c1_fill_mode = fm; }
+#endif
+            { extern int c1_fill_all;            /* the test: every zone reachable in memory */
+              c1_fill_all = c1_fill_mode == 5;
+              if (c1_fill_all) c1_fill_depth = 31; }
+#ifdef C1_HOSTTEST
             { extern int c1_fill_inband; static int ib = -1;
               if (ib < 0) ib = getenv("FILLINBAND") ? atoi(getenv("FILLINBAND")) : 0;
               c1_fill_inband = ib; }
@@ -549,9 +556,9 @@ static void DiagFrame(void)
             if (o >= sizeof(nbs)) break;
         }
         eid_name(d->zone, zn, sizeof(zn));
-        C1_Log("[zone] %s (lid %02x): %d worlds, %d neighbours (%d in memory):%s; fill %s, %d of their worlds",
+        C1_Log("[zone] %s (lid %02x): %d worlds, %d neighbours (%d in memory):%s; fill %s, %d of their worlds; %d zones reached in memory, %d links to zones not in memory",
                zn, ns.ldat ? (int)ns.ldat->lid : -1, d->zone_worlds, d->zone_nbs, d->zone_nbs_in, nbs,
-               d->on ? "on" : "off", d->nb_n);
+               d->on ? "on" : "off", d->nb_n, d->zones_in, d->zones_out);
         last_zone = d->zone;
     }
     if (d->on) {
@@ -586,6 +593,8 @@ static void DiagFrame(void)
                (int)cam_trans.x, (int)cam_trans.y, (int)cam_trans.z, (int)cam_rot.x, (int)cam_rot.y, (int)cam_rot.z,
                c1_gpu ? "GPU" : "PSX", c1_ot_zoom, d->on ? "on" : "off",
                c1_diag_nodepth ? "off" : "on", c1_fill_inband ? "on" : "off");
+        C1_Log("[dump] %d zones reached in memory (%d links to zones not in memory), %d worlds of theirs; fill test (everything) %s",
+               d->zones_in, d->zones_out, d->nb_n, c1_fill_mode == 5 ? "on" : "off");
         C1_Log("[dump] list %d (drawn %d, near %d, PSX-culled %d, drawn anyway %d); fill zone %d (near %d), neighbours %d (near %d), theirs %d (near %d)%s",
                d->list, d->drawn[0], d->nears[0], d->list_cull, d->relaxed[0], d->drawn[1], d->nears[1],
                d->drawn[2], d->nears[2], d->drawn[3], d->nears[3], d->max_hit ? " CAP HIT" : "");
@@ -603,8 +612,8 @@ static void DiagFrame(void)
     }
     if (c1_diag_view) {                              /* on the screen */
         eid_name(d->zone, zn, sizeof(zn));
-        snprintf(line, sizeof(line), "zone %s  nb %d/%d  prog %d  %s", zn, d->zone_nbs_in, d->zone_nbs,
-                 (int)(cur_progress >> 8), c1_diag_view == 2 ? "FILL ONLY" : "TINT");
+        snprintf(line, sizeof(line), "zone %s  nb %d/%d  z %d+%dout  prog %d  %s", zn, d->zone_nbs_in, d->zone_nbs,
+                 d->zones_in, d->zones_out, (int)(cur_progress >> 8), c1_diag_view == 2 ? "FILL ONLY" : "TINT");
         C1P_DrawText(4, 14, line, 255, 255, 255);
         snprintf(line, sizeof(line), "list %d lc%d  fill G%d B%d R%d  near %d%s", d->list, d->list_cull, d->drawn[1],
                  d->drawn[2], d->drawn[3], d->nears[1] + d->nears[2] + d->nears[3], d->max_hit ? " CAP" : "");

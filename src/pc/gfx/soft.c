@@ -1098,7 +1098,7 @@ int c1_view_half_w = 256;            /* 256 at 4:3, 342 at 16:9 (less narrowed) 
 int c1_view_half_h = 120;
 /* the frame's world vertices, each once (pc/gfx/c1_vtx.c, on the SPUs or
    here): the list's worlds and the fill's (the zone's and its neighbours') */
-#define WV_POOL (48*4096)
+#define WV_POOL (96*4096)
 static c1_wv_t wv_pool[WV_POOL] __attribute__((aligned(128)));
 #define WV_JOBS 256
 static c1_vslot_t wv_jobs[WV_JOBS];
@@ -1106,7 +1106,7 @@ static int wv_njobs;
 static const c1_wv_t *wv_zone[8];    /* params->worlds[i]'s, or 0 */
 typedef struct { zone_world w; const c1_wv_t *wv; int depth; uint32_t zone, eid; } fill_nb_t;
 c1_diag_t c1_diag;                   /* the fill's counts this frame (c1_diag.h) */
-#define FILL_NB_MAX 48
+#define FILL_NB_MAX 96
 static fill_nb_t fill_nb[FILL_NB_MAX]; /* the neighbours' worlds in memory */
 /* how far from the zone the fill looks: 1 its neighbours, 2 theirs too (the
    16:9: what the wider view shows of the next areas; c1_glue.c) */
@@ -1151,6 +1151,10 @@ static int fill_nb_n;
 #define FILL_EDGE 24                 /* frame pixels: the band at the 4:3 edges */
 int c1_fill_inband = 0;              /* the polygons inside the 4:3 view too (Select+L2, logs.txt) */
 int c1_relax_cull = 1;               /* the GPU draws what the PSX culls near the camera (Select+Circle) */
+/* the test (Select+Triangle, logs.txt): every world of every zone in memory
+   that can be reached from this one, all their polygons, depth-tested only
+   (no list, margin, band, walls, fog): what is there to draw */
+int c1_fill_all = 0;
 int c1_fill_front = 1;               /* walls in front of Crash left out (Select+Square: shown, cyan) */
 static int32_t fill_crash_z;         /* Crash's depth this frame (0: none) */
 extern int C1_CrashTrans(vec *out);  /* c1_glue.c: the player's position, 0 when none */
@@ -1161,7 +1165,7 @@ static void SwViewVert(vec *u, vec *t, mat16 *m, double out[3]) {
     out[r] = (double)(((int64_t)(r==0?t->x:r==1?t->y:t->z)*4096
       + (int64_t)m->m[r][0]*u->x + (int64_t)m->m[r][1]*u->y + (int64_t)m->m[r][2]*u->z) >> 12);
 }
-#define FILL_MAX_DRAWN 8000
+#define FILL_MAX_DRAWN (c1_fill_all ? 24000 : 8000)
 static uint16_t fill_mark[8][4096];
 static uint16_t fill_gen = 0;
 static sw_transform_struct fill_params;
@@ -1277,7 +1281,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
       { c1_diag.drop_view++; return 0; }
     /* inside the 4:3 view: kept since patch 33, shown only where the list
        drew nothing opaque (the RSX's stencil, ps3_rsx.c): the holes */
-    if (!behind && !c1_fill_inband && xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
+    if (!behind && !c1_fill_inband && !c1_fill_all && xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
       && ymin > -120+FILL_EDGE && ymax < 120-FILL_EDGE)
       { c1_diag.drop_view++; return 0; }
     /* facing away (or edge-on): the PSX's lists hold the polygons that face
@@ -1306,7 +1310,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
     /* in front of Crash, near the camera, a wall (not the ground): what
        the PSX's list leaves out on purpose so the camera sees Crash; at
        the 16:9 sides it showed as big slabs (patch 34's video 26, green) */
-    if (fill_crash_z > 0) {
+    if (fill_crash_z > 0 && !c1_fill_all) {
       int32_t zm = max(max(r_verts[0].z, r_verts[1].z), r_verts[2].z);
       if (zm < fill_crash_z - (fill_crash_z >> 2)) {
         int64_t ax = u_verts[1].x-u_verts[0].x, ay = u_verts[1].y-u_verts[0].y, az = u_verts[1].z-u_verts[0].z;
@@ -1387,7 +1391,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
          23, it covered the sky): left out. Not by the list's farthest
          polygon any more (patch 31): it cut the far ground at the sides
          (holes behind Crash, patch 32's video 24) */
-      if (post_shader == SwFogShader || post_shader == SwDarkShader) {
+      if (!c1_fill_all && (post_shader == SwFogShader || post_shader == SwDarkShader)) {
         int32_t fend = (int32_t)(world->tag & 0xFFFF)
                      + (0x1000 >> (((world->tag >> 16) & 0xFFFF) & 31));
         if (r_verts[0].z >= fend && r_verts[1].z >= fend && r_verts[2].z >= fend) { c1_diag.drop_fog++; return 0; }
@@ -1480,7 +1484,7 @@ static const c1_wv_t *SwWorldVerts(zone_world *world, sw_transform_struct *param
    water's ripple moves them per polygon): the PSX's way. */
 static void SwWorldJobs(sw_transform_struct *params, sw_shader_t pre_shader, int fill) {
   zone_header *zh, *nzh;
-  wgeo_header *wh, *seen[64];
+  wgeo_header *wh, *seen[128];
   entry *nzone, *wgeo;
   zone_world *nw;
   vec trans;
@@ -1496,7 +1500,7 @@ static void SwWorldJobs(sw_transform_struct *params, sw_shader_t pre_shader, int
   for (i=0;i<nw_count && i<8;i++) {
     wh = params->worlds[i].header;
     if (!wh) { continue; }
-    if (n_seen < 64) { seen[n_seen++] = wh; }
+    if (n_seen < 128) { seen[n_seen++] = wh; }
     if (!wh->is_backdrop) { tag = params->worlds[i].tag; }
     wv_zone[i] = pre_shader ? 0 : SwWorldVerts(&params->worlds[i], params, &used);
   }
@@ -1504,9 +1508,10 @@ static void SwWorldJobs(sw_transform_struct *params, sw_shader_t pre_shader, int
     /* the zones around (breadth first, up to c1_fill_depth steps), their
        worlds that are in memory and not this zone's: the geometry of the
        next areas, seen past the 4:3. Nothing is loaded for it. */
-    entry *zq[32];
-    int zd[32], qn = 0, qi, d;
+    entry *zq[64];
+    int zd[64], qn = 0, qi, d;
     zq[qn] = cur_zone; zd[qn++] = 0;
+    c1_diag.zones_out = 0;
     for (qi=0;qi<qn;qi++) {
       nzh = (zone_header*)zq[qi]->items[0];
       d = zd[qi];
@@ -1517,7 +1522,7 @@ static void SwWorldJobs(sw_transform_struct *params, sw_shader_t pre_shader, int
           wh = (wgeo_header*)wgeo->items[0];
           for (i=0;i<n_seen && seen[i]!=wh;i++);
           if (i < n_seen) { continue; }  /* drawn already */
-          if (n_seen < 64) { seen[n_seen++] = wh; }
+          if (n_seen < 128) { seen[n_seen++] = wh; }
           /* as GfxLoadWorlds places the zone's own worlds */
           if (wh->is_backdrop) { continue; }
           if (fill_nb_n >= FILL_NB_MAX) { continue; }
@@ -1552,12 +1557,13 @@ static void SwWorldJobs(sw_transform_struct *params, sw_shader_t pre_shader, int
       if (d >= c1_fill_depth) { continue; }
       for (k=0;k<(int)nzh->neighbor_count && k<8;k++) {
         nzone = SwResident(&nzh->neighbors[k]);
-        if (!nzone) { continue; }
+        if (!nzone) { c1_diag.zones_out++; continue; }   /* not in memory */
         for (i=0;i<qn && zq[i]!=nzone;i++);
-        if (i < qn || qn >= 32) { continue; }
+        if (i < qn || qn >= 64) { continue; }
         zq[qn] = nzone; zd[qn++] = d+1;
       }
     }
+    c1_diag.zones_in = qn - 1;
   }
   /* the PPU helps: from the last job back, the ones no SPU has started yet
      (PS3_Spu_TrySteal); then it waits for the SPUs' */
@@ -1684,7 +1690,7 @@ static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx, 
                || (a & b & c & C1V_BEHIND)
              : ((a|b|c) & C1V_BAD) != 0;
   if (hard) { c1_diag.drop_cull++; return 1; }
-  if ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|(c1_fill_inband ? 0 : C1V_OC_IN))) { c1_diag.drop_view++; return 1; }
+  if ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|(c1_fill_inband || c1_fill_all ? 0 : C1V_OC_IN))) { c1_diag.drop_view++; return 1; }
   return 0;
 }
 
@@ -1786,7 +1792,7 @@ static void SwFillWorlds(
   if (++fill_gen == 0) { memset(fill_mark, 0, sizeof(fill_mark)); fill_gen = 1; }
   for (i=0;i<poly_id_list->len;i++)
     fill_mark[poly_ids[i].world_idx][poly_ids[i].poly_idx] = fill_gen;
-  if (c1_fill_lists > 0) {             /* the lists' margin (MarginBuild) */
+  if (c1_fill_lists > 0 && !c1_fill_all) {   /* the lists' margin (MarginBuild) */
     c1_diag.margin = mg_n;
     for (i=0;i<mg_n;i++) {
       world_idx = mg_union[i].world_idx; poly_idx = mg_union[i].poly_idx;

@@ -217,6 +217,7 @@ typedef struct {
     int xf_n;                                /* c1_xf_n */
     int depth;                               /* c1_depth_on: the 16:9 depth test */
     int diag;                                /* c1_diag_view */
+    int all;                                 /* c1_fill_all: the fill everywhere (the test) */
     /* then: uint32_t prims[n]; float xf[xf_n][C1_XF_FLOATS]; float kz[xf_n] */
 } ot_job_t;
 static const ot_job_t *s_job;
@@ -375,7 +376,7 @@ static void ot_draw(void *arg)
     for (pass = 0; pass < (j->depth ? 2 : 1); pass++) {
     if (pass) {                    /* the fill: in the 4:3 view only over the sky */
         flush();
-        PS3_Rsx_FillBand(j->zoom);
+        PS3_Rsx_FillBand(j->all ? 0.0f : j->zoom);   /* 0: no band, the depth alone */
     }
     for (k = 0; k < j->n; k++) {
         prim_struct *prim = (prim_struct *)(uintptr_t)list[k];
@@ -487,6 +488,7 @@ void C1P_DrawOT(void)
     j->xf_n = xn;
     j->depth = c1_depth_on;
     j->diag = c1_diag_view;
+    { extern int c1_fill_all; j->all = c1_fill_all; }
     list = (uint32_t *)(j + 1);
     memcpy(list, s_lin, (size_t)n * 4);
     xf = (float *)(list + ((n + 3) & ~3));

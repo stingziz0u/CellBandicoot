@@ -129,9 +129,10 @@ static void renderer_frame(void)
     }
     if (select_held() && PS3_Pad_Pressed(PAD_TRIANGLE)) {     /* the 16:9 sides' fill */
         extern int c1_fill_mode;
-        static const char *names[5] = { "Fill: as set", "Fill: off", "Fill: zone only",
-                                        "Fill: + neighbours", "Fill: + their neighbours" };
-        c1_fill_mode = (c1_fill_mode + 1) % 5;
+        static const char *names[6] = { "Fill: as set", "Fill: off", "Fill: zone only",
+                                        "Fill: + neighbours", "Fill: + their neighbours",
+                                        "Fill TEST: everything in memory" };
+        c1_fill_mode = (c1_fill_mode + 1) % 6;
         notice(names[c1_fill_mode], 120);
         ps3_logf("[fill] %s", names[c1_fill_mode]);
         return;
