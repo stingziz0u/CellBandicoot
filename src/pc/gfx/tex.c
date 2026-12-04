@@ -78,6 +78,17 @@ tex_cache cache;
 
 extern page_struct texture_pages[16];
 
+#ifndef PSX
+/* CellBandicoot: the last answers (texinfo -> atlas, uvs): most polygons in
+   a row use the same textures, and the lookup's hashing and bucket search
+   were a large part of the world's polygons. An answer stands while its
+   page is in the same slot and the slot's table has not been cleared
+   (tex_memo_gen, TexturesUpdate/TexturesInit). */
+#define TEX_MEMO 256
+static struct { uint32_t k[3]; int idx; eid_t eid; uint32_t gen; int texid; fvec uvs[4]; } tex_memo[TEX_MEMO];
+static uint32_t tex_memo_gen = 1;
+#endif
+
 void TexturesInit(
   tex_create_callback_t create,
   tex_delete_callback_t delete,
@@ -93,6 +104,9 @@ void TexturesInit(
   cache.delete = delete;
   cache.subimage = subimage;
   memset(cache.table, 0, sizeof(cache.table));
+#ifndef PSX
+  tex_memo_gen++;
+#endif
   memset(cache.eids, 0, sizeof(cache.eids));
   cache.shared_texid = -1;
   if (max_texture_size >= TEX_SHARED_HEIGHT) {
@@ -150,6 +164,9 @@ void TexturesUpdate() {
     /* clear cache entries for any texture pages that are replaced */
     if (texture_pages[i].eid == cache.eids[i]) { continue; }
     memset(cache.table[i], 0, sizeof(cache.table[i]));
+#ifndef PSX
+    tex_memo_gen++;
+#endif
     cache.eids[i] = texture_pages[i].eid;
   }
   for (i=0;i<TEX_TPAGE_COUNT*6;i++) {
@@ -472,11 +489,35 @@ static int TextureLookup(texinfo *texinfo, fvec(*uvs)[4]) {
 * returns the id of the texture's parent atlas
 * and the uv coordinates of the texture within that atlas
 */
+
 int TextureLoad(texinfo *texinfo, fvec(*uvs)[4]) {
   int texid;
-
+#ifndef PSX
+  const uint32_t *k = (const uint32_t*)texinfo;
+  uint32_t h = (k[0] * 2654435761u) ^ (k[1] * 40503u) ^ (k[2] * 2246822519u);
+  entry_ref *tp = (entry_ref*)&texinfo->tpage;
+  eid_t eid = tp->is_eid ? tp->eid : tp->en->eid;
+  int i;
+  h = (h ^ (h >> 16)) & (TEX_MEMO-1);
+  if (tex_memo[h].gen == tex_memo_gen && tex_memo[h].k[0] == k[0] && tex_memo[h].k[1] == k[1]
+   && tex_memo[h].k[2] == k[2] && tex_memo[h].eid == eid
+   && texture_pages[tex_memo[h].idx].eid == eid) {
+    for (i=0;i<4;i++) { (*uvs)[i] = tex_memo[h].uvs[i]; }
+    return tex_memo[h].texid;
+  }
+#endif
   texid = TextureLookup(texinfo, uvs);
-  if (texid != -1) return texid;
-  texid = TextureNew(texinfo, uvs);
+  if (texid == -1) texid = TextureNew(texinfo, uvs);
+#ifndef PSX
+  if (texid != -1) {
+    int idx = TexturePageIdx((entry_ref*)&texinfo->tpage);
+    if (idx >= 0) {
+      tex_memo[h].k[0] = k[0]; tex_memo[h].k[1] = k[1]; tex_memo[h].k[2] = k[2];
+      tex_memo[h].idx = idx; tex_memo[h].eid = eid; tex_memo[h].gen = tex_memo_gen;
+      tex_memo[h].texid = texid;
+      for (i=0;i<4;i++) { tex_memo[h].uvs[i] = (*uvs)[i]; }
+    }
+  }
+#endif
   return texid;
 }

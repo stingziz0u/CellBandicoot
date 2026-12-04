@@ -12,6 +12,7 @@ void PS3_Video_Shutdown(void);
 
 void PS3_Video_BeginFrame(void);
 void PS3_Video_EndFrame(void);
+unsigned long long PS3_Video_FlipWaitUs(void);   /* since the last call: waiting for a free framebuffer */
 void PS3_Video_UseSurface(u32 offset, u32 pitch, u32 w, u32 h);   /* draw elsewhere (ps3_rsx.c) */
 void PS3_Video_UseScreen(void);                                   /* back to this frame's buffer */
 void PS3_Video_SetFrameRate(int fps);   /* 30 (default) or 60: EndFrame paces the flips */

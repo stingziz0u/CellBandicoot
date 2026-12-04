@@ -96,7 +96,9 @@ int  PS3_Rsx_StartThread(void);
 void PS3_Rsx_StopThread(void);
 int  PS3_Rsx_ThreadOn(void);
 void PS3_Rsx_WaitFrames(int maxpending);   /* at most maxpending frames left to draw */
-unsigned long long PS3_Rsx_RenderUs(void);  /* the render thread's work since the last call */
+unsigned long long PS3_Rsx_RenderUs(void);
+void PS3_Rsx_Stats(unsigned long long *work, unsigned long long *flipwait,
+                   unsigned long long *gpu, unsigned long long *gamewait);   /* [perf] */  /* the render thread's work since the last call */
 /* fn(arg) on the render thread, in order: arg is the returned buffer (size
  * bytes, filled, then PS3_Rsx_CallEnd). NULL: no thread, call fn yourself. */
 void *PS3_Rsx_CallBegin(void (*fn)(void *), unsigned size);

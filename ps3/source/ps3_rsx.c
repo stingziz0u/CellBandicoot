@@ -403,6 +403,25 @@ static void use_program(gcmContextData *ctx, int p)
     s_prog = p;
 }
 
+/* [perf]: the RSX's time per frame, by its own clock (timestamps written by
+ * the RSX at the frame's start and end; read two frames later, once that
+ * frame's flip is done: wait_flips leaves at most one frame in flight) */
+#define TS_BASE 200
+static int s_ts_slot = 0, s_ts_frames = 0;
+static unsigned long long s_gpu_us = 0;
+
+static void gpu_stamp_begin(gcmContextData *ctx)
+{
+    int old = (s_ts_slot + 1) % 3;           /* the frame before the last one */
+    if (s_ts_frames >= 2) {
+        u64 a = gcmGetTimeStamp(TS_BASE + 2 * old), b = gcmGetTimeStamp(TS_BASE + 2 * old + 1);
+        if (b > a && b - a < 1000000000ull) s_gpu_us += (b - a) / 1000;
+    }
+    s_ts_slot = (s_ts_slot + 1) % 3;
+    s_ts_frames++;
+    rsxSetTimeStamp(ctx, TS_BASE + 2 * s_ts_slot);
+}
+
 static void rx_BeginFrame(void)
 {
     gcmContextData *ctx = PS3_Video_Context();
@@ -412,6 +431,7 @@ static void rx_BeginFrame(void)
 
     PS3_Video_BeginFrame();
     s_in_frame = 1;
+    gpu_stamp_begin(ctx);
     s_seg  = (u32)PS3_Video_FrameIndex() % RING_SEGMENTS;
     s_head = 0;
 
@@ -454,6 +474,7 @@ static void rx_EndFrame(void)
     if (!s_in_frame) rx_BeginFrame();     /* a frame with nothing drawn: black */
     if (s_off) present_offscreen();
     s_in_frame = 0;
+    rsxSetTimeStamp(PS3_Video_Context(), TS_BASE + 2 * s_ts_slot + 1);
     PS3_Video_EndFrame();
 }
 
@@ -815,6 +836,7 @@ static sys_ppu_thread_t s_rt_thr = 0;
 static volatile int s_rt_on = 0, s_rt_quit = 0;
 static u32 s_qpos, s_qsize;                       /* the entry being written */
 static unsigned long long s_rt_us = 0;            /* this thread's work, for [perf] */
+static unsigned long long s_gamewait_us = 0;   /* [perf] */
 extern unsigned long long C1_TimeUs(void);
 
 static int on_rt(void)
@@ -972,10 +994,14 @@ int PS3_Rsx_ThreadOn(void) { return s_rt_on; }
 /* the game's thread: at most maxpending frames still to draw */
 void PS3_Rsx_WaitFrames(int maxpending)
 {
+    unsigned long long t0;
+
     if (!s_rt_on || on_rt()) return;
+    t0 = C1_TimeUs();
     sysMutexLock(s_qm, 0);
     while ((int)(s_fin - s_fout) > maxpending) sysCondWait(s_qspace, 0);
     sysMutexUnlock(s_qm);
+    s_gamewait_us += C1_TimeUs() - t0;
     __asm__ volatile ("lwsync" ::: "memory");
 }
 
@@ -984,6 +1010,20 @@ unsigned long long PS3_Rsx_RenderUs(void)
     unsigned long long t = s_rt_us;
     s_rt_us = 0;
     return t;
+}
+
+/* [perf], since the last call: the render thread's work without its waits
+ * for a free framebuffer; those waits; the RSX's own time; the game thread
+ * waiting for the render thread */
+void PS3_Rsx_Stats(unsigned long long *work, unsigned long long *flipwait,
+                   unsigned long long *gpu, unsigned long long *gamewait)
+{
+    unsigned long long rt = PS3_Rsx_RenderUs(), fw = PS3_Video_FlipWaitUs();
+    *work = rt > fw ? rt - fw : 0;
+    if (!s_rt_on) *work = 0;
+    *flipwait = fw;
+    *gpu = s_gpu_us; s_gpu_us = 0;
+    *gamewait = s_gamewait_us; s_gamewait_us = 0;
 }
 
 /* ---- the calls: here, or into the queue ---- */

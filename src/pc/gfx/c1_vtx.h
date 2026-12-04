@@ -85,6 +85,7 @@ typedef union {
    took the job (then Wait before reading out), 0: do it here (C1V_Run). */
 int  PS3_Spu_Submit(c1_vslot_t *s);
 void PS3_Spu_Wait(c1_vslot_t *s);
+int  PS3_Spu_Enabled(void);
 #endif
 
 #endif

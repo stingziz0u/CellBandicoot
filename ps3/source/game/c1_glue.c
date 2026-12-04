@@ -80,6 +80,7 @@ static int s_play;       /* 1: the real game, 0: the headless test */
 static ticks_t s_tick_base;
 
 static ticks_t ticks;
+static int s_stalls = 0;                      /* [perf]: frames that stalled the clock */
 static int frame, max_frames, input_mode, demo_mode, every, verbose;
 static c1_report_fn report;
 static uint32_t run_hash = 2166136261u;
@@ -324,6 +325,25 @@ static void HashObj(gool_object *o, int *n, uint32_t *h, int depth)
         HashObj(c, n, h, depth + 1);
 }
 
+#ifdef C1_HOSTTEST
+/* CRASHLOG=2: the 2D objects (the HUD, what flies to it) */
+static void Obj2D(gool_object *o, int h, int depth)
+{
+    gool_object *c;
+    if (!o || depth > 32) return;
+    if (o->handle.type == 1) {
+        unsigned cat = ((gool_header *)o->global->items[0])->category;
+        if ((o->process.status_b & 0x200200) || cat == 0x200)
+            printf("O %d h %d cat %x sb %08x sa %08x t %d %d %d id %d\n", frame, h, cat,
+                   (unsigned)o->process.status_b, (unsigned)o->process.status_a,
+                   (int)o->process.trans.x, (int)o->process.trans.y, (int)o->process.trans.z,
+                   (int)(o - objects));
+    }
+    for (c = o->handle.type == 2 ? ((gool_handle *)o)->children : o->process.children; c; c = c->process.sibling)
+        Obj2D(c, h, depth + 1);
+}
+#endif
+
 /* ---- sound: c1_sound.c. The test hashes what the sound code is given
  * and makes (exactly: the SoundFont and MIDI built from the disc, the
  * decoded samples, the effects mix); the music synthesizer's output is
@@ -440,6 +460,18 @@ static void FrameRate(void)
         float z = wide && lvl ? 1.0f + (float)(s_play ? C1_MenuWideFov() : 0) / 30.0f : 1.0f;
         c1_ot_zoom = z;
         c1_world_fill = wide || ext_config.fps_mode;
+        /* 16:9: the fill also takes the neighbours' neighbours' worlds that
+           are in memory (the wider view sees further into the next areas) */
+        {
+            extern int c1_fill_depth;
+#ifdef C1_HOSTTEST
+            static int fd = -1;
+            if (fd < 0) fd = getenv("FILLDEPTH") ? atoi(getenv("FILLDEPTH")) : 0;
+            c1_fill_depth = fd ? fd : (wide && lvl ? 2 : 1);
+#else
+            c1_fill_depth = wide && lvl ? 2 : 1;
+#endif
+        }
         c1_view_half_w = (int)((wide ? 342 : 256) / z) + 1;
         c1_view_half_h = (int)(120 / z) + 1;
     }
@@ -473,39 +505,71 @@ static ticks_t s_fade_hold_t0;
  * ordering table, the RSX commands); flip: PS3_Rsx_EndFrame (waiting for
  * the RSX / the screen); pace: sleeping to hold 30 or 60 fps. In ms. */
 unsigned long long c1_fill_us = 0, c1_list_us = 0, c1_obj_us = 0;   /* soft.c */
+unsigned long long c1_wwait_us = 0, c1_owait_us = 0;               /* soft.c: waiting for the SPUs */
+unsigned c1_ojobs_spu = 0, c1_ojobs_ppu = 0, c1_wjobs_spu = 0, c1_wjobs_ppu = 0;   /* soft.c */
 extern unsigned long long c1_spu_wait_us;                             /* ps3_spu.c */
-static struct { unsigned long long out, game, game_max, fill, list, obj, draw, draw_max, flip, flip_max, pace, rt, spu; int n; } s_perf;
+typedef struct { unsigned long long game, list, fill, obj, ww, ow, draw, gw, flip, pace, rt, fw, gpu; } perf_t;
+static struct { perf_t sum, max; unsigned long long out; unsigned oj_spu, oj_ppu, wj_spu, wj_ppu; int n, slow; } s_perf;
 
+#define PMAX(f) if (fr.f > s_perf.max.f) s_perf.max.f = fr.f
 static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsigned long long t_out,
                       unsigned long long pace_us)
 {
-    unsigned long long g = s_perf.out ? t_in - s_perf.out : 0, d = t_drawn - t_in, f = t_out - t_drawn;
-    if (g > 1000000) g = 0;                       /* a load, a menu */
-    s_perf.game += g; if (g > s_perf.game_max) s_perf.game_max = g;
-    s_perf.draw += d; if (d > s_perf.draw_max) s_perf.draw_max = d;
-    s_perf.flip += f; if (f > s_perf.flip_max) s_perf.flip_max = f;
-    s_perf.fill += c1_fill_us; c1_fill_us = 0;
-    s_perf.list += c1_list_us; c1_list_us = 0;
-    s_perf.obj += c1_obj_us; c1_obj_us = 0;
-    s_perf.spu += c1_spu_wait_us; c1_spu_wait_us = 0;
-    s_perf.rt += PS3_Rsx_RenderUs();
-    s_perf.pace += pace_us;
+    perf_t fr;
+    unsigned long long period = s_perf.out ? t_out - s_perf.out : 0;
+    extern int c1_gpu;
+    extern int PS3_Spu_Enabled(void);
+
+    fr.game = s_perf.out ? t_in - s_perf.out : 0;
+    if (fr.game > 1000000) { fr.game = 0; period = 0; }   /* a load, a menu */
+    fr.draw = t_drawn - t_in;
+    fr.flip = t_out - t_drawn;
+    fr.list = c1_list_us; c1_list_us = 0;
+    fr.fill = c1_fill_us; c1_fill_us = 0;
+    fr.obj = c1_obj_us; c1_obj_us = 0;
+    fr.ww = c1_wwait_us; c1_wwait_us = 0;
+    fr.ow = c1_owait_us; c1_owait_us = 0;
+    c1_spu_wait_us = 0;
+    fr.pace = pace_us;
+    PS3_Rsx_Stats(&fr.rt, &fr.fw, &fr.gpu, &fr.gw);
+    s_perf.sum.game += fr.game; s_perf.sum.list += fr.list; s_perf.sum.fill += fr.fill;
+    s_perf.sum.obj += fr.obj; s_perf.sum.ww += fr.ww; s_perf.sum.ow += fr.ow;
+    s_perf.sum.draw += fr.draw; s_perf.sum.gw += fr.gw; s_perf.sum.flip += fr.flip;
+    s_perf.sum.pace += fr.pace; s_perf.sum.rt += fr.rt; s_perf.sum.fw += fr.fw; s_perf.sum.gpu += fr.gpu;
+    PMAX(game); PMAX(list); PMAX(fill); PMAX(obj); PMAX(ww); PMAX(ow); PMAX(draw); PMAX(gw);
+    PMAX(flip); PMAX(rt); PMAX(gpu);
+    s_perf.oj_spu += c1_ojobs_spu; s_perf.oj_ppu += c1_ojobs_ppu;
+    s_perf.wj_spu += c1_wjobs_spu; s_perf.wj_ppu += c1_wjobs_ppu;
+    c1_ojobs_spu = c1_ojobs_ppu = c1_wjobs_spu = c1_wjobs_ppu = 0;
+    /* a frame that missed its time (a dip): what it was made of */
+    if (period > (ext_config.fps_mode ? 20000ull : 37000ull) && s_perf.slow < 8) {
+        s_perf.slow++;
+        C1_Log("[perf] slow frame %.1f ms: game %.2f (worlds %.2f, fill %.2f, objects %.2f, waiting SPUs %.2f + %.2f), draw %.2f (waiting render thread %.2f), flip %.2f; render thread %.2f, RSX %.2f",
+               period / 1000.0, fr.game / 1000.0, fr.list / 1000.0, fr.fill / 1000.0, fr.obj / 1000.0,
+               fr.ww / 1000.0, fr.ow / 1000.0, fr.draw / 1000.0, fr.gw / 1000.0, fr.flip / 1000.0,
+               fr.rt / 1000.0, fr.gpu / 1000.0);
+    }
     s_perf.out = t_out;
     if (++s_perf.n == 600) {
         int n = s_perf.n;
-        extern int c1_gpu;
-        extern int PS3_Spu_Enabled(void);
-        C1_Log("[perf] %s renderer, %d frames at %s, ms per frame: game %.2f (max %.2f), of it worlds %.2f, 16:9/60 fill %.2f, objects %.2f; draw %.2f (max %.2f); flip %.2f (max %.2f); pace %.2f",
+        double k = 1.0 / 1000.0 / n;
+        C1_Log("[perf] %s renderer, %d frames at %s, ms per frame (max): game %.2f (%.2f) = worlds %.2f (%.2f) + 16:9/60 fill %.2f (%.2f) + objects %.2f (%.2f) + the rest; draw %.2f (%.2f); flip %.2f (%.2f); pace %.2f",
                c1_gpu ? "GPU" : "PSX", n, ext_config.fps_mode ? "60" : "30",
-               s_perf.game / 1000.0 / n, s_perf.game_max / 1000.0, s_perf.list / 1000.0 / n,
-               s_perf.fill / 1000.0 / n, s_perf.obj / 1000.0 / n,
-               s_perf.draw / 1000.0 / n, s_perf.draw_max / 1000.0,
-               s_perf.flip / 1000.0 / n, s_perf.flip_max / 1000.0, s_perf.pace / 1000.0 / n);
-        /* rt: the render thread's own work (second PPU thread, in parallel
-         * with game); spu wait: game waiting on the SPUs' vertex jobs. */
-        C1_Log("[perf] render thread %s %.2f ms, SPUs %s (wait %.2f ms)",
-               PS3_Rsx_ThreadOn() ? "on" : "off", s_perf.rt / 1000.0 / n,
-               PS3_Spu_Enabled() ? "on" : "off", s_perf.spu / 1000.0 / n);
+               s_perf.sum.game * k, s_perf.max.game / 1000.0, s_perf.sum.list * k, s_perf.max.list / 1000.0,
+               s_perf.sum.fill * k, s_perf.max.fill / 1000.0, s_perf.sum.obj * k, s_perf.max.obj / 1000.0,
+               s_perf.sum.draw * k, s_perf.max.draw / 1000.0, s_perf.sum.flip * k, s_perf.max.flip / 1000.0,
+               s_perf.sum.pace * k);
+        /* the second PPU thread's work (without waiting for the screen), the
+         * RSX's (its clock), the game waiting for them; the SPUs' jobs and
+         * the game waiting for them (worlds, objects) */
+        C1_Log("[perf] render thread %s: work %.2f (%.2f), waiting for the screen %.2f; RSX %.2f (%.2f); game waiting for it %.2f (%.2f); SPUs %s: jobs worlds %.1f + %.1f on the PPU, objects %.1f + %.1f on the PPU, waiting %.2f (%.2f) + %.2f (%.2f); %d slow frames",
+               PS3_Rsx_ThreadOn() ? "on" : "off", s_perf.sum.rt * k, s_perf.max.rt / 1000.0, s_perf.sum.fw * k,
+               s_perf.sum.gpu * k, s_perf.max.gpu / 1000.0, s_perf.sum.gw * k, s_perf.max.gw / 1000.0,
+               PS3_Spu_Enabled() ? "on" : "off",
+               (double)s_perf.wj_spu / n, (double)s_perf.wj_ppu / n, (double)s_perf.oj_spu / n, (double)s_perf.oj_ppu / n,
+               s_perf.sum.ww * k, s_perf.max.ww / 1000.0, s_perf.sum.ow * k, s_perf.max.ow / 1000.0, s_perf.slow);
+        if (s_stalls) C1_Log("[perf] %d stalls (> 4 frames): the game's clock held", s_stalls);
+        s_stalls = 0;
         memset(&s_perf, 0, sizeof(s_perf));
         s_perf.out = t_out;
     }
@@ -534,6 +598,16 @@ void GLUpdate(void)
 #endif
     SoundTick();
     if (!s_play) ticks += WaitTime();             /* test: one frame of the fixed clock */
+#ifdef C1_HOSTTEST
+    { /* TICKJIT=1: the console's uneven frames (+-15%); HITCH=f:n: n more
+         frames' time at frame f (a load's stall) */
+        static int tj = -1, hf = -1, hn = 0; static unsigned rs = 12345;
+        if (tj < 0) { char *h = getenv("HITCH"); tj = getenv("TICKJIT") && atoi(getenv("TICKJIT"));
+                      if (h) sscanf(h, "%d:%d", &hf, &hn); }
+        if (tj && !s_play) { rs = rs * 1103515245u + 12345u; ticks += WaitTime() * ((int)((rs >> 16) % 31) - 15) / 100.0; }
+        if (frame == hf && !s_play) ticks += WaitTime() * hn;
+    }
+#endif
     te = GetTicksElapsed();
     context.sync_stamp = te;
     if (pbak_state == 0)
@@ -558,6 +632,21 @@ void GLUpdate(void)
     if (pbak_state == 2)
         SetTicksElapsed(cur_pbak_frame->ticks_elapsed);
     te = GetTicksElapsed();
+    /* a stall (a level's pages read, a texture upload): the game's clock goes
+     * on by one frame, not by the stall. By the real clock the level's
+     * intro (Crash waking up on the beach) lost its end: its states count
+     * the time from its start and skipped the last animations. */
+    if (pbak_state == 0 && te - context.draw_stamp > 4 * WaitTime()) {
+        static int logged = 0;
+        if (s_play && logged < 12) {
+            logged++;
+            C1_Log("[perf] stall: %.0f ms (lid %02x), the game's clock held", (double)(te - context.draw_stamp) * 0.963765,
+                   ns.ldat ? (unsigned)ns.ldat->lid : 0);
+        }
+        SetTicksElapsed(context.draw_stamp + WaitTime());
+        te = GetTicksElapsed();
+        s_stalls++;
+    }
     since = te - context.draw_stamp;
     context.draw_stamp = te;
     context.ticks_per_frame = RoundTicks(since);
@@ -593,6 +682,18 @@ void GLUpdate(void)
         if (lim && last && now - last > (unsigned long long)lim)
             printf("SLOW %d lid %d %llu us prims %d objs %d\n", frame, (int)ns.ldat->lid, now - last, np, no);
         last = now;
+    }
+#endif
+#ifdef C1_HOSTTEST
+    { /* CRASHLOG=1: Crash's animation per frame (the level's intro) */
+        static int cl = -1; extern gool_object *crash;
+        if (cl < 0) cl = getenv("CRASHLOG") ? atoi(getenv("CRASHLOG")) : 0;
+        if (cl == 2) { int i2; for (i2 = 0; i2 < 8; i2++) Obj2D((gool_object *)&handles[i2], i2, 0); }
+        if (cl == 1 && crash)
+            printf("K %d seq %05x fr %u astamp %u sstamp %u sb %08x tpf %.2f\n", frame,
+                   (unsigned)((uintptr_t)crash->anim_seq & 0xFFFFF), (unsigned)crash->anim_frame,
+                   (unsigned)crash->anim_stamp, (unsigned)crash->state_stamp, (unsigned)crash->status_b,
+                   (double)context.ticks_per_frame);
     }
 #endif
     if (verbose) {

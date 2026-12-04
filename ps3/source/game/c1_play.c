@@ -39,6 +39,7 @@
 #include "formats/zdat.h"
 #include "pc/gfx/gl.h"
 #include "pc/gfx/pcgfx.h"
+#include "pc/time.h"
 #include "globals.h"
 
 #include "ps3_draw.h"
@@ -111,18 +112,73 @@ static void use(int tex, int blend, int shade)
  * primitives the HUD objects add: C1P_KeepBegin/End). */
 float c1_ot_zoom = 1.0f;
 int c1_keep_on = 0;                  /* between KeepBegin and KeepEnd (soft.c) */
+float c1_keep_zoom = 1.0f;           /* the range's narrowing: 1 the HUD's (soft.c) */
 #define KEEP_MAX 64
 static uint32_t s_keep_lo[KEEP_MAX], s_keep_hi[KEEP_MAX];
+static float s_keep_z[KEEP_MAX];
+static int s_keep_m[KEEP_MAX];       /* its screen transform (GPU renderer) */
 static int s_keep_n = 0;
 static int s_kept = 0;            /* zoom_of's: the HUD's (not narrowed) */
+static int s_kept_m = 0;          /* zoom_of's: the kept range's screen transform */
 
 void SwDeferFlush(void);          /* soft.c: the models waiting, into the table first */
 
-void C1P_KeepBegin(void)
+/* z: the range's narrowing, 1 (the HUD) or between c1_ot_zoom and 1 (what
+ * flies to the HUD: C1P_FlyZoom) */
+void C1P_KeepBeginZ(float z)
 {
+    extern float c1_xf[][C1_XF_FLOATS], c1_xf_kz[];
+    extern int c1_xf_n;
+
     SwDeferFlush();
     c1_keep_on = 1;
-    if (s_keep_n < KEEP_MAX) s_keep_lo[s_keep_n] = (uint32_t)(uintptr_t)context.prims_tail;
+    c1_keep_zoom = z;
+    if (s_keep_n < KEEP_MAX) {
+        s_keep_lo[s_keep_n] = (uint32_t)(uintptr_t)context.prims_tail;
+        s_keep_z[s_keep_n] = z;
+        s_keep_m[s_keep_n] = 0;
+        if (z != 1.0f && c1_xf_n < C1_XF_MAX) {          /* its own screen transform */
+            float *r = c1_xf[c1_xf_n];
+            memset(r, 0, C1_XF_FLOATS * sizeof(float));
+            r[0] = r[5] = z; r[11] = 1.0f;
+            c1_xf_kz[c1_xf_n] = 0.0f;
+            s_keep_m[s_keep_n] = c1_xf_n++;
+        }
+    }
+}
+
+void C1P_KeepBegin(void) { C1P_KeepBeginZ(1.0f); }
+
+/* The pickups flying to the HUD (a wumpa, a life: 2D objects, not the HUD's
+ * category): they start where they were in the narrowed view and end on the
+ * HUD, which is not narrowed. Their narrowing goes from c1_ot_zoom to 1 in
+ * 8 of the PSX's frames from when they became 2D. */
+#define FLY_MAX 32
+static struct { const void *obj; ticks_t t0; unsigned seen; } s_fly[FLY_MAX];
+static unsigned s_fly_frame = 1;
+
+float C1P_FlyZoom(const void *obj)
+{
+    ticks_t now = GetTicksElapsed();
+    float k;
+    int i, freei = -1, oldest = 0;
+
+    if (c1_ot_zoom == 1.0f) return 1.0f;
+    for (i = 0; i < FLY_MAX; i++) {
+        if (s_fly[i].obj == obj && s_fly[i].seen + 1 >= s_fly_frame) break;
+        if (freei < 0 && s_fly[i].seen + 1 < s_fly_frame) freei = i;
+        if (s_fly[i].seen < s_fly[oldest].seen) oldest = i;
+    }
+    if (i == FLY_MAX) {                       /* new: it just became 2D */
+        i = freei >= 0 ? freei : oldest;
+        s_fly[i].obj = obj;
+        s_fly[i].t0 = now;
+    }
+    s_fly[i].seen = s_fly_frame;
+    k = (float)(now - s_fly[i].t0) / (8.0f * 34.0f);
+    if (k < 0.0f) k = 0.0f;
+    if (k > 1.0f) k = 1.0f;
+    return c1_ot_zoom + (1.0f - c1_ot_zoom) * k;
 }
 
 void C1P_KeepEnd(void)
@@ -141,6 +197,8 @@ typedef struct {
     int n;                                   /* primitives */
     int keep_n;
     uint32_t keep_lo[KEEP_MAX], keep_hi[KEEP_MAX];
+    float keep_z[KEEP_MAX];
+    int keep_m[KEEP_MAX];
     float zoom;                              /* c1_ot_zoom */
     int xf_n;                                /* c1_xf_n */
     /* then: uint32_t prims[n]; float xf[xf_n][C1_XF_FLOATS]; float kz[xf_n] */
@@ -154,7 +212,10 @@ static float zoom_of(const void *prim)
 
     s_kept = 1;
     for (i = 0; i < s_job->keep_n; i++)
-        if (a >= s_job->keep_lo[i] && a < s_job->keep_hi[i]) return 1.0f;
+        if (a >= s_job->keep_lo[i] && a < s_job->keep_hi[i]) {
+            s_kept_m = s_job->keep_m[i];
+            return s_job->keep_z[i];
+        }
     s_kept = 0;
     return s_job->zoom;
 }
@@ -236,6 +297,7 @@ static int xf_of(int flags)
 {
     int m = (flags & PRIM_FLAG_GPU) ? ((unsigned)flags >> 16) & 0x7FFF : -1;
     if (m >= 0 && m < s_job->xf_n) return m;
+    if (s_kept) return s_kept_m;             /* the HUD's, or what flies to it */
     return s_z == 1.0f ? 0 : 1;              /* screen space */
 }
 
@@ -346,6 +408,8 @@ void C1P_DrawOT(void)
     j->keep_n = s_keep_n;
     memcpy(j->keep_lo, s_keep_lo, sizeof(j->keep_lo));
     memcpy(j->keep_hi, s_keep_hi, sizeof(j->keep_hi));
+    memcpy(j->keep_z, s_keep_z, sizeof(j->keep_z));
+    memcpy(j->keep_m, s_keep_m, sizeof(j->keep_m));
     j->zoom = c1_ot_zoom;
     j->xf_n = xn;
     list = (uint32_t *)(j + 1);
@@ -356,6 +420,7 @@ void C1P_DrawOT(void)
     if (j == local) ot_draw(j);
     else PS3_Rsx_CallEnd();
     s_keep_n = 0;
+    s_fly_frame++;
 }
 
 /* GLDrawRect: x, y in the 512x240 frame (0,0 top left). */

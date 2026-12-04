@@ -67,6 +67,8 @@ void PS3_Rsx_CallEnd(void) { }
 void PS3_Rsx_WaitFrames(int maxpending) { (void)maxpending; }
 int PS3_Rsx_ThreadOn(void) { return 0; }
 unsigned long long PS3_Rsx_RenderUs(void) { return 0; }
+void PS3_Rsx_Stats(unsigned long long *a, unsigned long long *b, unsigned long long *c, unsigned long long *d)
+{ *a = *b = *c = *d = 0; }
 /* no SPUs here: soft.c works the jobs out itself (pc/gfx/c1_vtx.c) */
 #include "../../src/pc/gfx/c1_vtx.h"
 int PS3_Spu_Submit(c1_vslot_t *s) { (void)s; return 0; }

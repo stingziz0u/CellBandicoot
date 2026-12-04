@@ -22,6 +22,7 @@
 #include <rsx/rsx.h>
 #include <rsx/gcm_sys.h>
 #include <sysutil/video.h>
+#include <sys/systime.h>
 
 #include "ps3_video.h"
 #include "ps3_log.h"
@@ -259,9 +260,19 @@ void PS3_Video_Shutdown(void)
 }
 
 /* Bloquea solo si los dos buffers no mostrados estan en vuelo. */
+static unsigned long long s_flipwait_us = 0;   /* [perf]: the render thread waiting for the screen */
+
+unsigned long long PS3_Video_FlipWaitUs(void)
+{
+    unsigned long long t = s_flipwait_us;
+    s_flipwait_us = 0;
+    return t;
+}
+
 static void wait_flips(void)
 {
     int waited = 0;
+    u64 t0 = sysGetSystemTime();
     while ((int)(s_flip_queued - s_flip_completed) > RSX_FB_COUNT - 2) {
         usleep(100);
         if (++waited > 20000) {
@@ -270,6 +281,7 @@ static void wait_flips(void)
             break;
         }
     }
+    s_flipwait_us += sysGetSystemTime() - t0;
 }
 
 void PS3_Video_BeginFrame(void)

@@ -1429,9 +1429,17 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
 #ifndef PSX
     /* CellBandicoot: the HUD (category 0x200: the counters, their icons)
        stays where it is when the 16:9 view is narrowed (c1_play.c) */
+    extern void C1P_KeepBegin(void), C1P_KeepBeginZ(float), C1P_KeepEnd(void);
+    extern float C1P_FlyZoom(const void*), c1_ot_zoom;
     if (category == 0x200) {
-      extern void C1P_KeepBegin(void), C1P_KeepEnd(void);
       C1P_KeepBegin();
+      GoolObjectTransform(obj);
+      C1P_KeepEnd();
+    }
+    /* a pickup flying to the HUD (2D, another category): from the narrowed
+       view to the HUD's (c1_play.c) */
+    else if ((obj->status_b & GOOL_FLAG_2D) && c1_ot_zoom != 1.0f) {
+      C1P_KeepBeginZ(C1P_FlyZoom(obj));
       GoolObjectTransform(obj);
       C1P_KeepEnd();
     }
