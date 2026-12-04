@@ -4,7 +4,8 @@
 // three rows (TEXCOORD1..3): the model to the screen, homogeneous, already in
 // clip space (the 4:3 or 16:9 scale, y up, the 16:9 narrower view):
 //   x = r0 . (v, 1),  y = r1 . (v, 1),  w = r2 . (v, 1) = the depth
-// z is 0 (no depth buffer: the ordering table's order is the PSX's).
+// z: the depth test of the 16:9 fill only (otherwise the ordering table's
+// order is the PSX's); par.z 0 puts the HUD's nearest.
 // The game's screen-space primitives (sprites, the HUD's) come with rows
 // that only scale x and y, and w 1.
 void main(float4 pos : POSITION,
@@ -20,7 +21,14 @@ void main(float4 pos : POSITION,
           out float2 ouv  : TEXCOORD0)
 {
     float4 p = float4(pos.xyz, 1.0);
-    opos = float4(dot(r0, p), dot(r1, p), 0.0, dot(r2, p));
+    float w = dot(r2, p);
+    // z (par.z, ps3_rsx.c's draw_verts3): 0 the depth test off, as before;
+    // 1/2 the HUD's: -w, the nearest; 1: w - 32, the depth 1 - 16/w (w the
+    // PSX's z, up to ~22000: steps of ~1.5 there), as the PSX renderer's
+    // (c1_play.c, C1_DEPTH_K). With the depth test the RSX clamps the depth
+    // (no near clipping: PS3_Rsx_Depth)
+    float z = par.z > 0.75 ? w - 32.0 : (par.z > 0.25 ? -w : 0.0);
+    opos = float4(dot(r0, p), dot(r1, p), z, w);
     ocol = col;
     opar = par;
     ouv  = uv;

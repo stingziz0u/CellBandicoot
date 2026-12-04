@@ -1289,6 +1289,10 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   prim->texid = texid;
   prim->flags = info.semi_trans;
   if (gm >= 0) { prim->flags |= PRIM_GPU(gm); }
+  /* the 16:9 depth test (c1_play.c): the fill's polygons apart, the sky
+     writes no depth */
+  if (extra) { prim->flags |= PRIM_FLAG_FILL; }
+  if ((extra || fill_map_on) && world->header->is_backdrop) { prim->flags |= PRIM_FLAG_SKY; }
 #ifdef CFLAGS_EXTENSIONS
   if (ext_config.enable_hwpersp && world->header->is_backdrop) {
     prim->flags |= PRIM_FLAG_BACKDROP;

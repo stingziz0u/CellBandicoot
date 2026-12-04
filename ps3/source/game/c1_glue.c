@@ -467,12 +467,21 @@ static void FrameRate(void)
            end screen, the intro and the ending */
         int lvl = ns.ldat && ns.ldat->lid != LID_TITLE && ns.ldat->lid != LID_LEVELEND
                   && ns.ldat->lid != LID_INTRO && ns.ldat->lid != LID_GAMEWIN;
+        /* the island map (the title's level, title_state 15): the fill too,
+           not the narrowing (patch 30 left it out with the title's logo) */
+        int map = ns.ldat && ns.ldat->lid == LID_TITLE && title_state == 15;
         float z = wide && lvl ? 1.0f + (float)(s_play ? C1_MenuWideFov() : 0) / 30.0f : 1.0f;
         c1_ot_zoom = z;
         /* the fill only in a level's play (the title, the map, the level's
            end are not: the title's logo was drawn twice) */
-        c1_world_fill = (wide || ext_config.fps_mode) && lvl;
+        c1_world_fill = (wide || ext_config.fps_mode) && (lvl || map);
         if (c1_fill_mode == 1) c1_world_fill = 0;
+        /* the fill depth-tested (c1_play.c's ot_draw): shown only where
+           nothing of the PSX's list is nearer */
+        {
+            extern int c1_depth_on;
+            c1_depth_on = c1_world_fill;
+        }
         /* 16:9: the fill also takes the neighbours' neighbours' worlds that
            are in memory (the wider view sees further into the next areas) */
         {
@@ -480,9 +489,9 @@ static void FrameRate(void)
 #ifdef C1_HOSTTEST
             static int fd = -1;
             if (fd < 0) fd = getenv("FILLDEPTH") ? atoi(getenv("FILLDEPTH")) : 0;
-            c1_fill_depth = fd ? fd : (wide && lvl ? 2 : 1);
+            c1_fill_depth = fd ? fd : (wide && (lvl || map) ? 2 : 1);
 #else
-            c1_fill_depth = wide && lvl ? 2 : 1;
+            c1_fill_depth = wide && (lvl || map) ? 2 : 1;
 #endif
             if (c1_fill_mode >= 2) c1_fill_depth = c1_fill_mode - 2;
         }

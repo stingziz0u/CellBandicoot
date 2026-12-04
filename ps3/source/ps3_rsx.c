@@ -130,6 +130,7 @@ static u32      s_frames = 0, s_draws = 0, s_verts = 0;
 
 /* ------------------------------------------------------------------ */
 
+static int s_depth = C1_DEPTH_OFF;    /* PS3_Rsx_Depth's */
 static int s_filter = 0, s_wide = 0, s_res = 2;    /* Options */
 static float s_xscale = 1.0f / 256.0f;  /* the game's x to clip space */
 static int s_overscan = 0;               /* Options: TV overscan, % */
@@ -427,9 +428,11 @@ static void rx_BeginFrame(void)
     /* The PSX: no depth, no culling here (the game culls), painter's order. */
     rsxSetDepthTestEnable(ctx, GCM_FALSE);
     rsxSetDepthWriteEnable(ctx, GCM_FALSE);
+    rsxSetZMinMaxControl(ctx, GCM_TRUE, GCM_FALSE, GCM_FALSE);   /* the default */
     rsxSetCullFaceEnable(ctx, GCM_FALSE);
     rsxSetAlphaTestEnable(ctx, GCM_FALSE);
     rsxSetShadeModel(ctx, GCM_SHADE_MODEL_SMOOTH);
+    s_depth = C1_DEPTH_OFF;
 
     s_prog = -1;
     use_program(ctx, 0);
@@ -447,6 +450,34 @@ static void rx_BeginFrame(void)
 }
 
 static void present_offscreen(void);
+
+/* The 16:9 depth test (c1_play.c's ot_draw, the RSX's owner): the PSX's
+ * order for everything as before, writing its depth; then the fill (the
+ * sides' polygons the 4:3 list leaves out) tested against it. Texels of
+ * alpha 0 (the PSX's transparent ones, invisible anyway) write no depth. */
+void PS3_Rsx_Depth(int mode)
+{
+    gcmContextData *ctx = PS3_Video_Context();
+
+    if (!s_ready || !ctx || mode == s_depth) return;
+    if (!s_in_frame) rx_BeginFrame();
+    /* with the depth test: the depth clamped, nothing clipped at the near
+       plane (z = -w, the HUD's; the PSX culls the polygons too near itself) */
+    rsxSetZMinMaxControl(ctx, mode == C1_DEPTH_OFF, mode != C1_DEPTH_OFF, GCM_FALSE);
+    if (mode == C1_DEPTH_OFF) {
+        rsxSetDepthTestEnable(ctx, GCM_FALSE);
+        rsxSetDepthWriteEnable(ctx, GCM_FALSE);
+        rsxSetAlphaTestEnable(ctx, GCM_FALSE);
+    }
+    else {
+        rsxSetDepthTestEnable(ctx, GCM_TRUE);
+        rsxSetDepthFunc(ctx, mode == C1_DEPTH_WRITE || mode == C1_DEPTH_WRITE_NEAR ? GCM_ALWAYS : GCM_LESS);
+        rsxSetDepthWriteEnable(ctx, mode == C1_DEPTH_TEST_NOWRITE ? GCM_FALSE : GCM_TRUE);
+        rsxSetAlphaFunc(ctx, GCM_GREATER, 0);
+        rsxSetAlphaTestEnable(ctx, GCM_TRUE);
+    }
+    s_depth = mode;
+}
 
 static void rx_EndFrame(void)
 {
@@ -531,7 +562,7 @@ static void draw_verts(const c1_dvert_t *v, int n, rtex_t *tex, int blend, int s
     for (i = 0; i < n; i++, o++) {
         o->x = v[i].x * s_xscale;
         o->y = v[i].y * (-1.0f / 120.0f);      /* the PSX's y goes down */
-        o->z = 0.0f;
+        o->z = s_depth ? v[i].z : 0.0f;
         o->w = 1.0f;
         o->u = v[i].u;
         o->v = v[i].v;
@@ -602,6 +633,7 @@ static void draw_verts3(const c1_gvert_t *v, int n, rtex_t *tex, int blend, int 
     rvert3_t *o;
     uint8_t p0 = shade == C1_SHADE_COLOR ? 0 : 255;
     uint8_t p1 = shade == C1_SHADE_TEX2X ? 255 : 0;
+    uint8_t p2 = s_depth == C1_DEPTH_OFF ? 0 : s_depth == C1_DEPTH_WRITE_NEAR ? 128 : 255;   /* c1_vp3's z */
     int i, m;
 
     if (!s_ready || !ctx || n < 3) return;
@@ -628,7 +660,7 @@ static void draw_verts3(const c1_gvert_t *v, int n, rtex_t *tex, int blend, int 
         o->u = v[i].u;
         o->v = v[i].v;
         o->col[0] = v[i].r; o->col[1] = v[i].g; o->col[2] = v[i].b; o->col[3] = v[i].a;
-        o->par[0] = p0; o->par[1] = p1; o->par[2] = 0; o->par[3] = 0;
+        o->par[0] = p0; o->par[1] = p1; o->par[2] = p2; o->par[3] = 0;
         memcpy(o->r, s_xf[m], sizeof(o->r));
     }
     s_head = (s_head + bytes + 15u) & ~15u;

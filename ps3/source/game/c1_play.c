@@ -77,9 +77,14 @@ static int s_rec_nv = 0, s_rec_nb = 0, s_rec_on = 0, s_rec_3d = 0;
 static float s_rec_xf[C1_XF_MAX][C1_XF_FLOATS];
 static int s_rec_xf_n = 0;
 
+/* the 16:9 depth test (ot_draw): the batch's mode (-1: none, as before),
+ * the next primitive's, and whether its vertices carry their depth */
+static int s_dmode = -1, s_dmode_next = -1, s_dz = 0;
+
 static void flush(void)
 {
     if (s_n) {
+        if (s_dmode >= 0) PS3_Rsx_Depth(s_dmode);
         if (s_3d) PS3_Rsx_Draw3(s_gbatch, s_n, s_tex, s_blend, s_shade);
         else      PS3_Rsx_Draw(s_batch, s_n, s_tex, s_blend, s_shade);
         if (s_rec_on && s_rec_nb < REC_BATCHES && s_rec_nv + s_n <= REC_VERTS) {
@@ -98,11 +103,13 @@ static void flush(void)
 
 static void use(int tex, int blend, int shade)
 {
-    if (tex != s_tex || blend != s_blend || shade != s_shade || s_n + 6 > BATCH_MAX) {   /* a quad: 6 */
+    if (tex != s_tex || blend != s_blend || shade != s_shade || s_n + 6 > BATCH_MAX
+     || s_dmode_next != s_dmode) {   /* a quad: 6 */
         flush();
         s_tex = tex;
         s_blend = blend;
         s_shade = shade;
+        s_dmode = s_dmode_next;
     }
 }
 
@@ -112,7 +119,8 @@ static void use(int tex, int blend, int shade)
  * primitives the HUD objects add: C1P_KeepBegin/End). */
 float c1_ot_zoom = 1.0f;
 int c1_keep_on = 0;                  /* between KeepBegin and KeepEnd (soft.c) */
-float c1_keep_zoom = 1.0f;           /* the range's narrowing: 1 the HUD's (soft.c) */
+float c1_keep_zoom = 1.0f;
+int c1_depth_on = 0;                 /* the 16:9 depth test (c1_glue.c sets it) */           /* the range's narrowing: 1 the HUD's (soft.c) */
 #define KEEP_MAX 64
 static uint32_t s_keep_lo[KEEP_MAX], s_keep_hi[KEEP_MAX];
 static float s_keep_z[KEEP_MAX];
@@ -201,6 +209,7 @@ typedef struct {
     int keep_m[KEEP_MAX];
     float zoom;                              /* c1_ot_zoom */
     int xf_n;                                /* c1_xf_n */
+    int depth;                               /* c1_depth_on: the 16:9 depth test */
     /* then: uint32_t prims[n]; float xf[xf_n][C1_XF_FLOATS]; float kz[xf_n] */
 } ot_job_t;
 static const ot_job_t *s_job;
@@ -274,6 +283,7 @@ static void vert(const vec *v, const rgba *c, const fvec *uv)
     o->g = (uint8_t)(c->g >> 24);
     o->b = (uint8_t)(c->b >> 24);
     o->a = 255;
+    o->z = s_dz && v->z > 0 ? 1.0f - 2.0f * C1_DEPTH_K / (float)v->z : -1.0f;   /* as c1_vp3.vcg's */
 }
 
 /* the GPU renderer's: a vertex of the model (transform m) or of the screen */
@@ -323,9 +333,11 @@ static void ot_draw(void *arg)
     const uint32_t *list = (const uint32_t *)(j + 1);
     const float *xf = (const float *)(list + ((j->n + 3) & ~3));
     const float *kz = xf + j->xf_n * C1_XF_FLOATS;
-    int k, i;
+    int k, i, pass;
 
     s_job = j;
+    s_dmode = s_dmode_next = -1;
+    s_dz = 0;
     s_n = 0;
     s_tex = s_blend = s_shade = -1;
     s_rec_on = 1;
@@ -342,9 +354,30 @@ static void ot_draw(void *arg)
     s_rec_zoom = j->zoom;
     s_inset = PS3_Rsx_Filtering();
     s_inset_tex = -1;
+    /* 16:9 (j->depth): first everything but the fill in the PSX's order,
+       each opaque 3D polygon writing its depth (always passing: the order
+       stays the PSX's), the HUD's at the nearest; then the fill (the sides'
+       polygons the 4:3 list leaves out) tested against it: shown only where
+       nothing nearer is. Before, the fill had a slot in the PSX's order,
+       which lags behind the depths: it covered nearer walls or went behind
+       farther ones (pop-in at the sides). */
+    for (pass = 0; pass < (j->depth ? 2 : 1); pass++)
     for (k = 0; k < j->n; k++) {
         prim_struct *prim = (prim_struct *)(uintptr_t)list[k];
+        int pf = prim->type == 1 ? ((poly3i *)prim)->flags : prim->type >= 2 ? ((poly4i *)prim)->flags : 0;
+        /* the fill's sky stays in the PSX's order (behind, soft.c) */
+        int late = (pf & PRIM_FLAG_FILL) && !(pf & PRIM_FLAG_SKY);
+        if (j->depth && late != (pass == 1)) continue;
         s_z = zoom_of(prim);
+        if (j->depth) {
+            int opaque = (pf & 3) == 3, flat = s_kept || (pf & PRIM_FLAG_SCREEN);
+            if (pass == 1) s_dmode_next = opaque ? C1_DEPTH_TEST : C1_DEPTH_TEST_NOWRITE;
+            else if (flat) s_dmode_next = opaque ? C1_DEPTH_WRITE_NEAR : C1_DEPTH_OFF;   /* the HUD: depth 0 */
+            else if (!opaque || (pf & (PRIM_FLAG_SKY | PRIM_FLAG_BACKDROP | PRIM_FLAG_HIGHLIGHT)))
+                s_dmode_next = C1_DEPTH_OFF;   /* as c1's gl.c: no depth written */
+            else s_dmode_next = C1_DEPTH_WRITE;
+            s_dz = !flat;
+        }
         if (prim->type == 1) {
             poly3i *p = (poly3i *)prim;
             int tex = p->texid > 0 ? p->texid : 0;
@@ -371,6 +404,9 @@ static void ot_draw(void *arg)
         }
     }
     flush();
+    if (j->depth) PS3_Rsx_Depth(C1_DEPTH_OFF);
+    s_dmode = s_dmode_next = -1;
+    s_dz = 0;
     s_rec_on = 0;
     s_z = 1.0f;
     s_kept = 0;
@@ -412,6 +448,7 @@ void C1P_DrawOT(void)
     memcpy(j->keep_m, s_keep_m, sizeof(j->keep_m));
     j->zoom = c1_ot_zoom;
     j->xf_n = xn;
+    j->depth = c1_depth_on;
     list = (uint32_t *)(j + 1);
     memcpy(list, s_lin, (size_t)n * 4);
     xf = (float *)(list + ((n + 3) & ~3));

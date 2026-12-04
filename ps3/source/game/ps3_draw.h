@@ -20,6 +20,7 @@ typedef struct {
     float   x, y;            /* PSX screen */
     float   u, v;            /* 0..1 over the texture */
     uint8_t r, g, b, a;
+    float   z;               /* clip space (w 1), with PS3_Rsx_Depth on: C1_DEPTH_K */
 } c1_dvert_t;
 
 /* The GPU renderer's vertices (Options: Renderer GPU): as the game's models
@@ -97,6 +98,14 @@ void PS3_Rsx_StopThread(void);
 int  PS3_Rsx_ThreadOn(void);
 void PS3_Rsx_WaitFrames(int maxpending);   /* at most maxpending frames left to draw */
 unsigned long long PS3_Rsx_RenderUs(void);
+/* The 16:9 depth test (c1_play.c's ot_draw only: the RSX's owner then).
+ * The depth is 1 - 1/(the PSX's z), 0 for the screen's (the HUD). */
+enum { C1_DEPTH_OFF, C1_DEPTH_WRITE, C1_DEPTH_TEST, C1_DEPTH_TEST_NOWRITE,
+       C1_DEPTH_WRITE_NEAR };   /* the HUD's: written at the nearest */
+/* c1_dvert_t.z with the depth test: 1 - 2K/z (the PSX's z, clip space: the
+ * depth 1 - K/z), -1 the nearest; c1_vp3.vcg's the same */
+#define C1_DEPTH_K 16.0f
+void PS3_Rsx_Depth(int mode);
 void PS3_Rsx_Stats(unsigned long long *work, unsigned long long *flipwait,
                    unsigned long long *gpu, unsigned long long *gamewait);   /* [perf] */  /* the render thread's work since the last call */
 /* fn(arg) on the render thread, in order: arg is the returned buffer (size

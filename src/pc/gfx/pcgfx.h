@@ -6,6 +6,8 @@
 #define PRIM_FLAG_BACKDROP 4
 #define PRIM_FLAG_HIGHLIGHT 8
 #define PRIM_FLAG_SCREEN 16
+#define PRIM_FLAG_FILL 32      /* CellBandicoot: a 16:9 fill polygon (soft.c), drawn after the rest with the depth test */
+#define PRIM_FLAG_SKY 64       /* CellBandicoot: a backdrop world's (the sky): no depth written */
 
 /* gfx primitive types */
 #define PRIM_NEXT(p) (void*)((int)((p)->next) & ~3)
