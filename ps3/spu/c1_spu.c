@@ -64,7 +64,29 @@ static void dma_out(const void *ls, uint32_t ea, uint32_t size)
 void *C1A_SpuFetch(void *ls, uint32_t ea, uint32_t size) { return dma_in(ls, ea, size); }
 void C1A_SpuPut(const void *ls, uint32_t ea, uint32_t size) { dma_out(ls, ea, size); }
 
-static uint32_t taken[4] __attribute__((aligned(16)));
+/* The job's claim word (raw[244], c1_vtx.h's C1V_CLAIM): its seq while no
+   one has it, 0 once taken. The mailbox only says where to look: the PPU
+   may have taken the job itself (PS3_Spu_Wait: a job no SPU had started),
+   then this SPU leaves it. Atomic on the slot's second 128 bytes (getllar /
+   putllc, the PPU's lwarx/stwcx on the same line). Returns the seq taken,
+   0 if someone else has it. */
+static uint8_t line[128] __attribute__((aligned(128)));
+
+static uint32_t claim(uint32_t ea)
+{
+  volatile uint32_t *w = (volatile uint32_t *)&line[244 - 128];
+  uint32_t seq;
+
+  for (;;) {
+    mfc_getllar(line, ea + 128, 0, 0);
+    (void)mfc_read_atomic_status();
+    seq = *w;
+    if (seq == 0) return 0;
+    *w = 0;
+    mfc_putllc(line, ea + 128, 0, 0);
+    if ((mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0) return seq;   /* ours */
+  }
+}
 
 int main(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4)
 {
@@ -75,12 +97,8 @@ int main(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4)
   for (;;) {
     ea = spu_read_in_mbox();
     if (ea == 0) break;
+    if (!claim(ea)) continue;          /* the PPU did it */
     dma_in(&job, ea, 256);
-    /* taken: the job's seq at raw[244] (a job not answered: did an SPU get
-       it? ps3_spu.c's log) */
-    taken[1] = j->seq;
-    mfc_put(&taken[1], ea + 244, 4, TAG, 0, 0);
-    dma_wait();
     if (j->kind == C1V_WORLD) {
       void *in = dma_in(in_buf, j->ea_in, j->n * 8);
       C1V_Run(j, in, 0, out_buf);

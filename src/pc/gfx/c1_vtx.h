@@ -79,6 +79,7 @@ typedef union {
   uint8_t raw[256];
 } __attribute__((aligned(128))) c1_vslot_t;
 #define C1V_DONE(s) ((volatile uint32_t*)&(s)->raw[240])
+#define C1V_CLAIM(s) ((volatile uint32_t*)&(s)->raw[244])   /* seq: free; 0: taken (c1_spu.c) */
 
 #ifndef __SPU__
 /* The SPUs (ps3/source/ps3_spu.c; the PC test: none). Submit: 1 if an SPU
@@ -86,6 +87,7 @@ typedef union {
 int  PS3_Spu_Submit(c1_vslot_t *s);
 void PS3_Spu_Wait(c1_vslot_t *s);
 int  PS3_Spu_Enabled(void);
+int  PS3_Spu_TrySteal(c1_vslot_t *s);   /* 1: the PPU has it now (not started by an SPU) */
 #endif
 
 #endif

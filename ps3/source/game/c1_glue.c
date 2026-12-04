@@ -264,6 +264,13 @@ static void HashPrims(int *count, uint32_t *hash)
                 if (nv == 3) { poly3i *q = (poly3i *)p; v = &q->verts[i]; c = &q->colors[i]; uv = &q->uvs[i]; texid = q->texid; flags = q->flags; }
                 else         { poly4i *q = (poly4i *)p; v = &q->verts[i]; c = &q->colors[i]; uv = &q->uvs[i]; texid = q->texid; flags = q->flags; }
 #ifdef C1_HOSTTEST
+                if (dumping && i == 0) {
+                    extern void *c1_fillprims[]; extern int c1_fillprims_n; int k, fl = 0;
+                    for (k = 0; k < c1_fillprims_n; k++)
+                        if ((char *)c1_fillprims[k] == (char *)p) { fl = 2; break; }    /* a list polygon */
+                        else if ((char *)c1_fillprims[k] == (char *)p + 1) { fl = 1; break; }  /* a fill one */
+                    printf("Q %d fill %d\n", n, fl);
+                }
                 if (dumping)
                     printf("P %d v%d %d %d %d c %u %u %u t %d f %d uv %d %d b %d\n", n, i,
                            v->c[0], v->c[1], v->c[2], (unsigned)c->c[0] >> 24, (unsigned)c->c[1] >> 24,

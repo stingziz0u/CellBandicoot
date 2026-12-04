@@ -81,8 +81,20 @@ static int sim_n = 0;
 static int sim_on(void) { if (spusim < 0) spusim = getenv("SPUSIM") && atoi(getenv("SPUSIM")); return spusim; }
 int PS3_Spu_Submit(c1_vslot_t *s)
 {
+    static unsigned seq = 0;
     if (!sim_on() || sim_n >= SIM_MAX) return 0;
+    s->j.seq = ++seq;
     sim_q[sim_n++] = s;
+    return 1;
+}
+/* the PPU taking a job no SPU started: here every other one */
+int PS3_Spu_TrySteal(c1_vslot_t *s)
+{
+    int i;
+    if (!sim_on() || !(s->j.seq & 1)) return 0;
+    for (i = 0; i < sim_n && sim_q[i] != s; i++);
+    if (i == sim_n) return 0;
+    sim_q[i] = sim_q[--sim_n];
     return 1;
 }
 void PS3_Spu_Wait(c1_vslot_t *s)

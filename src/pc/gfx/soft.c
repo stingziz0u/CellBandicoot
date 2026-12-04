@@ -1108,6 +1108,9 @@ static fill_nb_t fill_nb[FILL_NB_MAX]; /* the neighbours' worlds in memory */
 /* how far from the zone the fill looks: 1 its neighbours, 2 theirs too (the
    16:9: what the wider view shows of the next areas; c1_glue.c) */
 int c1_fill_depth = 1;
+#ifdef C1_HOSTTEST
+void *c1_fillprims[65536]; int c1_fillprims_n;   /* DUMP: which are the fill's */
+#endif
 /* Where a fill polygon goes in the ordering table. The list's polygons get
    the PSX's slots: each no nearer than the one before, so most end up 4 to
    60 slots behind their depth. fill_lmap: by true depth, the slot the list
@@ -1291,8 +1294,15 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   z_idx = far - (z_sum/32);
   z_idx = limit(z_idx, 0, 0x7FF);
   z_true = z_idx;
-  if (extra) /* among the list's polygons of its depth (FillMap) */
-    z_idx = fill_fmap[z_idx];
+  if (extra) {
+    /* among the list's polygons of its depth (FillMap); the backdrop (the
+       sky around the camera: its depth is its own, near) behind them all,
+       as the list draws its own backdrop first */
+    if (world->header->is_backdrop)
+      z_idx = slots > 0 ? (z_idx * slots) / 0x800 : 0;
+    else
+      z_idx = fill_fmap[z_idx];
+  }
 #ifdef CFLAGS_EXTENSIONS
   else if (ext_config.enable_hwpersp) {}
 #endif
@@ -1301,6 +1311,9 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   else
     z_idx = *min_z_idx;
   if (fill_map_on && z_idx > fill_lmap[z_true]) { fill_lmap[z_true] = (int16_t)z_idx; }
+#ifdef C1_HOSTTEST
+  if (c1_fillprims_n < 65536) { c1_fillprims[c1_fillprims_n++] = (char*)prim + (extra ? 1 : 0); }
+#endif
   next = ((poly3i * P32 *)ot)[z_idx];
   prim->next = next;
   prim->type = 1;
@@ -1321,12 +1334,10 @@ static int SwWorldXform(int *wm, sw_transform_struct *params, int world_idx, sw_
   return wm[world_idx];
 }
 
-/* one world's vertices: jobs of up to 512 (the SPUs share a big world; with
-   the SPUs on, one job in four stays for the PPU, done while they work:
-   SwWorldPpuJobs), into the pool; 0 when it has no room */
+/* one world's vertices: jobs of up to 512 (the SPUs share a big world; the
+   PPU takes the ones they have not started: SwWorldJobs), into the pool; 0
+   when it has no room */
 #define WV_CHUNK 512
-static struct { c1_vjob_t *j; const wgeo_vertex *in; c1_wv_t *out; } wv_ppu[WV_JOBS];
-static int wv_ppu_n, wv_chunks;
 
 static const c1_wv_t *SwWorldVerts(zone_world *world, sw_transform_struct *params, int *used) {
   c1_wv_t *out;
@@ -1352,13 +1363,7 @@ static const c1_wv_t *SwWorldVerts(zone_world *world, sw_transform_struct *param
     j->ox = params->screen.x; j->oy = params->screen.y;
     j->proj = params->screen_proj;
     j->hw = c1_view_half_w; j->hh = c1_view_half_h;
-    if (s != &local && (wv_chunks++ & 3) == 3 && PS3_Spu_Enabled() && wv_ppu_n < WV_JOBS) {
-      /* the PPU's share: after the SPUs have theirs */
-      wv_ppu[wv_ppu_n].j = j; wv_ppu[wv_ppu_n].in = &world->vertices[k]; wv_ppu[wv_ppu_n].out = &out[k];
-      wv_ppu_n++;                          /* (kind stays: C1V_Run needs it) */
-      c1_wjobs_ppu++;
-    }
-    else if (s == &local || !PS3_Spu_Submit(s)) {
+    if (s == &local || !PS3_Spu_Submit(s)) {
       C1V_Run(j, &world->vertices[k], 0, &out[k]);
       if (s != &local) { s->j.kind = 0; }   /* done here */
       c1_wjobs_ppu++;
@@ -1381,7 +1386,7 @@ static void SwWorldJobs(sw_transform_struct *params, sw_shader_t pre_shader, int
   uint32_t tag;
   int i, j, k, n_seen, used, nw_count;
 
-  wv_njobs = 0; fill_nb_n = 0; used = 0; wv_ppu_n = 0; wv_chunks = 0;
+  wv_njobs = 0; fill_nb_n = 0; used = 0;
   for (i=0;i<8;i++) { wv_zone[i] = 0; }
   zh = cur_zone ? (zone_header*)cur_zone->items[0] : 0;
   nw_count = zh ? (int)zh->world_count : 8;
@@ -1420,9 +1425,17 @@ static void SwWorldJobs(sw_transform_struct *params, sw_shader_t pre_shader, int
           trans.x = wh->trans_x - (params->trans.x >> 8);
           trans.y = wh->trans_y - (params->trans.y >> 8);
           trans.z = wh->trans_z - (params->trans.z >> 8);
-          nw->trans.x = (params->m_rot.m[0][0]*trans.x+params->m_rot.m[0][1]*trans.y+params->m_rot.m[0][2]*trans.z)>>12;
-          nw->trans.y = (params->m_rot.m[1][0]*trans.x+params->m_rot.m[1][1]*trans.y+params->m_rot.m[1][2]*trans.z)>>12;
-          nw->trans.z = (params->m_rot.m[2][0]*trans.x+params->m_rot.m[2][1]*trans.y+params->m_rot.m[2][2]*trans.z)>>12;
+          /* in 64 bits: the neighbours' neighbours can be far enough for
+             32 bits to wrap (polygons thrown across the sky) */
+          {
+            int64_t tx, ty, tz;
+            tx = ((int64_t)params->m_rot.m[0][0]*trans.x+(int64_t)params->m_rot.m[0][1]*trans.y+(int64_t)params->m_rot.m[0][2]*trans.z)>>12;
+            ty = ((int64_t)params->m_rot.m[1][0]*trans.x+(int64_t)params->m_rot.m[1][1]*trans.y+(int64_t)params->m_rot.m[1][2]*trans.z)>>12;
+            tz = ((int64_t)params->m_rot.m[2][0]*trans.x+(int64_t)params->m_rot.m[2][1]*trans.y+(int64_t)params->m_rot.m[2][2]*trans.z)>>12;
+            if (tx < -0x7FFFFF || tx > 0x7FFFFF || ty < -0x7FFFFF || ty > 0x7FFFFF || tz < -0x7FFFFF || tz > 0x7FFFFF)
+              { continue; }          /* far beyond anything shown */
+            nw->trans.x = (int32_t)tx; nw->trans.y = (int32_t)ty; nw->trans.z = (int32_t)tz;
+          }
           nw->header = wh;
           nw->polygons = (wgeo_polygon*)wgeo->items[1];
           nw->vertices = (wgeo_vertex*)wgeo->items[2];
@@ -1442,9 +1455,14 @@ static void SwWorldJobs(sw_transform_struct *params, sw_shader_t pre_shader, int
       }
     }
   }
-  for (i=0;i<wv_ppu_n;i++) {            /* the PPU's share, the SPUs working */
-    C1V_Run(wv_ppu[i].j, wv_ppu[i].in, 0, wv_ppu[i].out);
-    wv_ppu[i].j->kind = 0;               /* done: not to wait for */
+  /* the PPU helps: from the last job back, the ones no SPU has started yet
+     (PS3_Spu_TrySteal); then it waits for the SPUs' */
+  for (i=wv_njobs-1;i>=0;i--) {
+    c1_vjob_t *jj = &wv_jobs[i].j;
+    if (!jj->kind || !PS3_Spu_TrySteal(&wv_jobs[i])) { continue; }
+    C1V_Run(jj, (const void*)(uintptr_t)jj->ea_in, 0, (void*)(uintptr_t)jj->ea_out);
+    jj->kind = 0;
+    c1_wjobs_ppu++; c1_wjobs_spu--;
   }
   {
     unsigned long long tw = C1_TimeUs();
@@ -1495,6 +1513,9 @@ static void SwTransformAndShadeWorlds(
   poly_ids = poly_id_list->ids;
   min_z_idx = 0x7FF;
   for (i=0;i<8;i++) { wm[i] = -2; }
+#ifdef C1_HOSTTEST
+  { extern int c1_fillprims_n; c1_fillprims_n = 0; }
+#endif
   fill_map_on = fill;
   if (fill) { memset(fill_lmap, 0xFF, sizeof(fill_lmap)); }
   for (i=poly_id_list->len-1;i>=0;i--)

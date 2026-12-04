@@ -134,6 +134,8 @@ int PS3_Spu_Submit(c1_vslot_t *s)
     *C1V_DONE(s) = 0;
     j->ea_done = (u32)(uintptr_t)C1V_DONE(s);
     __asm__ volatile ("sync" ::: "memory");
+    *C1V_CLAIM(s) = j->seq;                       /* free to take (c1_spu.c's claim) */
+    __asm__ volatile ("sync" ::: "memory");
     w = s_rr++ % WORKERS;
     s->raw[252] = (u8)w;                          /* (the log of a job not answered) */
     if (sysSpuThreadWriteMb(s_thr[w], (u32)(uintptr_t)s) != 0) return 0;
@@ -158,6 +160,20 @@ static int wait_done(c1_vslot_t *s, u32 seq)
     return 1;
 }
 
+/* The PPU takes a job no SPU has started (the claim word still its seq):
+ * 1, the caller works it out. Then the SPU that gets its address leaves it.
+ * (Patch 28's log: jobs no SPU had taken for 100 ms, the SPUs off.) */
+unsigned c1_spu_stolen = 0;
+
+int PS3_Spu_TrySteal(c1_vslot_t *s)
+{
+    u32 seq = s->j.seq;
+    if (!seq) return 0;
+    if (!__sync_bool_compare_and_swap(C1V_CLAIM(s), seq, 0)) return 0;
+    c1_spu_stolen++;
+    return 1;
+}
+
 void PS3_Spu_Wait(c1_vslot_t *s)
 {
     static u8 check[MAXV * 32] __attribute__((aligned(128)));
@@ -167,19 +183,20 @@ void PS3_Spu_Wait(c1_vslot_t *s)
     void *out = (void *)(uintptr_t)j->ea_out;
     u32 bytes = j->n * (j->kind == C1V_WORLD ? sizeof(c1_wv_t) : sizeof(c1_ov_t));
 
+    if (*C1V_DONE(s) != j->seq && PS3_Spu_TrySteal(s)) {   /* not started: here */
+        C1V_Run(j, in, nx, out);
+        return;
+    }
     if (!wait_done(s, j->seq)) {
-        {
-            u32 tk = ((volatile u32 *)s->raw)[61];       /* raw[244]: the SPU took it */
-            int i;
-            ps3_logf("[spu] job %u (kind %u, %u vertices, in 0x%08x out 0x%08x, worker %u): no answer in 100 ms; %s",
-                     (unsigned)j->seq, (unsigned)j->kind, (unsigned)j->n, (unsigned)j->ea_in,
-                     (unsigned)j->ea_out, (unsigned)(s->raw[252]),
-                     tk == j->seq ? "an SPU took it and did not finish" : "no SPU took it");
-            for (i = 0; i < THREADS; i++) {
-                s32 st = 0;
-                s32 r = sysSpuThreadGetExitStatus(s_thr[i], &st);
-                ps3_logf("[spu] thread %d: %s (status %d)", i, r == 0 ? "exited" : "running or stopped", (int)st);
-            }
+        int i;
+        /* an SPU took it and did not finish in 100 ms */
+        ps3_logf("[spu] job %u (kind %u, %u vertices, in 0x%08x out 0x%08x, worker %u): an SPU took it and did not finish in 100 ms",
+                 (unsigned)j->seq, (unsigned)j->kind, (unsigned)j->n, (unsigned)j->ea_in,
+                 (unsigned)j->ea_out, (unsigned)(s->raw[252]));
+        for (i = 0; i < THREADS; i++) {
+            s32 st = 0;
+            s32 r = sysSpuThreadGetExitStatus(s_thr[i], &st);
+            ps3_logf("[spu] thread %d: %s (status %d)", i, r == 0 ? "exited" : "running or stopped", (int)st);
         }
         off("an SPU did not answer");
         C1V_Run(j, in, nx, out);
@@ -217,6 +234,8 @@ int PS3_Spu_AudioMix(c1_avoice_t *v, int n, int frames, float *out)
     j->seq = ++s_aseq;
     if (!j->seq) j->seq = ++s_aseq;
     j->ea_done = (u32)(uintptr_t)C1V_DONE(&slot);
+    __asm__ volatile ("sync" ::: "memory");
+    *C1V_CLAIM(&slot) = j->seq;
     __asm__ volatile ("sync" ::: "memory");
     if (sysSpuThreadWriteMb(s_thr[AUDIO_SPU], (u32)(uintptr_t)&slot) != 0) return 0;
     {
