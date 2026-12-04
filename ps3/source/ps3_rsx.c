@@ -462,9 +462,6 @@ void PS3_Rsx_Depth(int mode)
 
     if (!s_ready || !ctx || mode == s_depth) return;
     if (!s_in_frame) rx_BeginFrame();
-    /* with the depth test: the depth clamped, nothing clipped at the near
-       plane (z = -w, the HUD's; the PSX culls the polygons too near itself) */
-    rsxSetZMinMaxControl(ctx, mode == C1_DEPTH_OFF, mode != C1_DEPTH_OFF, GCM_FALSE);
     if (mode == C1_DEPTH_OFF) {
         rsxSetDepthTestEnable(ctx, GCM_FALSE);
         rsxSetDepthWriteEnable(ctx, GCM_FALSE);

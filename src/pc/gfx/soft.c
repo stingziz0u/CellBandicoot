@@ -3,6 +3,8 @@
  */
 #include "soft.h"
 #include "pcgfx.h"
+#include "c1_diag.h"
+#include <stddef.h>
 #include "tex.h"
 #include "ns_swap.h"
 #include "math.h"
@@ -1102,7 +1104,8 @@ static c1_wv_t wv_pool[WV_POOL] __attribute__((aligned(128)));
 static c1_vslot_t wv_jobs[WV_JOBS];
 static int wv_njobs;
 static const c1_wv_t *wv_zone[8];    /* params->worlds[i]'s, or 0 */
-typedef struct { zone_world w; const c1_wv_t *wv; } fill_nb_t;
+typedef struct { zone_world w; const c1_wv_t *wv; int depth; uint32_t zone, eid; } fill_nb_t;
+c1_diag_t c1_diag;                   /* the fill's counts this frame (c1_diag.h) */
 #define FILL_NB_MAX 48
 static fill_nb_t fill_nb[FILL_NB_MAX]; /* the neighbours' worlds in memory */
 /* how far from the zone the fill looks: 1 its neighbours, 2 theirs too (the
@@ -1121,6 +1124,7 @@ void *c1_fillprims[65536]; int c1_fillprims_n;   /* DUMP: which are the fill's *
    as the camera moved went behind everything and vanished, and came back
    when the list took it again. */
 static int fill_map_on, fill_tfar;
+static int fill_zmin, fill_zmax;     /* the diagnostics: a world's drawn polygons' depths */
 static int16_t fill_lmap[0x800], fill_fmap[0x800];
 
 static void FillMap(int slots) {
@@ -1145,7 +1149,7 @@ static void FillMap(int slots) {
 }
 static int fill_nb_n;
 #define FILL_EDGE 24                 /* frame pixels: the band at the 4:3 edges */
-int c1_fill_inband = 1;              /* the polygons inside the 4:3 view too */
+int c1_fill_inband = 0;              /* the polygons inside the 4:3 view too (Select+L2, logs.txt) */
 #define FILL_MAX_DRAWN 8000
 static uint16_t fill_mark[8][4096];
 static uint16_t fill_gen = 0;
@@ -1246,12 +1250,12 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
       ymin = min(ymin, r_verts[ii].y); ymax = max(ymax, r_verts[ii].y);
     }
     if (xmax < -c1_view_half_w || xmin > c1_view_half_w || ymax < -c1_view_half_h || ymin > c1_view_half_h)
-      return 0;
+      { c1_diag.drop_view++; return 0; }
     /* inside the 4:3 view: kept since patch 33, shown only where the list
        drew nothing opaque (the RSX's stencil, ps3_rsx.c): the holes */
     if (!c1_fill_inband && xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
       && ymin > -120+FILL_EDGE && ymax < 120-FILL_EDGE)
-      return 0;
+      { c1_diag.drop_view++; return 0; }
     /* facing away (or edge-on): the PSX's lists hold the polygons that face
        the camera (99.5% of theirs wind this way, hosttest); the rest of a
        world, drawn among the list's by depth (FillMap), are the backs and
@@ -1260,7 +1264,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
     {
       int64_t cr = (int64_t)(r_verts[1].x-r_verts[0].x)*(r_verts[2].y-r_verts[0].y)
                  - (int64_t)(r_verts[1].y-r_verts[0].y)*(r_verts[2].x-r_verts[0].x);
-      if (cr <= 0) { return 0; }
+      if (cr <= 0) { c1_diag.drop_back++; return 0; }
     }
   }
   info_idx = poly->tinf_idx;
@@ -1282,7 +1286,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
 #ifdef C1_HOSTTEST
      { extern unsigned c1_tex_miss, c1_tex_ok; if (extra) { if (texid <= 0) c1_tex_miss++; else c1_tex_ok++; } }
 #endif
-     if (extra && texid <= 0) { return 0; } /* its texture page is not in */
+     if (extra && texid <= 0) { c1_diag.drop_tex++; return 0; } /* its texture page is not in */
   }
   else { texid = -1; }
   prim = (poly3i*)*prims_tail;
@@ -1298,6 +1302,14 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
      writes no depth */
   if (extra) { prim->flags |= PRIM_FLAG_FILL; }
   if ((extra || fill_map_on) && world->header->is_backdrop) { prim->flags |= PRIM_FLAG_SKY; }
+  /* the diagnostics (c1_diag.h): where it comes from, a corner near the
+     camera; c1_play.c tints by them (Select+L1, logs.txt) */
+  prim->flags |= PRIM_FLAG_WORLD | ((extra & 3) << PRIM_FLAG_ORG_SHIFT);
+  if (r_verts[0].z < C1_DIAG_NEAR || r_verts[1].z < C1_DIAG_NEAR || r_verts[2].z < C1_DIAG_NEAR) {
+    prim->flags |= PRIM_FLAG_NEAR;
+    c1_diag.nears[extra & 3]++;
+  }
+  c1_diag.drawn[extra & 3]++;
 #ifdef CFLAGS_EXTENSIONS
   if (ext_config.enable_hwpersp && world->header->is_backdrop) {
     prim->flags |= PRIM_FLAG_BACKDROP;
@@ -1324,7 +1336,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
       if (post_shader == SwFogShader || post_shader == SwDarkShader) {
         int32_t fend = (int32_t)(world->tag & 0xFFFF)
                      + (0x1000 >> (((world->tag >> 16) & 0xFFFF) & 31));
-        if (r_verts[0].z >= fend && r_verts[1].z >= fend && r_verts[2].z >= fend) { return 0; }
+        if (r_verts[0].z >= fend && r_verts[1].z >= fend && r_verts[2].z >= fend) { c1_diag.drop_fog++; return 0; }
       }
       z_idx = fill_fmap[z_idx];
     }
@@ -1343,6 +1355,11 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
 #ifdef C1_HOSTTEST
   if (c1_fillprims_n < 65536) { c1_fillprims[c1_fillprims_n++] = (char*)prim + (extra ? 1 : 0); }
 #endif
+  if (extra) {
+    int zz = (r_verts[0].z + r_verts[1].z + r_verts[2].z) / 3;
+    if (zz < fill_zmin) { fill_zmin = zz; }
+    if (zz > fill_zmax) { fill_zmax = zz; }
+  }
   next = ((poly3i * P32 *)ot)[z_idx];
   prim->next = next;
   prim->type = 1;
@@ -1470,6 +1487,9 @@ static void SwWorldJobs(sw_transform_struct *params, sw_shader_t pre_shader, int
           nw->vertices = (wgeo_vertex*)wgeo->items[2];
           nw->texinfos = wh->texinfos;
           nw->tag = tag;
+          fill_nb[fill_nb_n].depth = d;
+          fill_nb[fill_nb_n].zone = zq[qi]->eid;
+          fill_nb[fill_nb_n].eid = wgeo->eid;
           fill_nb[fill_nb_n].wv = pre_shader ? 0 : SwWorldVerts(nw, params, &used);
           fill_nb_n++;
         }
@@ -1538,6 +1558,22 @@ static void SwTransformAndShadeWorlds(
 #ifdef CFLAGS_EXTENSIONS
   if (ext_config.enable_hwpersp) { fill = 0; }
 #endif
+  {
+    zone_header *dzh = cur_zone ? (zone_header*)cur_zone->items[0] : 0;
+    memset(&c1_diag, 0, offsetof(c1_diag_t, nb));
+    c1_diag.on = fill;
+    c1_diag.zone = cur_zone ? cur_zone->eid : 0;
+    c1_diag.list = poly_id_list->len;
+    if (dzh) {
+      c1_diag.zone_worlds = (int)dzh->world_count;
+      c1_diag.zone_nbs = (int)dzh->neighbor_count;
+      for (i=0;i<(int)dzh->neighbor_count && i<8;i++) {
+        entry *nz = SwResident(&dzh->neighbors[i]);
+        c1_diag.nbz[i] = nz ? nz->eid : 0;
+        c1_diag.zone_nbs_in += nz != 0;
+      }
+    }
+  }
   SwWorldJobs(params, pre_shader, fill);
   poly_ids = poly_id_list->ids;
   min_z_idx = 0x7FF;
@@ -1573,7 +1609,9 @@ static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx) 
   if (!wv) { return 0; }
   poly = &world->polygons[poly_idx];
   a = wv[poly->a_idx].flags; b = wv[poly->b_idx].flags; c = wv[poly->c_idx].flags;
-  return ((a|b|c) & C1V_BAD) || ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|C1V_OC_IN));
+  if ((a|b|c) & C1V_BAD) { c1_diag.drop_cull++; return 1; }
+  if ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|(c1_fill_inband ? 0 : C1V_OC_IN))) { c1_diag.drop_view++; return 1; }
+  return 0;
 }
 
 /* the fill: the zone's worlds (the polygons not in its list), then its
@@ -1615,7 +1653,7 @@ static void SwFillWorlds(
       if (FillDrops(&params->worlds[world_idx], wv_zone[world_idx], poly_idx)) { continue; }
       drawn += SwWorldPoly(params, world_idx, poly_idx, ot, far, anim_counter,
         prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm, wv_zone[world_idx]);
-      if (drawn >= FILL_MAX_DRAWN) { return; }
+      if (drawn >= FILL_MAX_DRAWN) { c1_diag.max_hit = 1; return; }
     }
   }
   fill_params = *params;
@@ -1626,10 +1664,22 @@ static void SwFillWorlds(
     if (n > 4096) { n = 4096; }
     gm = c1_gpu && post_shader != SwDark2Shader
       ? SwGpuXform(&fill_params.m_rot, &nw->trans, &fill_params) : -1;
-    for (poly_idx=0;poly_idx<n;poly_idx++) {
-      if (FillDrops(nw, fill_nb[k].wv, poly_idx)) { continue; }
-      drawn += SwWorldPoly(&fill_params, 0, poly_idx, ot, far, anim_counter,
-        prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm, fill_nb[k].wv);
+    {
+      int org = fill_nb[k].depth >= 2 ? 3 : 2, d0 = drawn, n0 = c1_diag.nears[org];
+      c1_diag_nb_t *dn = c1_diag.nb_n < C1_DIAG_NB ? &c1_diag.nb[c1_diag.nb_n++] : 0;
+      fill_zmin = 0x7FFFFFFF; fill_zmax = -0x7FFFFFFF;
+      for (poly_idx=0;poly_idx<n;poly_idx++) {
+        if (FillDrops(nw, fill_nb[k].wv, poly_idx)) { continue; }
+        drawn += SwWorldPoly(&fill_params, 0, poly_idx, ot, far, anim_counter,
+          prims_tail, pre_shader, post_shader, &min_z_idx, org, slots, gm, fill_nb[k].wv);
+        if (drawn >= FILL_MAX_DRAWN) { c1_diag.max_hit = 1; break; }
+      }
+      if (dn) {
+        dn->eid = fill_nb[k].eid; dn->zone = fill_nb[k].zone; dn->depth = fill_nb[k].depth;
+        dn->tx = nw->trans.x; dn->ty = nw->trans.y; dn->tz = nw->trans.z;
+        dn->polys = n; dn->drawn = drawn - d0; dn->nears = c1_diag.nears[org] - n0;
+        dn->zmin = drawn > d0 ? fill_zmin : 0; dn->zmax = drawn > d0 ? fill_zmax : 0;
+      }
       if (drawn >= FILL_MAX_DRAWN) { return; }
     }
   }

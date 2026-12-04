@@ -39,6 +39,7 @@
 #include "formats/zdat.h"
 #include "pc/gfx/gl.h"
 #include "pc/gfx/pcgfx.h"
+#include "pc/gfx/c1_diag.h"
 #include "pc/time.h"
 #include "globals.h"
 
@@ -120,7 +121,12 @@ static void use(int tex, int blend, int shade)
 float c1_ot_zoom = 1.0f;
 int c1_keep_on = 0;                  /* between KeepBegin and KeepEnd (soft.c) */
 float c1_keep_zoom = 1.0f;
-int c1_depth_on = 0;                 /* the 16:9 depth test (c1_glue.c sets it) */           /* the range's narrowing: 1 the HUD's (soft.c) */
+int c1_depth_on = 0;                 /* the 16:9 depth test (c1_glue.c sets it) */
+/* the fill's diagnostics, with logs.txt (main.c's Select combos): the view
+   (0 as it is, 1 the fill's polygons tinted by where they come from, 2 the
+   same without the list's world), the depth test off (the fill in the PSX's
+   order, as patch 31), the frame's log asked for */
+int c1_diag_view = 0, c1_diag_nodepth = 0, c1_diag_dump = 0;           /* the range's narrowing: 1 the HUD's (soft.c) */
 #define KEEP_MAX 64
 static uint32_t s_keep_lo[KEEP_MAX], s_keep_hi[KEEP_MAX];
 static float s_keep_z[KEEP_MAX];
@@ -210,6 +216,7 @@ typedef struct {
     float zoom;                              /* c1_ot_zoom */
     int xf_n;                                /* c1_xf_n */
     int depth;                               /* c1_depth_on: the 16:9 depth test */
+    int diag;                                /* c1_diag_view */
     /* then: uint32_t prims[n]; float xf[xf_n][C1_XF_FLOATS]; float kz[xf_n] */
 } ot_job_t;
 static const ot_job_t *s_job;
@@ -283,7 +290,8 @@ static void vert(const vec *v, const rgba *c, const fvec *uv)
     o->g = (uint8_t)(c->g >> 24);
     o->b = (uint8_t)(c->b >> 24);
     o->a = 255;
-    o->z = s_dz && v->z > 0 ? 1.0f - 2.0f * C1_DEPTH_K / (float)v->z : -1.0f;   /* as c1_vp3.vcg's */
+    o->z = s_dz && v->z > 0 ? 1.0f - 2.0f * C1_DEPTH_K / (float)v->z : -0.98f;   /* as c1_vp3.vcg's */
+    if (o->z < -0.98f) o->z = -0.98f;        /* inside the near plane (the RSX clips at -1) */
 }
 
 /* the GPU renderer's: a vertex of the model (transform m) or of the screen */
@@ -375,6 +383,24 @@ static void ot_draw(void *arg)
         /* the fill's sky stays in the PSX's order (behind, soft.c) */
         int late = (pf & PRIM_FLAG_FILL) && !(pf & PRIM_FLAG_SKY);
         if (j->depth && late != (pass >= 1)) continue;
+        const rgba *col = 0;                 /* the diagnostics' tint, or the prim's colours */
+        if (j->diag && (pf & PRIM_FLAG_WORLD)) {
+            static rgba tc[4];
+            int org = (pf & PRIM_FLAG_ORG_MASK) >> PRIM_FLAG_ORG_SHIFT, t, r = -1, g = 0, b = 0;
+            if (j->diag == 2 && org == 0) continue;            /* the list's world hidden */
+            if (org && (pf & PRIM_FLAG_NEAR)) { r = 255; g = 40; b = 255; }   /* near the camera */
+            else if (org && (pf & PRIM_FLAG_SKY)) { r = 255; g = 230; b = 40; }
+            else if (org == 1) { r = 60; g = 230; b = 60; }    /* the zone's */
+            else if (org == 2) { r = 70; g = 130; b = 255; }   /* a neighbour's */
+            else if (org == 3) { r = 255; g = 60; b = 60; }    /* the neighbours' neighbours' */
+            if (r >= 0) {
+                for (t = 0; t < 4; t++) {
+                    tc[t].r = (uint32_t)r << 24; tc[t].g = (uint32_t)g << 24;
+                    tc[t].b = (uint32_t)b << 24; tc[t].a = 0xFFu << 24;
+                }
+                col = tc;
+            }
+        }
         s_z = zoom_of(prim);
         if (j->depth) {
             int opaque = (pf & 3) == 3, flat = s_kept || (pf & PRIM_FLAG_SCREEN);
@@ -390,24 +416,26 @@ static void ot_draw(void *arg)
             int tex = p->texid > 0 ? p->texid : 0;
             use(tex, blend_of(p->flags), tex ? C1_SHADE_TEX2X : C1_SHADE_COLOR);
             const fvec *uv = inset(p->uvs, 3, tex);
+            const rgba *c3 = col ? col : p->colors;
             if (s_3d) {
                 int m = xf_of(p->flags);
-                for (i = 0; i < 3; i++) gvert(&p->verts[i], &p->colors[i], &uv[i], m);
+                for (i = 0; i < 3; i++) gvert(&p->verts[i], &c3[i], &uv[i], m);
             }
             else
-                for (i = 0; i < 3; i++) vert(&p->verts[i], &p->colors[i], &uv[i]);
+                for (i = 0; i < 3; i++) vert(&p->verts[i], &c3[i], &uv[i]);
         }
         else if (prim->type >= 2) {
             poly4i *p = (poly4i *)prim;
             int tex = (prim->type == 2 && p->texid > 0) ? p->texid : 0;   /* type 3: no texture */
             use(tex, blend_of(p->flags), tex ? C1_SHADE_TEX2X : C1_SHADE_COLOR);
             const fvec *uv = inset(p->uvs, 4, tex);
+            const rgba *c4 = col ? col : p->colors;
             if (s_3d) {
                 int m = xf_of(p->flags);
-                for (i = 0; i < 6; i++) gvert(&p->verts[quad[i]], &p->colors[quad[i]], &uv[quad[i]], m);
+                for (i = 0; i < 6; i++) gvert(&p->verts[quad[i]], &c4[quad[i]], &uv[quad[i]], m);
             }
             else
-                for (i = 0; i < 6; i++) vert(&p->verts[quad[i]], &p->colors[quad[i]], &uv[quad[i]]);
+                for (i = 0; i < 6; i++) vert(&p->verts[quad[i]], &c4[quad[i]], &uv[quad[i]]);
         }
     }
     }
@@ -457,6 +485,7 @@ void C1P_DrawOT(void)
     j->zoom = c1_ot_zoom;
     j->xf_n = xn;
     j->depth = c1_depth_on;
+    j->diag = c1_diag_view;
     list = (uint32_t *)(j + 1);
     memcpy(list, s_lin, (size_t)n * 4);
     xf = (float *)(list + ((n + 3) & ~3));

@@ -1,0 +1,42 @@
+/* CellBandicoot: the 16:9 fill's diagnostics (soft.c counts, the PS3's
+ * c1_glue.c logs them and draws them; with logs.txt) */
+#ifndef C1_DIAG_H
+#define C1_DIAG_H
+
+#include <stdint.h>
+
+/* a world polygon's origin, in its prim's flags (soft.c; c1_play.c tints
+ * by it): 0 the PSX's list, 1 the zone's fill, 2 a neighbour's, 3 the
+ * neighbours' neighbours' */
+#define PRIM_FLAG_ORG_SHIFT 7
+#define PRIM_FLAG_ORG_MASK  (3 << PRIM_FLAG_ORG_SHIFT)
+#define PRIM_FLAG_NEAR      0x200   /* a corner nearer than C1_DIAG_NEAR (or behind the camera) */
+#define PRIM_FLAG_WORLD     0x400   /* a world's polygon (list or fill), not an object's */
+#define C1_DIAG_NEAR        128
+
+#define C1_DIAG_NB 48
+typedef struct {
+  uint32_t eid;                 /* the world's */
+  uint32_t zone;                /* the zone it came from */
+  int depth;                    /* 1 a neighbour's, 2 the neighbours' neighbours' */
+  int32_t tx, ty, tz;           /* its translation, the camera's view */
+  int polys, drawn, nears;
+  int zmin, zmax;               /* of its drawn polygons */
+} c1_diag_nb_t;
+
+typedef struct {
+  int on;                       /* the fill ran this frame */
+  uint32_t zone;                /* cur_zone's eid */
+  int zone_worlds, zone_nbs, zone_nbs_in;
+  uint32_t nbz[8];              /* the neighbour zones' eids (0: not in memory) */
+  int list;                     /* the list's polygons */
+  int drawn[4], nears[4];       /* by origin (0 the list) */
+  int drop_view, drop_back, drop_tex, drop_fog, drop_cull;
+  int max_hit;                  /* FILL_MAX_DRAWN reached */
+  int nb_n;
+  c1_diag_nb_t nb[C1_DIAG_NB];
+} c1_diag_t;
+
+extern c1_diag_t c1_diag;
+
+#endif

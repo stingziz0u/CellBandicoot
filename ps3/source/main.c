@@ -136,6 +136,38 @@ static void renderer_frame(void)
         ps3_logf("[fill] %s", names[c1_fill_mode]);
         return;
     }
+    /* the 16:9 fill's diagnostics (c1_glue.c's DiagFrame): Select + L1 the
+     * view, R1 the frame into the log, L2 the fill inside the 4:3 view,
+     * R2 its depth test */
+    if (select_held() && PS3_Pad_Pressed(PAD_L1)) {
+        extern int c1_diag_view;
+        static const char *names[3] = { "Diag: off", "Diag: tint (G zone B neighbour R theirs, pink near)",
+                                        "Diag: fill only (tinted)" };
+        c1_diag_view = (c1_diag_view + 1) % 3;
+        notice(names[c1_diag_view], 180);
+        ps3_logf("[diag] %s", names[c1_diag_view]);
+        return;
+    }
+    if (select_held() && PS3_Pad_Pressed(PAD_R1)) {
+        extern int c1_diag_dump;
+        c1_diag_dump = 1;
+        notice("Diag: frame written to the log", 120);
+        return;
+    }
+    if (select_held() && PS3_Pad_Pressed(PAD_L2)) {
+        extern int c1_fill_inband;
+        c1_fill_inband = !c1_fill_inband;
+        notice(c1_fill_inband ? "Fill inside the 4:3: on" : "Fill inside the 4:3: off", 120);
+        ps3_logf("[diag] fill inside the 4:3: %s", c1_fill_inband ? "on" : "off");
+        return;
+    }
+    if (select_held() && PS3_Pad_Pressed(PAD_R2)) {
+        extern int c1_diag_nodepth;
+        c1_diag_nodepth = !c1_diag_nodepth;
+        notice(c1_diag_nodepth ? "Fill depth test: off (patch 31)" : "Fill depth test: on", 120);
+        ps3_logf("[diag] fill depth test: %s", c1_diag_nodepth ? "off" : "on");
+        return;
+    }
     if (!PS3_Pad_Pressed(PAD_L3)) return;
     if (C1_MenuToggleRenderer()) {
         notice("Renderer: GPU", 120);
@@ -173,6 +205,8 @@ void C1_ApplyOptions(const c1_options *o)
 }
 
 const char *C1_SaveDir(void) { return PS3_USRDIR "/saves"; }
+
+int C1_LogOn(void) { return ps3_log_enabled(); }
 
 void C1_Log(const char *fmt, ...)
 {

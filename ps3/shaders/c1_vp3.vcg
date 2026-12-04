@@ -23,11 +23,11 @@ void main(float4 pos : POSITION,
     float4 p = float4(pos.xyz, 1.0);
     float w = dot(r2, p);
     // z (par.z, ps3_rsx.c's draw_verts3): 0 the depth test off, as before;
-    // 1/2 the HUD's: -w, the nearest; 1: w - 32, the depth 1 - 16/w (w the
-    // PSX's z, up to ~22000: steps of ~1.5 there), as the PSX renderer's
-    // (c1_play.c, C1_DEPTH_K). With the depth test the RSX clamps the depth
-    // (no near clipping: PS3_Rsx_Depth)
-    float z = par.z > 0.75 ? w - 32.0 : (par.z > 0.25 ? -w : 0.0);
+    // 1/2 the HUD's: -0.98 w, the nearest; 1: w - 32, the depth 1 - 16/w (w
+    // the PSX's z, up to ~22000: steps of ~1.5 there), as the PSX renderer's
+    // (c1_play.c, C1_DEPTH_K). The RSX clips at the near plane (w 16) as
+    // before patch 32 (no depth clamp)
+    float z = par.z > 0.75 ? w - 32.0 : (par.z > 0.25 ? -0.98 * w : 0.0);
     opos = float4(dot(r0, p), dot(r1, p), z, w);
     ocol = col;
     opar = par;

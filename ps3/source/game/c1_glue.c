@@ -53,6 +53,7 @@
 
 #include "ps3_game.h"
 #include "ps3_draw.h"
+#include "pc/gfx/c1_diag.h"
 
 gl_context context;
 extern ns_struct ns;
@@ -64,6 +65,7 @@ extern int draw_count;
 extern eid_t insts[8];
 extern page_struct texture_pages[16];
 extern entry *cur_zone;
+extern int32_t cur_progress;              /* the camera's along its path (level.c) */
 extern pbak_frame *cur_pbak_frame;
 extern void CoreLoop(lid_t lid);
 
@@ -479,8 +481,8 @@ static void FrameRate(void)
         /* the fill depth-tested (c1_play.c's ot_draw): shown only where
            nothing of the PSX's list is nearer */
         {
-            extern int c1_depth_on;
-            c1_depth_on = c1_world_fill;
+            extern int c1_depth_on, c1_diag_nodepth;
+            c1_depth_on = c1_world_fill && !c1_diag_nodepth;
         }
         /* 16:9: the fill also takes the neighbours' neighbours' worlds that
            are in memory (the wider view sees further into the next areas) */
@@ -496,12 +498,103 @@ static void FrameRate(void)
             if (c1_fill_mode >= 2) c1_fill_depth = c1_fill_mode - 2;
 #ifdef C1_HOSTTEST
             { extern int c1_fill_inband; static int ib = -1;
-              if (ib < 0) ib = getenv("FILLINBAND") ? atoi(getenv("FILLINBAND")) : 1;
+              if (ib < 0) ib = getenv("FILLINBAND") ? atoi(getenv("FILLINBAND")) : 0;
               c1_fill_inband = ib; }
 #endif
         }
         c1_view_half_w = (int)((wide ? 342 : 256) / z) + 1;
         c1_view_half_h = (int)(120 / z) + 1;
+    }
+}
+
+/* The 16:9 fill's diagnostics (soft.c counts them in c1_diag; logs.txt):
+ * a [zone] line when the zone changes, a [fill] line every 600 frames of
+ * fill, the frame's whole state with Select+R1 ([dump]), and with the tint
+ * view on (Select+L1) three lines of it on the screen. */
+static void eid_name(uint32_t eid, char *out, size_t n)
+{
+    snprintf(out, n, "%s", eid ? NSEIDToString(eid) : "-");
+}
+
+static void DiagFrame(void)
+{
+    extern int c1_diag_view, c1_diag_nodepth, c1_diag_dump, c1_fill_inband, c1_gpu;
+    extern float c1_ot_zoom;
+    static uint32_t last_zone = 0;
+    static int n = 0, maxfill = 0, maxhits = 0;
+    static double s_list, s_fill[4], s_near[4], s_dv, s_db, s_dt, s_df, s_dc, s_nb;
+    const c1_diag_t *d = &c1_diag;
+    char zn[16], a[16], b[16], line[96];
+    int i, fill = d->drawn[1] + d->drawn[2] + d->drawn[3];
+
+    if (!C1_LogOn()) return;
+    if (d->zone && d->zone != last_zone) {           /* a new zone */
+        char nbs[160];
+        size_t o = 0;
+        nbs[0] = 0;
+        for (i = 0; i < d->zone_nbs && i < 8; i++) {
+            eid_name(d->nbz[i], a, sizeof(a));
+            o += (size_t)snprintf(nbs + o, sizeof(nbs) - o, " %s", d->nbz[i] ? a : "(out)");
+            if (o >= sizeof(nbs)) break;
+        }
+        eid_name(d->zone, zn, sizeof(zn));
+        C1_Log("[zone] %s (lid %02x): %d worlds, %d neighbours (%d in memory):%s; fill %s, %d of their worlds",
+               zn, ns.ldat ? (int)ns.ldat->lid : -1, d->zone_worlds, d->zone_nbs, d->zone_nbs_in, nbs,
+               d->on ? "on" : "off", d->nb_n);
+        last_zone = d->zone;
+    }
+    if (d->on) {
+        n++;
+        s_list += d->list;
+        for (i = 0; i < 4; i++) { s_fill[i] += d->drawn[i]; s_near[i] += d->nears[i]; }
+        s_dv += d->drop_view; s_db += d->drop_back; s_dt += d->drop_tex; s_df += d->drop_fog; s_dc += d->drop_cull;
+        s_nb += d->nb_n;
+        if (fill > maxfill) maxfill = fill;
+        maxhits += d->max_hit;
+        if (n == 600) {
+            C1_Log("[fill] 600 frames, per frame: list %.0f; fill zone %.0f + neighbours %.0f + theirs %.0f (max %d, cap hit %d)"
+                   "; near the camera: fill %.1f %.1f %.1f; dropped: off view %.0f, backs %.0f, texture out %.0f, fog %.0f, culled %.0f"
+                   "; %.1f neighbour worlds; depth test %s, inside the 4:3 %s",
+                   s_list / n, s_fill[1] / n, s_fill[2] / n, s_fill[3] / n, maxfill, maxhits,
+                   s_near[1] / n, s_near[2] / n, s_near[3] / n, s_dv / n, s_db / n, s_dt / n, s_df / n, s_dc / n,
+                   s_nb / n, c1_diag_nodepth ? "off" : "on", c1_fill_inband ? "on" : "off");
+            n = 0; maxfill = 0; maxhits = 0;
+            s_list = s_dv = s_db = s_dt = s_df = s_dc = s_nb = 0;
+            for (i = 0; i < 4; i++) s_fill[i] = s_near[i] = 0;
+        }
+    }
+    if (c1_diag_dump) {                              /* Select+R1 */
+        c1_diag_dump = 0;
+        eid_name(d->zone, zn, sizeof(zn));
+        C1_Log("[dump] lid %02x zone %s progress %d; camera at %d %d %d, angles %d %d %d; %s renderer, zoom %.3f; fill %s, depth test %s, inside the 4:3 %s",
+               ns.ldat ? (int)ns.ldat->lid : -1, zn, (int)cur_progress,
+               (int)cam_trans.x, (int)cam_trans.y, (int)cam_trans.z, (int)cam_rot.x, (int)cam_rot.y, (int)cam_rot.z,
+               c1_gpu ? "GPU" : "PSX", c1_ot_zoom, d->on ? "on" : "off",
+               c1_diag_nodepth ? "off" : "on", c1_fill_inband ? "on" : "off");
+        C1_Log("[dump] list %d (drawn %d, near %d); fill zone %d (near %d), neighbours %d (near %d), theirs %d (near %d)%s; dropped: off view %d, backs %d, texture out %d, fog %d, culled %d",
+               d->list, d->drawn[0], d->nears[0], d->drawn[1], d->nears[1], d->drawn[2], d->nears[2],
+               d->drawn[3], d->nears[3], d->max_hit ? " CAP HIT" : "",
+               d->drop_view, d->drop_back, d->drop_tex, d->drop_fog, d->drop_cull);
+        for (i = 0; i < d->nb_n; i++) {
+            const c1_diag_nb_t *w = &d->nb[i];
+            eid_name(w->eid, a, sizeof(a));
+            eid_name(w->zone, b, sizeof(b));
+            C1_Log("[dump] world %s of zone %s (%s): at %d %d %d from the camera; %d polygons, %d drawn (%d near), depth %d..%d",
+                   a, b, w->depth >= 2 ? "neighbours' neighbour" : "neighbour",
+                   (int)w->tx, (int)w->ty, (int)w->tz, w->polys, w->drawn, w->nears, w->zmin, w->zmax);
+        }
+    }
+    if (c1_diag_view) {                              /* on the screen */
+        eid_name(d->zone, zn, sizeof(zn));
+        snprintf(line, sizeof(line), "zone %s  nb %d/%d  prog %d  %s", zn, d->zone_nbs_in, d->zone_nbs,
+                 (int)(cur_progress >> 8), c1_diag_view == 2 ? "FILL ONLY" : "TINT");
+        C1P_DrawText(4, 14, line, 255, 255, 255);
+        snprintf(line, sizeof(line), "list %d  fill G%d B%d R%d  near %d%s", d->list, d->drawn[1], d->drawn[2],
+                 d->drawn[3], d->nears[1] + d->nears[2] + d->nears[3], d->max_hit ? " CAP" : "");
+        C1P_DrawText(4, 25, line, 255, 255, 255);
+        snprintf(line, sizeof(line), "drop v%d b%d t%d f%d c%d  depth %s  4:3 %s", d->drop_view, d->drop_back,
+                 d->drop_tex, d->drop_fog, d->drop_cull, c1_diag_nodepth ? "off" : "on", c1_fill_inband ? "on" : "off");
+        C1P_DrawText(4, 36, line, 255, 255, 255);
     }
 }
 
@@ -789,6 +882,7 @@ void GLUpdate(void)
         C1P_DrawRect(0, 0, 512, 12, 0, 0, 0);
         C1P_DrawRect(0, 228, 512, 12, 0, 0, 0);
         { const char *n = C1_Notice(); if (n) C1P_DrawText(4, 1, n, 255, 230, 64); }
+        DiagFrame();                              /* the fill's diagnostics (logs.txt) */
         C1P_FrameDrawn();
         C1_MenuFrame();                           /* Options, saves (c1_menu.c) */
         {
