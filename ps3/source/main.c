@@ -173,10 +173,10 @@ static void renderer_frame(void)
         return;
     }
     if (select_held() && PS3_Pad_Pressed(PAD_SQUARE)) {
-        extern int c1_fill_front;
-        c1_fill_front = !c1_fill_front;
-        notice(c1_fill_front ? "Walls in front of Crash: left out" : "Walls in front of Crash: shown (cyan)", 120);
-        ps3_logf("[diag] walls in front of Crash: %s", c1_fill_front ? "left out" : "shown");
+        extern int c1_fill_over;
+        c1_fill_over = !c1_fill_over;
+        notice(c1_fill_over ? "Fill: over the list at the sides (patch 39)" : "Fill: only where the list drew nothing", 150);
+        ps3_logf("[diag] fill over the list at the sides: %s", c1_fill_over ? "on" : "off");
         return;
     }
     if (select_held() && PS3_Pad_Pressed(PAD_R2)) {

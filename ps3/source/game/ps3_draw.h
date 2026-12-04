@@ -101,14 +101,16 @@ unsigned long long PS3_Rsx_RenderUs(void);
 /* The 16:9 depth test (c1_play.c's ot_draw only: the RSX's owner then).
  * The depth is 1 - 1/(the PSX's z), 0 for the screen's (the HUD). */
 enum { C1_DEPTH_OFF, C1_DEPTH_WRITE, C1_DEPTH_TEST, C1_DEPTH_TEST_NOWRITE,
-       C1_DEPTH_WRITE_NEAR };   /* the HUD's: written at the nearest */
+       C1_DEPTH_WRITE_NEAR,     /* the HUD's: written at the nearest */
+       C1_DEPTH_MARK,           /* no depth, only the stencil's mark (the list's see-through ones) */
+       C1_DEPTH_MARK_SKY };     /* the sky's mark (2): cleared at the sides, kept in the 4:3 */
 /* c1_dvert_t.z with the depth test: 1 - 2K/z (the PSX's z, clip space: the
  * depth 1 - K/z), -1 the nearest; c1_vp3.vcg's the same */
 #define C1_DEPTH_K 16.0f
 void PS3_Rsx_Depth(int mode);
 /* before the 16:9 fill: inside the 4:3 view (narrowed by zoom) it shows
  * only where the list drew nothing opaque */
-void PS3_Rsx_FillBand(float zoom);
+void PS3_Rsx_FillBand(float zoom, int marks);   /* marks: the stencil bits cleared */
 void PS3_Rsx_Stats(unsigned long long *work, unsigned long long *flipwait,
                    unsigned long long *gpu, unsigned long long *gamewait);   /* [perf] */  /* the render thread's work since the last call */
 /* fn(arg) on the render thread, in order: arg is the returned buffer (size

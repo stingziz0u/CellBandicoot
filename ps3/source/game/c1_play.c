@@ -126,7 +126,8 @@ int c1_depth_on = 0;                 /* the 16:9 depth test (c1_glue.c sets it) 
    (0 as it is, 1 the fill's polygons tinted by where they come from, 2 the
    same without the list's world), the depth test off (the fill in the PSX's
    order, as patch 31), the frame's log asked for */
-int c1_diag_view = 0, c1_diag_nodepth = 0, c1_diag_dump = 0;           /* the range's narrowing: 1 the HUD's (soft.c) */
+int c1_diag_view = 0, c1_diag_nodepth = 0, c1_diag_dump = 0;
+int c1_fill_over = 0;              /* Select+Square: the fill over the list at the sides (patch 39) */           /* the range's narrowing: 1 the HUD's (soft.c) */
 #define KEEP_MAX 64
 static uint32_t s_keep_lo[KEEP_MAX], s_keep_hi[KEEP_MAX];
 static float s_keep_z[KEEP_MAX];
@@ -217,7 +218,8 @@ typedef struct {
     int xf_n;                                /* c1_xf_n */
     int depth;                               /* c1_depth_on: the 16:9 depth test */
     int diag;                                /* c1_diag_view */
-    int all;                                 /* c1_fill_all: the fill everywhere (the test) */
+    int all;                                 /* c1_fill_noband: the fill everywhere (the test) */
+    int over;                                /* c1_fill_over: over the list at the sides by depth */
     /* then: uint32_t prims[n]; float xf[xf_n][C1_XF_FLOATS]; float kz[xf_n] */
 } ot_job_t;
 static const ot_job_t *s_job;
@@ -376,7 +378,11 @@ static void ot_draw(void *arg)
     for (pass = 0; pass < (j->depth ? 2 : 1); pass++) {
     if (pass) {                    /* the fill: in the 4:3 view only over the sky */
         flush();
-        PS3_Rsx_FillBand(j->all ? 0.0f : j->zoom);   /* 0: no band, the depth alone */
+        /* the marks cleared: everywhere for the test (mode 6), at the sides
+           for Select+Square (patch 39's way: there the depth alone decides);
+           by default kept everywhere */
+        if (j->all) PS3_Rsx_FillBand(0.0f, 0xff);
+        else PS3_Rsx_FillBand(j->zoom, j->over ? 0xff : 0x02);
     }
     for (k = 0; k < j->n; k++) {
         prim_struct *prim = (prim_struct *)(uintptr_t)list[k];
@@ -406,10 +412,17 @@ static void ot_draw(void *arg)
         s_z = zoom_of(prim);
         if (j->depth) {
             int opaque = (pf & 3) == 3, flat = s_kept || (pf & PRIM_FLAG_SCREEN);
+            /* patch 40: everything the list draws but its sky marks the
+               stencil (see-through ones too: leaves, water, the HUD), and
+               the fill shows only where there is no mark: it never covers
+               what the PSX's own picture has (with the fill off all was
+               right: patch 39's report); only its holes and the sky */
             if (pass) s_dmode_next = opaque ? C1_DEPTH_TEST : C1_DEPTH_TEST_NOWRITE;
-            else if (flat) s_dmode_next = opaque ? C1_DEPTH_WRITE_NEAR : C1_DEPTH_OFF;   /* the HUD: depth 0 */
-            else if (!opaque || (pf & (PRIM_FLAG_SKY | PRIM_FLAG_BACKDROP | PRIM_FLAG_HIGHLIGHT)))
-                s_dmode_next = C1_DEPTH_OFF;   /* as c1's gl.c: no depth written */
+            else if (flat) s_dmode_next = opaque ? C1_DEPTH_WRITE_NEAR : C1_DEPTH_MARK;   /* the HUD: depth 0 */
+            else if (pf & (PRIM_FLAG_SKY | PRIM_FLAG_BACKDROP))
+                s_dmode_next = C1_DEPTH_MARK_SKY;   /* the sky: the fill over it at the sides only */
+            else if (!opaque || (pf & PRIM_FLAG_HIGHLIGHT))
+                s_dmode_next = C1_DEPTH_MARK;  /* as c1's gl.c: no depth written; marked */
             else s_dmode_next = C1_DEPTH_WRITE;
             s_dz = !flat;
             s_dfill = pass != 0;                /* 2% farther: the list wins on its surface */
@@ -489,7 +502,7 @@ void C1P_DrawOT(void)
     j->xf_n = xn;
     j->depth = c1_depth_on;
     j->diag = c1_diag_view;
-    { extern int c1_fill_noband; j->all = c1_fill_noband; }
+    { extern int c1_fill_noband, c1_fill_over; j->all = c1_fill_noband; j->over = c1_fill_over; }
     list = (uint32_t *)(j + 1);
     memcpy(list, s_lin, (size_t)n * 4);
     xf = (float *)(list + ((n + 3) & ~3));

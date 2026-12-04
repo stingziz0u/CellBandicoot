@@ -539,7 +539,7 @@ static void eid_name(uint32_t eid, char *out, size_t n)
 
 static void DiagFrame(void)
 {
-    extern int c1_diag_view, c1_diag_nodepth, c1_diag_dump, c1_fill_inband, c1_gpu, c1_relax_cull, c1_fill_front, c1_fill_lists;
+    extern int c1_diag_view, c1_diag_nodepth, c1_diag_dump, c1_fill_inband, c1_gpu, c1_relax_cull, c1_fill_front, c1_fill_lists, c1_fill_over;
     extern float c1_ot_zoom;
     static uint32_t last_zone = 0;
     static int n = 0, maxfill = 0, maxhits = 0;
@@ -581,9 +581,9 @@ static void DiagFrame(void)
             C1_Log("[fill]   fill drawn though PSX-culled %.0f %.0f %.0f; near the camera %.1f %.1f %.1f; dropped: off view %.0f, backs %.0f, texture out %.0f, fog %.0f, culled %.0f, walls in front of Crash %.0f",
                    s_rl[1] / n, s_rl[2] / n, s_rl[3] / n, s_near[1] / n, s_near[2] / n, s_near[3] / n,
                    s_dv / n, s_db / n, s_dt / n, s_df / n, s_dc / n, s_fr / n);
-            C1_Log("[fill]   %.1f neighbour worlds; zone fill: %s %d (margin %.0f polygons); depth test %s, PSX cull relaxed %s, front walls %s",
+            C1_Log("[fill]   %.1f neighbour worlds; zone fill: %s %d (margin %.0f polygons); depth test %s, PSX cull relaxed %s, fill %s",
                    s_nb / n, c1_fill_lists ? "the lists of points each way:" : "all its geometry", c1_fill_lists, s_mg / n,
-                   c1_diag_nodepth ? "off" : "on", c1_relax_cull ? "on" : "off", c1_fill_front ? "left out" : "shown");
+                   c1_diag_nodepth ? "off" : "on", c1_relax_cull ? "on" : "off", c1_fill_over ? "over the list at the sides" : "only where the list drew nothing");
             n = 0; maxfill = 0; maxhits = 0;
             s_list = s_dv = s_db = s_dt = s_df = s_dc = s_nb = s_lc = s_fr = s_mg = 0;
             for (i = 0; i < 4; i++) s_fill[i] = s_near[i] = s_rl[i] = 0;
@@ -626,8 +626,8 @@ static void DiagFrame(void)
                  d->drop_tex, d->drop_fog, d->drop_cull, d->drop_front,
                  d->relaxed[0] + d->relaxed[1] + d->relaxed[2] + d->relaxed[3]);
         C1P_DrawText(4, 36, line, 255, 255, 255);
-        snprintf(line, sizeof(line), "depth %s  lists %d (%d)  cull %s  walls %s  crash %d", c1_diag_nodepth ? "off" : "on",
-                 c1_fill_lists, d->margin, c1_relax_cull ? "GPU" : "PSX", c1_fill_front ? "out" : "cyan", d->crash_z);
+        snprintf(line, sizeof(line), "depth %s  lists %d (%d)  cull %s  fill %s  crash %d", c1_diag_nodepth ? "off" : "on",
+                 c1_fill_lists, d->margin, c1_relax_cull ? "GPU" : "PSX", c1_fill_over ? "over" : "empty", d->crash_z);
         C1P_DrawText(4, 47, line, 255, 255, 255);
     }
 }
