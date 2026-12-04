@@ -472,6 +472,12 @@ static int run_items(const char *title_text, item_t *items, int n, int *first)
         backdrop(*first);
         *first = 0;
         draw_items(title_text, items, n, cur);
+        if (items[cur].value == &s_opt.wide_fov && s_opt.wide_fov < C1_WIDE_FOV_DEFAULT) {
+            /* the original was made for a 4:3 picture under 240 lines: past
+               it whole parts of the levels were never modelled */
+            text_center(180, "BELOW 7 THE SIDES SHOW HOLES:", ST_WARN);
+            text_center(190, "THE LEVELS WERE NEVER MODELLED THERE", ST_WARN);
+        }
         bars_and_show();
         s_last_cur = cur;
 

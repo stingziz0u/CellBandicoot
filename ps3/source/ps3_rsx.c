@@ -678,6 +678,7 @@ static void draw_verts3(const c1_gvert_t *v, int n, rtex_t *tex, int blend, int 
     uint8_t p0 = shade == C1_SHADE_COLOR ? 0 : 255;
     uint8_t p1 = shade == C1_SHADE_TEX2X ? 255 : 0;
     uint8_t p2 = s_depth == C1_DEPTH_OFF ? 0 : s_depth == C1_DEPTH_WRITE_NEAR ? 128 : 255;   /* c1_vp3's z */
+    uint8_t p3 = s_depth == C1_DEPTH_TEST || s_depth == C1_DEPTH_TEST_NOWRITE ? 255 : 0;  /* the fill's 2% */
     int i, m;
 
     if (!s_ready || !ctx || n < 3) return;
@@ -704,7 +705,7 @@ static void draw_verts3(const c1_gvert_t *v, int n, rtex_t *tex, int blend, int 
         o->u = v[i].u;
         o->v = v[i].v;
         o->col[0] = v[i].r; o->col[1] = v[i].g; o->col[2] = v[i].b; o->col[3] = v[i].a;
-        o->par[0] = p0; o->par[1] = p1; o->par[2] = p2; o->par[3] = 0;
+        o->par[0] = p0; o->par[1] = p1; o->par[2] = p2; o->par[3] = p3;
         memcpy(o->r, s_xf[m], sizeof(o->r));
     }
     s_head = (s_head + bytes + 15u) & ~15u;

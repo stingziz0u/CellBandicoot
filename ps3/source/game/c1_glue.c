@@ -500,9 +500,13 @@ static void FrameRate(void)
             { static int fm = -1; if (fm < 0) fm = getenv("FILLMODE") ? atoi(getenv("FILLMODE")) : 0;
               if (fm) c1_fill_mode = fm; }
 #endif
-            { extern int c1_fill_all;            /* the test: every zone reachable in memory */
-              c1_fill_all = c1_fill_mode == 5;
-              if (c1_fill_all) c1_fill_depth = 31; }
+            { extern int c1_fill_all, c1_fill_noband, c1_fill_lists;
+              /* patch 39: every zone reachable in memory (patch 38's test),
+                 unless Select+L2 asks for the lists' margin; the test (5)
+                 also without the 4:3 band */
+              c1_fill_all = c1_fill_lists == 0;
+              c1_fill_noband = c1_fill_mode == 5;
+              if ((c1_fill_mode == 0 && wide) || c1_fill_mode == 5) c1_fill_depth = 31; }
 #ifdef C1_HOSTTEST
             { extern int c1_fill_inband; static int ib = -1;
               if (ib < 0) ib = getenv("FILLINBAND") ? atoi(getenv("FILLINBAND")) : 0;

@@ -1151,10 +1151,12 @@ static int fill_nb_n;
 #define FILL_EDGE 24                 /* frame pixels: the band at the 4:3 edges */
 int c1_fill_inband = 0;              /* the polygons inside the 4:3 view too (Select+L2, logs.txt) */
 int c1_relax_cull = 1;               /* the GPU draws what the PSX culls near the camera (Select+Circle) */
-/* the test (Select+Triangle, logs.txt): every world of every zone in memory
-   that can be reached from this one, all their polygons, depth-tested only
-   (no list, margin, band, walls, fog): what is there to draw */
-int c1_fill_all = 0;
+/* every world of every zone in memory that can be reached from this one,
+   all their polygons, depth-tested (no lists' margin, no walls or fog
+   rules): patch 38's test showed no holes this way; patch 39 makes it the
+   fill (inside the 4:3 the stencil still keeps it to where the list drew
+   nothing) */
+int c1_fill_all = 1;
 int c1_fill_front = 1;               /* walls in front of Crash left out (Select+Square: shown, cyan) */
 static int32_t fill_crash_z;         /* Crash's depth this frame (0: none) */
 extern int C1_CrashTrans(vec *out);  /* c1_glue.c: the player's position, 0 when none */
@@ -1703,7 +1705,8 @@ static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx, 
 #include "slst.h"
 extern zone_path *cur_path;
 extern int32_t cur_progress;
-int c1_fill_lists = 8;               /* path points each way; 0: all the zone's polygons (Select+L2) */
+int c1_fill_lists = 0;               /* path points each way; 0: everything (c1_fill_all; Select+L2) */
+int c1_fill_noband = 0;              /* the test: no 4:3 band (Select+Triangle's sixth) */
 #define MG_MAX 8192
 static struct { poly_id_list h; poly_id ids[MG_MAX]; } mg_a, mg_b;
 static poly_id mg_union[MG_MAX];

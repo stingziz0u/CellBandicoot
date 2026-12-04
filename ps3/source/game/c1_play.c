@@ -80,7 +80,7 @@ static int s_rec_xf_n = 0;
 
 /* the 16:9 depth test (ot_draw): the batch's mode (-1: none, as before),
  * the next primitive's, and whether its vertices carry their depth */
-static int s_dmode = -1, s_dmode_next = -1, s_dz = 0;
+static int s_dmode = -1, s_dmode_next = -1, s_dz = 0, s_dfill = 0;
 
 static void flush(void)
 {
@@ -291,7 +291,7 @@ static void vert(const vec *v, const rgba *c, const fvec *uv)
     o->g = (uint8_t)(c->g >> 24);
     o->b = (uint8_t)(c->b >> 24);
     o->a = 255;
-    o->z = s_dz && v->z > 0 ? 1.0f - 2.0f * C1_DEPTH_K / (float)v->z : -0.98f;   /* as c1_vp3.vcg's */
+    o->z = s_dz && v->z > 0 ? 1.0f - 2.0f * C1_DEPTH_K / ((float)v->z * (s_dfill ? 1.02f : 1.0f)) : -0.98f;   /* as c1_vp3.vcg's */
     if (o->z < -0.98f) o->z = -0.98f;        /* inside the near plane (the RSX clips at -1) */
 }
 
@@ -412,6 +412,7 @@ static void ot_draw(void *arg)
                 s_dmode_next = C1_DEPTH_OFF;   /* as c1's gl.c: no depth written */
             else s_dmode_next = C1_DEPTH_WRITE;
             s_dz = !flat;
+            s_dfill = pass != 0;                /* 2% farther: the list wins on its surface */
         }
         if (prim->type == 1) {
             poly3i *p = (poly3i *)prim;
@@ -444,7 +445,7 @@ static void ot_draw(void *arg)
     flush();
     if (j->depth) PS3_Rsx_Depth(C1_DEPTH_OFF);
     s_dmode = s_dmode_next = -1;
-    s_dz = 0;
+    s_dz = 0; s_dfill = 0;
     s_rec_on = 0;
     s_z = 1.0f;
     s_kept = 0;
@@ -488,7 +489,7 @@ void C1P_DrawOT(void)
     j->xf_n = xn;
     j->depth = c1_depth_on;
     j->diag = c1_diag_view;
-    { extern int c1_fill_all; j->all = c1_fill_all; }
+    { extern int c1_fill_noband; j->all = c1_fill_noband; }
     list = (uint32_t *)(j + 1);
     memcpy(list, s_lin, (size_t)n * 4);
     xf = (float *)(list + ((n + 3) & ~3));

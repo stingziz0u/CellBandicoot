@@ -27,7 +27,10 @@ void main(float4 pos : POSITION,
     // the PSX's z, up to ~22000: steps of ~1.5 there), as the PSX renderer's
     // (c1_play.c, C1_DEPTH_K). The RSX clips at the near plane (w 16) as
     // before patch 32 (no depth clamp)
-    float z = par.z > 0.75 ? w - 32.0 : (par.z > 0.25 ? -0.98 * w : 0.0);
+    // par.w 1: the fill's, 2% farther (1 - 16/(1.02 w)): where it lies on
+    // the list's own surface (the levels' overlapping copies of it) the
+    // list's wins, no flicker (patch 39)
+    float z = par.z > 0.75 ? w - 32.0 / (1.0 + 0.02 * par.w) : (par.z > 0.25 ? -0.98 * w : 0.0);
     opos = float4(dot(r0, p), dot(r1, p), z, w);
     ocol = col;
     opar = par;
