@@ -80,6 +80,9 @@ static int s_play;       /* 1: the real game, 0: the headless test */
 static ticks_t s_tick_base;
 
 static ticks_t ticks;
+/* the fill (16:9 sides) for tests, with logs.txt: Select + Triangle (main.c):
+   0 as set, 1 off, 2 the zone's own worlds, 3 and its neighbours, 4 and theirs */
+int c1_fill_mode = 0;
 static int s_stalls = 0;                      /* [perf]: frames that stalled the clock */
 static int frame, max_frames, input_mode, demo_mode, every, verbose;
 static c1_report_fn report;
@@ -466,7 +469,10 @@ static void FrameRate(void)
                   && ns.ldat->lid != LID_INTRO && ns.ldat->lid != LID_GAMEWIN;
         float z = wide && lvl ? 1.0f + (float)(s_play ? C1_MenuWideFov() : 0) / 30.0f : 1.0f;
         c1_ot_zoom = z;
-        c1_world_fill = wide || ext_config.fps_mode;
+        /* the fill only in a level's play (the title, the map, the level's
+           end are not: the title's logo was drawn twice) */
+        c1_world_fill = (wide || ext_config.fps_mode) && lvl;
+        if (c1_fill_mode == 1) c1_world_fill = 0;
         /* 16:9: the fill also takes the neighbours' neighbours' worlds that
            are in memory (the wider view sees further into the next areas) */
         {
@@ -478,6 +484,7 @@ static void FrameRate(void)
 #else
             c1_fill_depth = wide && lvl ? 2 : 1;
 #endif
+            if (c1_fill_mode >= 2) c1_fill_depth = c1_fill_mode - 2;
         }
         c1_view_half_w = (int)((wide ? 342 : 256) / z) + 1;
         c1_view_half_h = (int)(120 / z) + 1;
@@ -512,6 +519,7 @@ static ticks_t s_fade_hold_t0;
  * ordering table, the RSX commands); flip: PS3_Rsx_EndFrame (waiting for
  * the RSX / the screen); pace: sleeping to hold 30 or 60 fps. In ms. */
 unsigned long long c1_fill_us = 0, c1_list_us = 0, c1_obj_us = 0;   /* soft.c */
+
 unsigned long long c1_wwait_us = 0, c1_owait_us = 0;               /* soft.c: waiting for the SPUs */
 unsigned c1_ojobs_spu = 0, c1_ojobs_ppu = 0, c1_wjobs_spu = 0, c1_wjobs_ppu = 0;   /* soft.c */
 extern unsigned long long c1_spu_wait_us;                             /* ps3_spu.c */
@@ -664,7 +672,9 @@ void GLUpdate(void)
     }
     else {
 #ifdef C1_HOSTTEST
-        { char *e = getenv("DUMP"); dumping = e && atoi(e) == frame; }
+        { char *e = getenv("DUMP"), *ev = getenv("DUMPEVERY");
+          dumping = (e && atoi(e) == frame) || (ev && atoi(ev) > 0 && frame % atoi(ev) == 0);
+          if (dumping && ev) printf("D %d\n", frame); }
 #endif
         HashPrims(&np, &hp);
     }
@@ -787,6 +797,7 @@ void GLUpdate(void)
             extern double c1_gc_maxerr;
             extern unsigned c1_pc_calls, c1_pc_bad;
             if (c1_pc_calls) printf("P calls %u different %u\n", c1_pc_calls, c1_pc_bad);
+            { extern unsigned c1_tex_miss, c1_tex_ok; if (getenv("TEXSTAT")) printf("T fill textured %u, page not in %u\n", c1_tex_ok, c1_tex_miss); }
             if (c1_gpucheck > 0)
                 printf("G verts %u off (more than the PSX rounding) %u maxerr %.3f\n", c1_gc_verts, c1_gc_far,
                        c1_gc_maxerr);
@@ -840,6 +851,8 @@ uint32_t SwPadRead(int idx)
     if (input_mode > 0) return frame % input_mode < 2 ? PAD_CROSS << 16 : 0;
     /* walk forward, strafe now and then, jump and spin */
     b = PAD_UP;
+    { static int wb = -1; if (wb < 0) wb = getenv("WALKBACK") ? atoi(getenv("WALKBACK")) : 0;
+      if (wb && frame > wb) b = PAD_DOWN; }     /* WALKBACK=f: back from frame f */
     if (frame % 200 > 150) b |= (frame / 200) & 1 ? PAD_RIGHT : PAD_LEFT;
     if (frame % 45 < 3) b |= PAD_CROSS;
     if (frame % 70 < 3) b |= PAD_SQUARE;

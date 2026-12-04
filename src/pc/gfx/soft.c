@@ -1109,6 +1109,7 @@ static fill_nb_t fill_nb[FILL_NB_MAX]; /* the neighbours' worlds in memory */
    16:9: what the wider view shows of the next areas; c1_glue.c) */
 int c1_fill_depth = 1;
 #ifdef C1_HOSTTEST
+unsigned c1_tex_miss, c1_tex_ok;
 void *c1_fillprims[65536]; int c1_fillprims_n;   /* DUMP: which are the fill's */
 #endif
 /* Where a fill polygon goes in the ordering table. The list's polygons get
@@ -1270,6 +1271,9 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
        info.rgninfo = wgeo_info->rgninfo;
      info.tpage = tpag;
      texid = TextureLoad(&info, &uvs);
+#ifdef C1_HOSTTEST
+     { extern unsigned c1_tex_miss, c1_tex_ok; if (extra) { if (texid <= 0) c1_tex_miss++; else c1_tex_ok++; } }
+#endif
      if (extra && texid <= 0) { return 0; } /* its texture page is not in */
   }
   else { texid = -1; }

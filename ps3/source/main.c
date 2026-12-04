@@ -127,6 +127,15 @@ static void renderer_frame(void)
         notice(PS3_Rsx_ThreadOn() ? "Render thread: on" : "Render thread: off", 120);
         return;
     }
+    if (select_held() && PS3_Pad_Pressed(PAD_TRIANGLE)) {     /* the 16:9 sides' fill */
+        extern int c1_fill_mode;
+        static const char *names[5] = { "Fill: as set", "Fill: off", "Fill: zone only",
+                                        "Fill: + neighbours", "Fill: + their neighbours" };
+        c1_fill_mode = (c1_fill_mode + 1) % 5;
+        notice(names[c1_fill_mode], 120);
+        ps3_logf("[fill] %s", names[c1_fill_mode]);
+        return;
+    }
     if (!PS3_Pad_Pressed(PAD_L3)) return;
     if (C1_MenuToggleRenderer()) {
         notice("Renderer: GPU", 120);
