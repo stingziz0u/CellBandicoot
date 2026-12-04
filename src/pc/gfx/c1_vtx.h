@@ -28,6 +28,11 @@
 #define C1V_OC_B   8
 #define C1V_OC_IN  16         /* inside the 4:3 less the fill's band */
 #define C1V_BAD    32         /* culled (SwRotTransPers returned 0) */
+/* with C1V_BAD, why (the GPU renderer draws those polygons, the RSX clips
+   them: the ground near the camera at the 16:9 sides; soft.c) */
+#define C1V_WIDE   64         /* in front, but past the PSX's +-1024 screen (sx, sy clamped) */
+#define C1V_BEHIND 128        /* nearer than C1V_NEAR_W, or behind the camera */
+#define C1V_NEAR_W 16         /* the RSX's near plane (c1_vp3.vcg's z = w - 32) */
 #define C1V_FILL_EDGE 24      /* soft.c's FILL_EDGE */
 
 typedef struct {              /* 8 bytes */

@@ -388,7 +388,8 @@ static void ot_draw(void *arg)
             static rgba tc[4];
             int org = (pf & PRIM_FLAG_ORG_MASK) >> PRIM_FLAG_ORG_SHIFT, t, r = -1, g = 0, b = 0;
             if (j->diag == 2 && org == 0) continue;            /* the list's world hidden */
-            if (org && (pf & PRIM_FLAG_NEAR)) { r = 255; g = 40; b = 255; }   /* near the camera */
+            if (org && (pf & PRIM_FLAG_FRONT)) { r = 40; g = 240; b = 240; }  /* a wall in front of Crash */
+            else if (org && (pf & PRIM_FLAG_NEAR)) { r = 255; g = 40; b = 255; }   /* near the camera */
             else if (org && (pf & PRIM_FLAG_SKY)) { r = 255; g = 230; b = 40; }
             else if (org == 1) { r = 60; g = 230; b = 60; }    /* the zone's */
             else if (org == 2) { r = 70; g = 130; b = 255; }   /* a neighbour's */

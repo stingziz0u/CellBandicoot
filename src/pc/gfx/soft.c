@@ -1150,6 +1150,17 @@ static void FillMap(int slots) {
 static int fill_nb_n;
 #define FILL_EDGE 24                 /* frame pixels: the band at the 4:3 edges */
 int c1_fill_inband = 0;              /* the polygons inside the 4:3 view too (Select+L2, logs.txt) */
+int c1_relax_cull = 1;               /* the GPU draws what the PSX culls near the camera (Select+Circle) */
+int c1_fill_front = 1;               /* walls in front of Crash left out (Select+Square: shown, cyan) */
+static int32_t fill_crash_z;         /* Crash's depth this frame (0: none) */
+extern int C1_CrashTrans(vec *out);  /* c1_glue.c: the player's position, 0 when none */
+/* a vertex in the camera's space, in 64 bits (as SwRotTrans, unclamped) */
+static void SwViewVert(vec *u, vec *t, mat16 *m, double out[3]) {
+  int r;
+  for (r=0;r<3;r++)
+    out[r] = (double)(((int64_t)(r==0?t->x:r==1?t->y:t->z)*4096
+      + (int64_t)m->m[r][0]*u->x + (int64_t)m->m[r][1]*u->y + (int64_t)m->m[r][2]*u->z) >> 12);
+}
 #define FILL_MAX_DRAWN 8000
 static uint16_t fill_mark[8][4096];
 static uint16_t fill_gen = 0;
@@ -1194,6 +1205,12 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   poly3i *prim, *next;
   int32_t z_sum, xmin, xmax, ymin, ymax;
   int texid, z_idx, ii, res, info_idx;
+  /* the GPU renderer with the fill on: a polygon the PSX culls for a corner
+     past its +-1024 screen or behind the camera is drawn (the RSX clips it):
+     the ground near the camera at the 16:9 sides (patch 34's videos 26, 27:
+     holes behind Crash, 1500 to 3500 polygons a frame) */
+  int relax = gm >= 0 && c1_relax_cull && (extra || fill_map_on);
+  int special = 0, behind = 0, front = 0;
 
   world = &params->worlds[world_idx];
   verts = world->vertices;
@@ -1222,6 +1239,11 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
     if (wv) {
       const c1_wv_t *w = &wv[poly_verts[ii] - verts];
       res = !(w->flags & C1V_BAD);
+      if (!res && relax && (w->flags & (C1V_WIDE|C1V_BEHIND))) {
+        res = 1;
+        special |= w->flags;
+        behind += (w->flags & C1V_BEHIND) != 0;
+      }
       r_verts[ii].x = w->sx; r_verts[ii].y = w->sy; r_verts[ii].z = w->z;
     }
     else
@@ -1242,18 +1264,20 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
       post_shader(vert_id, &r_verts[ii], &colors[ii], params);
     }
   }
-  if (!res) { return 0; }
+  if (!res) { if (!extra) { c1_diag.list_cull++; } return 0; }
+  if (behind == 3) { c1_diag.drop_cull++; return 0; }    /* all behind the camera */
+  if (special) { c1_diag.relaxed[extra & 3]++; }
   if (extra) {
     xmin = xmax = r_verts[0].x; ymin = ymax = r_verts[0].y;
     for (ii=1;ii<3;ii++) {
       xmin = min(xmin, r_verts[ii].x); xmax = max(xmax, r_verts[ii].x);
       ymin = min(ymin, r_verts[ii].y); ymax = max(ymax, r_verts[ii].y);
     }
-    if (xmax < -c1_view_half_w || xmin > c1_view_half_w || ymax < -c1_view_half_h || ymin > c1_view_half_h)
+    if (!behind && (xmax < -c1_view_half_w || xmin > c1_view_half_w || ymax < -c1_view_half_h || ymin > c1_view_half_h))
       { c1_diag.drop_view++; return 0; }
     /* inside the 4:3 view: kept since patch 33, shown only where the list
        drew nothing opaque (the RSX's stencil, ps3_rsx.c): the holes */
-    if (!c1_fill_inband && xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
+    if (!behind && !c1_fill_inband && xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
       && ymin > -120+FILL_EDGE && ymax < 120-FILL_EDGE)
       { c1_diag.drop_view++; return 0; }
     /* facing away (or edge-on): the PSX's lists hold the polygons that face
@@ -1261,10 +1285,39 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
        world, drawn among the list's by depth (FillMap), are the backs and
        insides of its walls and leaves: big wrong polygons in front of the
        camera, dark leaves */
-    {
+    if (!special) {
       int64_t cr = (int64_t)(r_verts[1].x-r_verts[0].x)*(r_verts[2].y-r_verts[0].y)
                  - (int64_t)(r_verts[1].y-r_verts[0].y)*(r_verts[2].x-r_verts[0].x);
       if (cr <= 0) { c1_diag.drop_back++; return 0; }
+    }
+    else {
+      /* a corner off the screen or behind the camera: the facing in the
+         view's space (the screen's cross product is this determinant over
+         the three depths, all positive when on the screen) */
+      double v[3][3], det;
+      SwViewVert(&u_verts[0], &world->trans, &params->m_rot, v[0]);
+      SwViewVert(&u_verts[1], &world->trans, &params->m_rot, v[1]);
+      SwViewVert(&u_verts[2], &world->trans, &params->m_rot, v[2]);
+      det = v[0][0]*(v[1][1]*v[2][2]-v[1][2]*v[2][1])
+          - v[0][1]*(v[1][0]*v[2][2]-v[1][2]*v[2][0])
+          + v[0][2]*(v[1][0]*v[2][1]-v[1][1]*v[2][0]);
+      if (det <= 0) { c1_diag.drop_back++; return 0; }
+    }
+    /* in front of Crash, near the camera, a wall (not the ground): what
+       the PSX's list leaves out on purpose so the camera sees Crash; at
+       the 16:9 sides it showed as big slabs (patch 34's video 26, green) */
+    if (fill_crash_z > 0) {
+      int32_t zm = max(max(r_verts[0].z, r_verts[1].z), r_verts[2].z);
+      if (zm < fill_crash_z - (fill_crash_z >> 2)) {
+        int64_t ax = u_verts[1].x-u_verts[0].x, ay = u_verts[1].y-u_verts[0].y, az = u_verts[1].z-u_verts[0].z;
+        int64_t bx = u_verts[2].x-u_verts[0].x, by = u_verts[2].y-u_verts[0].y, bz = u_verts[2].z-u_verts[0].z;
+        double nx = (double)(ay*bz-az*by), ny = (double)(az*bx-ax*bz), nz = (double)(ax*by-ay*bx);
+        if (4.0*ny*ny < nx*nx+ny*ny+nz*nz) {          /* steeper than 60 degrees */
+          c1_diag.drop_front++;
+          if (c1_fill_front) { return 0; }
+          front = 1;
+        }
+      }
     }
   }
   info_idx = poly->tinf_idx;
@@ -1305,6 +1358,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   /* the diagnostics (c1_diag.h): where it comes from, a corner near the
      camera; c1_play.c tints by them (Select+L1, logs.txt) */
   prim->flags |= PRIM_FLAG_WORLD | ((extra & 3) << PRIM_FLAG_ORG_SHIFT);
+  if (front) { prim->flags |= PRIM_FLAG_FRONT; }
   if (r_verts[0].z < C1_DIAG_NEAR || r_verts[1].z < C1_DIAG_NEAR || r_verts[2].z < C1_DIAG_NEAR) {
     prim->flags |= PRIM_FLAG_NEAR;
     c1_diag.nears[extra & 3]++;
@@ -1574,6 +1628,17 @@ static void SwTransformAndShadeWorlds(
       }
     }
   }
+  fill_crash_z = 0;
+  {
+    vec ct;
+    if (fill && C1_CrashTrans(&ct)) {
+      int64_t dx = (ct.x - params->trans.x) >> 8, dy = (ct.y - params->trans.y) >> 8, dz = (ct.z - params->trans.z) >> 8;
+      int64_t z = ((int64_t)params->m_rot.m[2][0]*dx + (int64_t)params->m_rot.m[2][1]*dy
+                 + (int64_t)params->m_rot.m[2][2]*dz) >> 12;
+      fill_crash_z = z > 0 && z < 0xFFFF ? (int32_t)z : 0;
+    }
+    c1_diag.crash_z = fill_crash_z;
+  }
   SwWorldJobs(params, pre_shader, fill);
   poly_ids = poly_id_list->ids;
   min_z_idx = 0x7FF;
@@ -1602,14 +1667,21 @@ static void SwTransformAndShadeWorlds(
 /* 1: SwWorldPoly would drop it as a fill polygon (off the view, inside the
    4:3, a vertex the PSX culls): a few bit operations, not the whole
    SwWorldPoly (most of the fill's polygons are dropped) */
-static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx) {
+static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx, int relax) {
   wgeo_polygon *poly;
-  int a, b, c;
+  int a, b, c, hard;
 
   if (!wv) { return 0; }
   poly = &world->polygons[poly_idx];
   a = wv[poly->a_idx].flags; b = wv[poly->b_idx].flags; c = wv[poly->c_idx].flags;
-  if ((a|b|c) & C1V_BAD) { c1_diag.drop_cull++; return 1; }
+  /* culled by the PSX: kept by the GPU renderer when only off the screen
+     or behind the camera (SwWorldPoly) */
+  hard = relax ? ((a & C1V_BAD) && !(a & (C1V_WIDE|C1V_BEHIND)))
+               || ((b & C1V_BAD) && !(b & (C1V_WIDE|C1V_BEHIND)))
+               || ((c & C1V_BAD) && !(c & (C1V_WIDE|C1V_BEHIND)))
+               || (a & b & c & C1V_BEHIND)
+             : ((a|b|c) & C1V_BAD) != 0;
+  if (hard) { c1_diag.drop_cull++; return 1; }
   if ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|(c1_fill_inband ? 0 : C1V_OC_IN))) { c1_diag.drop_view++; return 1; }
   return 0;
 }
@@ -1650,7 +1722,7 @@ static void SwFillWorlds(
     gm = SwWorldXform(wm, params, world_idx, post_shader);
     for (poly_idx=0;poly_idx<n;poly_idx++) {
       if (fill_mark[world_idx][poly_idx] == fill_gen) { continue; }
-      if (FillDrops(&params->worlds[world_idx], wv_zone[world_idx], poly_idx)) { continue; }
+      if (FillDrops(&params->worlds[world_idx], wv_zone[world_idx], poly_idx, gm >= 0 && c1_relax_cull)) { continue; }
       drawn += SwWorldPoly(params, world_idx, poly_idx, ot, far, anim_counter,
         prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm, wv_zone[world_idx]);
       if (drawn >= FILL_MAX_DRAWN) { c1_diag.max_hit = 1; return; }
@@ -1669,7 +1741,7 @@ static void SwFillWorlds(
       c1_diag_nb_t *dn = c1_diag.nb_n < C1_DIAG_NB ? &c1_diag.nb[c1_diag.nb_n++] : 0;
       fill_zmin = 0x7FFFFFFF; fill_zmax = -0x7FFFFFFF;
       for (poly_idx=0;poly_idx<n;poly_idx++) {
-        if (FillDrops(nw, fill_nb[k].wv, poly_idx)) { continue; }
+        if (FillDrops(nw, fill_nb[k].wv, poly_idx, gm >= 0 && c1_relax_cull)) { continue; }
         drawn += SwWorldPoly(&fill_params, 0, poly_idx, ot, far, anim_counter,
           prims_tail, pre_shader, post_shader, &min_z_idx, org, slots, gm, fill_nb[k].wv);
         if (drawn >= FILL_MAX_DRAWN) { c1_diag.max_hit = 1; break; }

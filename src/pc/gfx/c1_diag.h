@@ -12,6 +12,7 @@
 #define PRIM_FLAG_ORG_MASK  (3 << PRIM_FLAG_ORG_SHIFT)
 #define PRIM_FLAG_NEAR      0x200   /* a corner nearer than C1_DIAG_NEAR (or behind the camera) */
 #define PRIM_FLAG_WORLD     0x400   /* a world's polygon (list or fill), not an object's */
+#define PRIM_FLAG_FRONT     0x800   /* a fill wall in front of Crash (shown: Select+Square) */
 #define C1_DIAG_NEAR        128
 
 #define C1_DIAG_NB 48
@@ -31,7 +32,10 @@ typedef struct {
   uint32_t nbz[8];              /* the neighbour zones' eids (0: not in memory) */
   int list;                     /* the list's polygons */
   int drawn[4], nears[4];       /* by origin (0 the list) */
-  int drop_view, drop_back, drop_tex, drop_fog, drop_cull;
+  int drop_view, drop_back, drop_tex, drop_fog, drop_cull, drop_front;
+  int list_cull;                /* the list's polygons the PSX culls (not drawn) */
+  int relaxed[4];               /* by origin: drawn though the PSX culls them (the GPU's) */
+  int crash_z;                  /* Crash's depth (the front walls' limit), 0 none */
   int max_hit;                  /* FILL_MAX_DRAWN reached */
   int nb_n;
   c1_diag_nb_t nb[C1_DIAG_NB];

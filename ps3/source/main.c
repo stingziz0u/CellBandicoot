@@ -141,7 +141,7 @@ static void renderer_frame(void)
      * R2 its depth test */
     if (select_held() && PS3_Pad_Pressed(PAD_L1)) {
         extern int c1_diag_view;
-        static const char *names[3] = { "Diag: off", "Diag: tint (G zone B neighbour R theirs, pink near)",
+        static const char *names[3] = { "Diag: off", "Diag: tint (G zone B nb R nb2, pink near, cyan wall)",
                                         "Diag: fill only (tinted)" };
         c1_diag_view = (c1_diag_view + 1) % 3;
         notice(names[c1_diag_view], 180);
@@ -159,6 +159,20 @@ static void renderer_frame(void)
         c1_fill_inband = !c1_fill_inband;
         notice(c1_fill_inband ? "Fill inside the 4:3: on" : "Fill inside the 4:3: off", 120);
         ps3_logf("[diag] fill inside the 4:3: %s", c1_fill_inband ? "on" : "off");
+        return;
+    }
+    if (select_held() && PS3_Pad_Pressed(PAD_CIRCLE)) {
+        extern int c1_relax_cull;
+        c1_relax_cull = !c1_relax_cull;
+        notice(c1_relax_cull ? "Near ground: drawn (GPU clips)" : "Near ground: culled (PSX)", 120);
+        ps3_logf("[diag] PSX cull relaxed: %s", c1_relax_cull ? "on" : "off");
+        return;
+    }
+    if (select_held() && PS3_Pad_Pressed(PAD_SQUARE)) {
+        extern int c1_fill_front;
+        c1_fill_front = !c1_fill_front;
+        notice(c1_fill_front ? "Walls in front of Crash: left out" : "Walls in front of Crash: shown (cyan)", 120);
+        ps3_logf("[diag] walls in front of Crash: %s", c1_fill_front ? "left out" : "shown");
         return;
     }
     if (select_held() && PS3_Pad_Pressed(PAD_R2)) {

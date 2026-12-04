@@ -94,6 +94,34 @@ static inline int rtp(const c1_vjob_t *j, int32_t x, int32_t y, int32_t z,
   return 1;
 }
 
+/* a vertex the PSX culls: why (C1V_WIDE, C1V_BEHIND; soft.c draws its
+   polygons with the GPU renderer), and for a wide one where it falls
+   (clamped) and its outcodes */
+static void classify_bad(const c1_vjob_t *j, int32_t x, int32_t y, int32_t z, c1_wv_t *o)
+{
+  const int16_t *m = j->m;
+  int64_t rx, ry, rz, cx, cy, sx, sy;
+  int f;
+
+  rx=((int64_t)j->t[0]*4096+(int64_t)m[0]*x+(int64_t)m[1]*y+(int64_t)m[2]*z)>>12;
+  ry=((int64_t)j->t[1]*4096+(int64_t)m[3]*x+(int64_t)m[4]*y+(int64_t)m[5]*z)>>12;
+  rz=((int64_t)j->t[2]*4096+(int64_t)m[6]*x+(int64_t)m[7]*y+(int64_t)m[8]*z)>>12;
+  if (rz > 0xFFFF) { return; }                 /* past the PSX's far: culled */
+  if (rz < C1V_NEAR_W) { o->z = 1; o->flags = C1V_BAD|C1V_BEHIND; return; }
+  cx = rx*(int64_t)j->proj; cy = ry*(int64_t)j->proj;
+  /* off by +-1024 or more: only the side matters (no division) */
+  sx = cx >= rz*0x400 ? 0x7FFF : cx <= -rz*0x400 ? -0x7FFF : j->ox + cx/rz;
+  sy = cy >= rz*0x400 ? 0x7FFF : cy <= -rz*0x400 ? -0x7FFF : j->oy + cy/rz;
+  if (sx > 0x7FFF) { sx = 0x7FFF; } if (sx < -0x7FFF) { sx = -0x7FFF; }
+  if (sy > 0x7FFF) { sy = 0x7FFF; } if (sy < -0x7FFF) { sy = -0x7FFF; }
+  f = C1V_BAD|C1V_WIDE;
+  if (sx < -j->hw) { f |= C1V_OC_L; }
+  if (sx >  j->hw) { f |= C1V_OC_R; }
+  if (sy < -j->hh) { f |= C1V_OC_T; }
+  if (sy >  j->hh) { f |= C1V_OC_B; }
+  o->sx = (int16_t)sx; o->sy = (int16_t)sy; o->z = (uint16_t)rz; o->flags = (uint8_t)f;
+}
+
 static void run_world(const c1_vjob_t *j, const v_wgeo *v, c1_wv_t *o)
 {
   int32_t x, y, z, sx, sy, sz;
@@ -106,6 +134,7 @@ static void run_world(const c1_vjob_t *j, const v_wgeo *v, c1_wv_t *o)
     z = (int16_t)((v->z8+(v->z2<<8)+(v->z3<<10))*8);
     if (!rtp(j, x, y, z, &sx, &sy, &sz)) {
       o->sx = o->sy = 0; o->z = 0; o->flags = C1V_BAD; o->pad = 0;
+      classify_bad(j, x, y, z, o);
       continue;
     }
     f = 0;
