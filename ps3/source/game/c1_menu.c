@@ -69,8 +69,13 @@ int c1_menu_hide_text = 0;
 /* ------------------------------------------------------------------ */
 /* options                                                             */
 
-static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0, 0, C1_RES_720, 0, 4, 0 };   /* 16:9 narrower view 4: the middle ground (patch 22) */
+/* 16:9 narrower view 7 (patch 36): the level's sides past it the original
+ * never modelled (the camera did not see them); 0 the whole 16:9 for whoever
+ * wants it */
+#define C1_WIDE_FOV_DEFAULT 7
+static c1_options s_opt = { 10, 10, 0, 0, 0, 0, 1, 0, 0, C1_RES_720, 0, C1_WIDE_FOV_DEFAULT, 0 };
 static int s_inited = 0;
+static int s_fov7 = 0;               /* options.cfg already has patch 36's default */
 
 static const struct { const char *name; int *v; } s_cfg[] = {
     { "music", &s_opt.music },       { "sfx", &s_opt.sfx },
@@ -79,7 +84,7 @@ static const struct { const char *name; int *v; } s_cfg[] = {
     { "stick", &s_opt.stick },       { "jump_circle", &s_opt.jump_circle },
     { "fps60", &s_opt.fps60 },       { "resolution", &s_opt.res },
     { "overscan", &s_opt.overscan }, { "wide_fov", &s_opt.wide_fov },
-    { "psx_renderer", &s_opt.psx_renderer },
+    { "psx_renderer", &s_opt.psx_renderer }, { "fov7", &s_fov7 },
 };
 #define NCFG (int)(sizeof(s_cfg) / sizeof(s_cfg[0]))
 
@@ -96,7 +101,7 @@ static void options_load(void)
 
     cfg_path(path, sizeof(path));
     f = fopen(path, "r");
-    if (!f) return;
+    if (!f) { s_fov7 = 1; return; }          /* the defaults already */
     while (fgets(line, sizeof(line), f)) {
         char *eq = strchr(line, '=');
         if (!eq) continue;
@@ -110,7 +115,10 @@ static void options_load(void)
     if (s_opt.sfx < 0 || s_opt.sfx > 10) s_opt.sfx = 10;
     if (s_opt.res < C1_RES_240 || s_opt.res > C1_RES_720) s_opt.res = C1_RES_720;
     if (s_opt.overscan < 0 || s_opt.overscan > 10) s_opt.overscan = 0;
-    if (s_opt.wide_fov < 0 || s_opt.wide_fov > 10) s_opt.wide_fov = 0;
+    if (s_opt.wide_fov < 0 || s_opt.wide_fov > 10) s_opt.wide_fov = C1_WIDE_FOV_DEFAULT;
+    /* an options.cfg from before patch 36: the new default once (written
+       with the next save); then it is the player's */
+    if (!s_fov7) { s_opt.wide_fov = C1_WIDE_FOV_DEFAULT; s_fov7 = 1; }
     s_opt.fps60 = s_opt.fps60 != 0;
     s_opt.psx_renderer = s_opt.psx_renderer != 0;
     s_opt.wide = s_opt.wide != 0;
