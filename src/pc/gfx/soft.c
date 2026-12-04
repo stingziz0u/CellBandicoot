@@ -1314,8 +1314,7 @@ static const c1_wv_t *SwWorldVerts(zone_world *world, sw_transform_struct *param
     if (s != &local && (wv_chunks++ & 3) == 3 && PS3_Spu_Enabled() && wv_ppu_n < WV_JOBS) {
       /* the PPU's share: after the SPUs have theirs */
       wv_ppu[wv_ppu_n].j = j; wv_ppu[wv_ppu_n].in = &world->vertices[k]; wv_ppu[wv_ppu_n].out = &out[k];
-      wv_ppu_n++;
-      s->j.kind = 0;                       /* not the SPUs' */
+      wv_ppu_n++;                          /* (kind stays: C1V_Run needs it) */
       c1_wjobs_ppu++;
     }
     else if (s == &local || !PS3_Spu_Submit(s)) {
@@ -1402,8 +1401,10 @@ static void SwWorldJobs(sw_transform_struct *params, sw_shader_t pre_shader, int
       }
     }
   }
-  for (i=0;i<wv_ppu_n;i++)              /* the PPU's share, the SPUs working */
+  for (i=0;i<wv_ppu_n;i++) {            /* the PPU's share, the SPUs working */
     C1V_Run(wv_ppu[i].j, wv_ppu[i].in, 0, wv_ppu[i].out);
+    wv_ppu[i].j->kind = 0;               /* done: not to wait for */
+  }
   {
     unsigned long long tw = C1_TimeUs();
     for (i=0;i<wv_njobs;i++)

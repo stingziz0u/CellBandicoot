@@ -71,9 +71,31 @@ void PS3_Rsx_Stats(unsigned long long *a, unsigned long long *b, unsigned long l
 { *a = *b = *c = *d = 0; }
 /* no SPUs here: soft.c works the jobs out itself (pc/gfx/c1_vtx.c) */
 #include "../../src/pc/gfx/c1_vtx.h"
-int PS3_Spu_Submit(c1_vslot_t *s) { (void)s; return 0; }
-void PS3_Spu_Wait(c1_vslot_t *s) { (void)s; }
-int PS3_Spu_Enabled(void) { return 0; }
+/* SPUSIM=1: the SPUs as the console has them, taking the jobs and doing
+   them late (at the Wait): the paths for SPU jobs (the PPU's share, the
+   deferred objects) run here too. A Wait on a slot not taken aborts. */
+static int spusim = -1;
+#define SIM_MAX 4096
+static c1_vslot_t *sim_q[SIM_MAX];
+static int sim_n = 0;
+static int sim_on(void) { if (spusim < 0) spusim = getenv("SPUSIM") && atoi(getenv("SPUSIM")); return spusim; }
+int PS3_Spu_Submit(c1_vslot_t *s)
+{
+    if (!sim_on() || sim_n >= SIM_MAX) return 0;
+    sim_q[sim_n++] = s;
+    return 1;
+}
+void PS3_Spu_Wait(c1_vslot_t *s)
+{
+    int i;
+    if (!sim_on()) return;
+    for (i = 0; i < sim_n && sim_q[i] != s; i++);
+    if (i == sim_n) { fprintf(stderr, "SPUSIM: wait on a slot not taken (kind %d)\n", s->j.kind); abort(); }
+    C1V_Run(&s->j, (const void *)(uintptr_t)s->j.ea_in,
+            s->j.has_next ? (const void *)(uintptr_t)s->j.ea_next : 0, (void *)(uintptr_t)s->j.ea_out);
+    sim_q[i] = sim_q[--sim_n];
+}
+int PS3_Spu_Enabled(void) { return sim_on(); }
 unsigned long long c1_spu_wait_us = 0;
 void PS3_Rsx_TexDims(int id, int *w, int *h) { (void)id; *w = *h = 0; }
 void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
