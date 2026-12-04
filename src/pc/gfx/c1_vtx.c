@@ -33,9 +33,15 @@ static inline int32_t floor_div(int32_t c, int32_t z)   /* z >= 1 */
 {
   int32_t q;
 #ifdef __SPU__
-  q = (int32_t)((float)c / (float)z);
+  float f = (float)c / (float)z;
+  /* the estimate within int32 (2^31 does not fit: c = 0x7FFFFFFF, z = 1),
+     and q + 1 in 64 bits: with q at 0x7FFFFFFF it wrapped and the loop
+     went on for seconds (patch 26: "no answer in 100 ms") */
+  if (f > 2147483520.0f) { f = 2147483520.0f; }
+  if (f < -2147483648.0f) { f = -2147483648.0f; }
+  q = (int32_t)f;
   while ((int64_t)q * z > c) { q--; }
-  while ((int64_t)(q + 1) * z <= c) { q++; }
+  while (((int64_t)q + 1) * z <= c) { q++; }
 #else
   q = c / z;
   if ((c % z) != 0 && c < 0) { q--; }

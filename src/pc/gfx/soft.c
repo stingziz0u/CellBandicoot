@@ -1108,6 +1108,34 @@ static fill_nb_t fill_nb[FILL_NB_MAX]; /* the neighbours' worlds in memory */
 /* how far from the zone the fill looks: 1 its neighbours, 2 theirs too (the
    16:9: what the wider view shows of the next areas; c1_glue.c) */
 int c1_fill_depth = 1;
+/* Where a fill polygon goes in the ordering table. The list's polygons get
+   the PSX's slots: each no nearer than the one before, so most end up 4 to
+   60 slots behind their depth. fill_lmap: by true depth, the slot the list
+   gave a polygon of that depth; fill_fmap (FillMap): from it, for any depth,
+   the slot among the list's polygons of the same depth (in front of the
+   farther ones, behind the nearer ones). Before (patch 23) a fill polygon
+   went behind all the list's: at the 16:9 sides, a polygon the list dropped
+   as the camera moved went behind everything and vanished, and came back
+   when the list took it again. */
+static int fill_map_on;
+static int16_t fill_lmap[0x800], fill_fmap[0x800];
+
+static void FillMap(int slots) {
+  int t, tmin, tmax, run;
+
+  for (tmin=0;tmin<0x800 && fill_lmap[tmin]<0;tmin++);
+  for (tmax=0x7FF;tmax>=0 && fill_lmap[tmax]<0;tmax--);
+  run = 0;
+  for (t=0;t<0x800;t++) {
+    if (t < tmin) {          /* farther than all the list's: behind them */
+      fill_fmap[t] = (int16_t)(slots > 0 ? (t * slots) / 0x800 : 0);
+      continue;
+    }
+    if (t > tmax) { fill_fmap[t] = (int16_t)(t > run ? t : run); continue; }
+    if (fill_lmap[t] > run) { run = fill_lmap[t]; }
+    fill_fmap[t] = (int16_t)run;
+  }
+}
 static int fill_nb_n;
 #define FILL_EDGE 24                 /* frame pixels: the band at the 4:3 edges */
 #define FILL_MAX_DRAWN 8000
@@ -1136,6 +1164,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   void *ot, int32_t far, int anim_counter, void * P32 *prims_tail,
   sw_shader_t pre_shader, sw_shader_t post_shader, int *min_z_idx,
   int extra, int slots, int gm, const c1_wv_t *wv) {
+  int z_true;
   zone_world *world;
   vert_id vert_id;
   wgeo_polygon *poly;
@@ -1251,8 +1280,9 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   z_sum = r_verts[0].z+r_verts[1].z+r_verts[2].z;
   z_idx = far - (z_sum/32);
   z_idx = limit(z_idx, 0, 0x7FF);
-  if (extra) /* behind all the list's: its slots 0..slots-1, by its depth */
-    z_idx = slots > 0 ? (z_idx * slots) / 0x800 : 0;
+  z_true = z_idx;
+  if (extra) /* among the list's polygons of its depth (FillMap) */
+    z_idx = fill_fmap[z_idx];
 #ifdef CFLAGS_EXTENSIONS
   else if (ext_config.enable_hwpersp) {}
 #endif
@@ -1260,6 +1290,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
     *min_z_idx = z_idx;
   else
     z_idx = *min_z_idx;
+  if (fill_map_on && z_idx > fill_lmap[z_true]) { fill_lmap[z_true] = (int16_t)z_idx; }
   next = ((poly3i * P32 *)ot)[z_idx];
   prim->next = next;
   prim->type = 1;
@@ -1454,14 +1485,18 @@ static void SwTransformAndShadeWorlds(
   poly_ids = poly_id_list->ids;
   min_z_idx = 0x7FF;
   for (i=0;i<8;i++) { wm[i] = -2; }
+  fill_map_on = fill;
+  if (fill) { memset(fill_lmap, 0xFF, sizeof(fill_lmap)); }
   for (i=poly_id_list->len-1;i>=0;i--)
     SwWorldPoly(params, poly_ids[i].world_idx, poly_ids[i].poly_idx, ot, far,
       anim_counter, prims_tail, pre_shader, post_shader, &min_z_idx, 0, 0,
       SwWorldXform(wm, params, poly_ids[i].world_idx, post_shader),
       wv_zone[poly_ids[i].world_idx]);
   c1_list_us += C1_TimeUs() - t0;
+  fill_map_on = 0;
   if (!fill) { return; }
   t0 = C1_TimeUs();
+  FillMap(min_z_idx);
   SwFillWorlds(poly_id_list, ot, far, anim_counter, prims_tail, params,
     pre_shader, post_shader, min_z_idx, wm);
   c1_fill_us += C1_TimeUs() - t0;
