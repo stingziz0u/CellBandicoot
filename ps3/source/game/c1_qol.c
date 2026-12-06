@@ -63,9 +63,47 @@ static int s_box_ready = 0;                   /* s_box_sub filled for this level
 static int s_box_total = -1;
 static int s_force = 0;                       /* the count is ours (a death, Gems after death) */
 
+/* a zone's entry without making it the game's: the whole NSF is in memory
+   (ns.c, PC build), each page as read until the game first looks into it
+   (NSLookup translates it: offsets to pointers). A page not translated yet
+   is read as it is. Patch 44 used NSLookup: every zone of the level
+   translated at the start, and the 16:9 fill, which draws the zones the
+   game has in memory, drew the whole level (patch 45's log: 21 zones, the
+   fill 15 ms). */
+static uint8_t *zone_item(eid_t eid, int idx, int *count)
+{
+    nsd_pte *pte;
+    entry *e = 0;
+    int i;
+
+    if (!ns.pte_buckets || !ns.page_map) return 0;
+    pte = ns.pte_buckets[(eid >> 15) & 0xFF];
+    for (i = 0; pte->eid != eid; pte++)
+        if (pte - ns.page_table >= (int)ns.nsd->page_table_size || ++i > 4096) return 0;
+    if (!(pte->pgid & 1)) {
+        e = pte->entry;                                   /* the game's already */
+        if (count) *count = e->item_count;
+        return idx < e->item_count ? e->items[idx] : 0;
+    }
+    {
+        page_struct *ps = ns.page_map[pte->pgid >> 1];
+        page *pg;
+        if (!ps || ISERRORCODE((int)(intptr_t)ps) || ISSUCCESSCODE((int)(intptr_t)ps) || ps->state != 3) return 0;
+        pg = ps->page;
+        if (!pg || pg->magic != MAGIC_PAGE || pg->type != 0) return 0;
+        for (i = 0; i < (int)pg->entry_count; i++) {
+            entry *c = (entry *)((uint8_t *)pg + pg->entry_offsets[i]);
+            if (c->eid == eid) { e = c; break; }
+        }
+        if (!e) return 0;
+        if (count) *count = e->item_count;
+        return idx < e->item_count ? (uint8_t *)e + e->item_offsets[idx] : 0;
+    }
+}
+
 /* every zone of the level: a walk over the neighbor lists from the current
-   zone (all of the NSF is in memory: NSLookup does no IO). The boxes once
-   per entity id; hist (hosttest) gets the subtypes. */
+   zone (zone_item: nothing translated). The boxes once per entity id; hist
+   (hosttest) gets the subtypes. */
 static int box_walk(int *hist, int *zones)
 {
     static eid_t seen[256];
@@ -75,23 +113,26 @@ static int box_walk(int *hist, int *zones)
     memset(s_box_sub, 0, sizeof(s_box_sub));
     seen[ns_++] = cur_zone->eid;
     while (head < ns_) {
-        entry_ref ref;
-        entry *zone;
-        zone_header *h;
-        ref.value = 0;
-        ref.eid = seen[head++];
-        zone = NSLookup(&ref);
-        if (!zone || ISERRORCODE((int)(intptr_t)zone)) continue;
-        h = (zone_header*)zone->items[0];
+        eid_t zeid = seen[head++];
+        zone_header *h = (zone_header*)zone_item(zeid, 0, 0);
+        int items = 0;
+        if (!h) continue;
+        zone_item(zeid, 0, &items);
         for (j = 0; j < (int)h->entity_count; j++) {
-            zone_entity *e = (zone_entity*)zone->items[h->paths_idx + h->path_count + j];
+            int k = (int)(h->paths_idx + h->path_count) + j;
+            zone_entity *e = k < items ? (zone_entity*)zone_item(zeid, k, 0) : 0;
+            if (!e) continue;
             if (e->type != 0x22 || e->id <= 0 || e->id >= GOOL_SPAWN_COUNT || s_box_sub[e->id]) continue;
             s_box_sub[e->id] = e->subtype + 1;
             if (hist) hist[e->subtype & 31]++;
             if (!C1_BOX_UNCOUNTED(e->subtype)) n++;
         }
         for (j = 0; j < (int)h->neighbor_count && j < 8; j++) {
-            eid_t nb = h->neighbors[j];
+            entry_ref r;
+            eid_t nb;
+            r.value = h->neighbors[j];          /* an eid, or (the game looked it up) its pte */
+            nb = r.is_eid ? r.eid : (r.pte ? r.pte->eid : 0);
+            if (!nb) continue;
             for (i = 0; i < ns_ && seen[i] != nb; i++) ;
             if (i == ns_ && ns_ < 256) seen[ns_++] = nb;
         }

@@ -1675,9 +1675,9 @@ static void SwTransformAndShadeWorlds(
 #ifdef C1_HOSTTEST
   if (getenv("FILLDIAG")) {  /* the fill's counts, to compare two builds */
     extern uint32_t frames_elapsed; extern int c1_fillprims_n;
-    printf("FD f %u drawn %d %d %d view %d back %d cull %d tex %d front %d prims %d\n", frames_elapsed,
+    printf("FD f %u drawn %d %d %d view %d back %d cull %d tex %d front %d prims %d zones %d nb %d\n", frames_elapsed,
       c1_diag.drawn[1], c1_diag.drawn[2], c1_diag.drawn[3], c1_diag.drop_view, c1_diag.drop_back,
-      c1_diag.drop_cull, c1_diag.drop_tex, c1_diag.drop_front, c1_fillprims_n);
+      c1_diag.drop_cull, c1_diag.drop_tex, c1_diag.drop_front, c1_fillprims_n, c1_diag.zones_in, c1_diag.nb_n);
   }
 #endif
 }
