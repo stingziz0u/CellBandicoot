@@ -239,6 +239,32 @@ void C1_ApplyOptions(const c1_options *o)
     if (!s_opt_vibration) C1_Rumble(0, 0, 0);
 }
 
+const char *C1_SaveDir(void) { return PS3_USRDIR "/saves"; }
+
+int C1_LogOn(void) { return ps3_log_enabled(); }
+
+void C1_Log(const char *fmt, ...)
+{
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    ps3_log(buf);
+}
+
+/* the saves' date: the clock plus the console's time zone and summer time */
+unsigned long long C1_LocalTime(void)
+{
+    u64 sec = 0, nsec = 0;
+    s32 tz = 0, dst = 0;
+
+    sysGetCurrentTime(&sec, &nsec);
+    sysUtilGetSystemParamInt(SYSUTIL_SYSTEMPARAM_ID_TIMEZONE, &tz);
+    sysUtilGetSystemParamInt(SYSUTIL_SYSTEMPARAM_ID_SUMMERTIME, &dst);
+    return sec + (long long)tz * 60 + (dst ? 3600 : 0);
+}
+
 /* the menus' */
 unsigned C1_PadRead(void)
 {
