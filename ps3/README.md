@@ -51,7 +51,8 @@ Both need `logs.txt` in `USRDIR` too (the files can be empty).
   **Select+Left** previous, **Select+Down** the same one again. Each start
   and end is in the log (`[testlevels]` lines); after a crash the next boot
   logs that level as `CRASHED` and goes on with the next one
-  (`USRDIR/testlevels_state.txt`). Remove `testlevels.txt` to play normally.
+  (`USRDIR/testlevels_state.txt`). After the last one the game goes back to
+  the XMB. Remove `testlevels.txt` to play normally.
 
 ## Saves and Options
 
@@ -75,7 +76,8 @@ The decompilation has no memory card, so CellBandicoot has its own saves:
     defaults;
   - QoL changes, all off by default: gems after death, boxes through
     checkpoints (broken boxes stay broken), an It's About Time style ring around
-    Crash's shadow, buffer jump, coyote time, a box counter (top middle,
+    Crash's shadow, better buffer jump, better coyote time (the original
+    already allows some of each, not always), a box counter (top middle,
     after a box breaks and with the HUD button);
   - Save game (in a level or on the map): the progress into a slot.
 

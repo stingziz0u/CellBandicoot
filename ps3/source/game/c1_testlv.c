@@ -16,7 +16,7 @@
  * its return are the game's own. Each start and end goes to the log;
  * USRDIR/testlevels_state.txt keeps the one running, so after a crash the
  * next boot logs it as CRASHED and goes on with the next one. After the
- * last one the state file is removed and the title comes back.
+ * last one the state file is removed and the game goes back to the XMB.
  */
 
 #include <string.h>
@@ -151,7 +151,7 @@ static void level_end(const char *why)
            k_levels[s_idx].lid, k_levels[s_idx].name, (int)((tl_now() - s_start_us) / 1000000ull), why);
 }
 
-/* the level at i or the next one there is; -1: none left (the title) */
+/* the level at i or the next one there is; none left: the XMB */
 static lid_t level_go(int i, int dir)
 {
     for (; i >= 0 && i < N_LEVELS; i += dir) {
@@ -163,8 +163,9 @@ static lid_t level_go(int i, int dir)
     if (i >= N_LEVELS) {
         s_idx = N_LEVELS;
         remove(s_state_path);
-        C1_Log("[testlevels] finished: the title");
-        return LID_TITLE;
+        C1_Log("[testlevels] finished: back to the XMB");
+        C1_RequestExit();
+        return (lid_t)-1;
     }
     s_idx = i;
     s_direct = 1;

@@ -208,6 +208,8 @@ int C1_FrameHook(int frame, int frames)
 }
 
 unsigned long long C1_TimeUs(void) { return sysGetSystemTime(); }
+/* the game asks to leave (testlevels.txt done): as quitting from the XMB */
+void C1_RequestExit(void) { s_exit_requested = 1; }
 void C1_SleepUs(unsigned us) { usleep(us); }
 
 /* The DualShock's buttons are the PSX's, bit for bit; the left stick works

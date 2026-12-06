@@ -162,6 +162,7 @@ unsigned C1_PadReadGame(void);
 /* USRDIR/<name> with logs.txt there too (main.c); the USRDIR folder */
 int C1_FlagFile(const char *name);
 const char *C1_UsrDir(void);
+void C1_RequestExit(void);                   /* back to the XMB (main.c) */
 /* c1_testlv.c: unlocked.txt, testlevels.txt */
 int  C1_Unlocked(void);
 void C1_UnlockLevels(void);
