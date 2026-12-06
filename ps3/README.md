@@ -38,6 +38,21 @@ checkpoint is written to `USRDIR/autotest_result.txt`, and the log goes to
 - **Custom list:** write lines like `<lid in hex> <frames>
   idle|walk|tapN|demo` in `autotest.txt` (for example `09 3000 walk`).
 
+## Level test and unlocked map
+
+Both need `logs.txt` in `USRDIR` too (the files can be empty).
+
+- `unlocked.txt`: every level open on the island map (a new game, a game
+  over, a loaded slot). Saving keeps it in the slot.
+- `testlevels.txt`: from boot, every level in the game's order, then the
+  bonus rounds, the intro and the endings, 60 seconds each (a number in the
+  file changes it; `0`: no limit), with 99 lives. Untouched for 5 seconds,
+  Crash walks forward, jumps and spins by himself. **Select+Right** next,
+  **Select+Left** previous, **Select+Down** the same one again. Each start
+  and end is in the log (`[testlevels]` lines); after a crash the next boot
+  logs that level as `CRASHED` and goes on with the next one
+  (`USRDIR/testlevels_state.txt`). Remove `testlevels.txt` to play normally.
+
 ## Saves and Options
 
 The decompilation has no memory card, so CellBandicoot has its own saves:
@@ -58,8 +73,8 @@ The decompilation has no memory card, so CellBandicoot has its own saves:
     X on one and press the new button), Stick settings (the left stick
     moves Crash, invert X/Y, deadzone, sensitivity), Vibration, Restore
     defaults;
-  - QoL changes, all off by default: the gem even after dying, boxes that
-    stay broken through checkpoints, an It's About Time style ring around
+  - QoL changes, all off by default: gems after death, boxes through
+    checkpoints (broken boxes stay broken), an It's About Time style ring around
     Crash's shadow, buffer jump, coyote time, a box counter (top middle,
     after a box breaks and with the HUD button);
   - Save game (in a level or on the map): the progress into a slot.

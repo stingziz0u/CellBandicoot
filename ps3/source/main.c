@@ -240,6 +240,15 @@ void C1_ApplyOptions(const c1_options *o)
 }
 
 const char *C1_SaveDir(void) { return PS3_USRDIR "/saves"; }
+const char *C1_UsrDir(void) { return PS3_USRDIR; }
+
+/* a debug/test switch: USRDIR/<name>, only with USRDIR/logs.txt */
+int C1_FlagFile(const char *name)
+{
+    char path[256];
+    snprintf(path, sizeof(path), PS3_USRDIR "/%s", name);
+    return ps3_log_enabled() && ps3_file_exists(path);
+}
 
 int C1_LogOn(void) { return ps3_log_enabled(); }
 

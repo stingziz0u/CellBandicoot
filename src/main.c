@@ -204,6 +204,11 @@ void CoreLoop(lid_t lid) {
        || game_state == GAME_STATE_CONTINUE
        || game_state == 0x400))
       next_lid = LID_TITLE;
+#ifdef CFLAGS_EXTENSIONS
+    { /* CellBandicoot: testlevels.txt's sequence (ps3/source/game/c1_testlv.c) */
+      extern lid_t C1_TestLevelsHook(lid_t cur, lid_t want);
+      next_lid = C1_TestLevelsHook(lid, next_lid); }
+#endif
     if (next_lid != (lid_t)-1) {
       GoolSendToColliders(0, GOOL_EVENT_LEVEL_END, 0, 0, 0);
       if (next_lid == (lid_t)-2) {

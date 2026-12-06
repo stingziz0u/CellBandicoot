@@ -302,6 +302,7 @@ static void slot_apply(int i)
     life_count = s->sv_life_count;              init_life_count = s->sv_init_life_count;
     cur_map_level = s->sv_cur_map_level;
     map_level_links = s->sv_map_level_links;    map_key_links = s->sv_map_key_links;
+    C1_UnlockLevels();                          /* unlocked.txt */
 }
 
 /* seconds since 1970 (local) to "YYYY-MM-DD HH:MM" */
@@ -777,7 +778,7 @@ static int run_options(int in_game, int *first)
                     item_t rb[] = {
                         { "Jump", &s_opt.bind[C1_ACT_JUMP], 1, C1_BTN_COUNT - 1, k_btn, 0, h },
                         { "Spin", &s_opt.bind[C1_ACT_SPIN], 1, C1_BTN_COUNT - 1, k_btn, 0, h },
-                        { "Spin (second button)", &s_opt.bind[C1_ACT_SPIN2], 0, C1_BTN_COUNT - 1, k_btn, 0, h },
+                        { "Spin 2nd button", &s_opt.bind[C1_ACT_SPIN2], 0, C1_BTN_COUNT - 1, k_btn, 0, h },
                         { "Show HUD", &s_opt.bind[C1_ACT_HUD], 1, C1_BTN_COUNT - 1, k_btn, 0, h },
                         { "Pause", &s_opt.bind[C1_ACT_PAUSE], 1, C1_BTN_COUNT - 1, k_btn, 0, h },
                         { "Back", NULL, 0, 0, NULL, ACT_BACK },
@@ -786,14 +787,17 @@ static int run_options(int in_game, int *first)
                 }
                 else if (c == ACT_STICK) {
                     item_t st[] = {
-                        { "Left stick moves Crash", &s_opt.stick, 0, 1, k_offon, 0 },
+                        { "Left stick moves Crash", &s_opt.stick, 0, 1, k_offon, 0,
+                          "ON: THE LEFT STICK MOVES CRASH AS THE D-PAD\nDOES. OFF: ONLY THE D-PAD" },
                         { "Invert X axis", &s_opt.stick_inv_x, 0, 1, k_offon, 0 },
                         { "Invert Y axis", &s_opt.stick_inv_y, 0, 1, k_offon, 0 },
                         { "Deadzone", &s_opt.stick_dz, 0, 10, k_overscan, 0, "HOW FAR THE STICK MOVES BEFORE\nIT COUNTS AT ALL (3 DEFAULT)" },
                         { "Sensitivity", &s_opt.stick_sens, 1, 10, k_overscan, 0, "HIGHER: A SMALLER PUSH MOVES CRASH\n(5 DEFAULT)" },
                         { "Back", NULL, 0, 0, NULL, ACT_BACK },
                     };
+                    s_val_x = 410;
                     run_items("STICK SETTINGS", st, 6, first);
+                    s_val_x = 300;
                 }
                 else if (c == ACT_RESTORE) {
                     controls_defaults();
@@ -804,9 +808,9 @@ static int run_options(int in_game, int *first)
         }
         else if (act == ACT_QOL) {
             item_t it[] = {
-                { "Gem can be obtained even if you die", &c1_qol.gem_deaths, 0, 1, k_offon, 0,
+                { "Gems after death", &c1_qol.gem_deaths, 0, 1, k_offon, 0,
                   "DYING PAST A CHECKPOINT NO LONGER\nLOSES THE LEVEL'S GEM" },
-                { "Boxes remain cleared through checkpoints", &c1_qol.boxes_stay, 0, 1, k_offon, 0,
+                { "Boxes through checkpoints", &c1_qol.boxes_stay, 0, 1, k_offon, 0,
                   "BOXES BROKEN BEFORE DYING STAY BROKEN\nAND COUNTED WHEN YOU RESTART" },
                 { "It's About Time style shadow", &c1_qol.shadow_iat, 0, 1, k_offon, 0,
                   "A MARKED RING AROUND CRASH'S SHADOW\nTO JUDGE THE LANDINGS" },

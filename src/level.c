@@ -433,6 +433,9 @@ void LevelResetGlobals(int flag) {
   saved_level_count = 1;
   life_count = init_life_count;
   memset(level_spawns, 0, sizeof(level_spawns));
+#ifdef CFLAGS_EXTENSIONS
+  { extern void C1_UnlockLevels(void); C1_UnlockLevels(); }   /* CellBandicoot: unlocked.txt */
+#endif
 #ifdef PSX
   sub_8003D1B4();
 #endif

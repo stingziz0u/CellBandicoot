@@ -41,6 +41,9 @@ void C1_SleepUs(unsigned us) { (void)us; }
 void C1_Rumble(int small_on, int big, int ms) { (void)small_on; (void)big; (void)ms; }
 unsigned C1_PadRead(void) { return 0; }
 unsigned C1_PadReadGame(void) { return 0; }
+/* C1FLAGS="unlocked.txt testlevels.txt" */
+int C1_FlagFile(const char *name) { const char *f = getenv("C1FLAGS"); return f && strstr(f, name); }
+const char *C1_UsrDir(void) { return getenv("C1USRDIR") ? getenv("C1USRDIR") : "/tmp"; }
 void C1_AudioNote(int voice, unsigned pitch, int len, int loop) { (void)voice; (void)pitch; (void)len; (void)loop; }
 const char *C1_Notice(void) { return NULL; }
 void C1_AudioLock(void) { }

@@ -933,6 +933,7 @@ void GLUpdate(void)
         { const char *n = C1_Notice(); if (n) C1P_DrawText(4, 1, n, 255, 230, 64); }
         C1_QolFrame((pads[0].held & 0x10) != 0);  /* the QoL options (c1_qol.c): the HUD's button */
         C1_QolHud();                              /* the box counter */
+        C1_TestLevelsFrame();                     /* unlocked.txt, testlevels.txt (c1_testlv.c) */
         DiagFrame();                              /* the fill's diagnostics (logs.txt) */
         C1P_FrameDrawn();
         C1_MenuFrame();                           /* Options, saves (c1_menu.c) */
@@ -980,7 +981,8 @@ uint32_t SwPadRead(int idx)
 {
     uint32_t b = 0;
 
-    if (s_play) return idx == 0 ? C1_PadReadGame() << 16 : 0;   /* the Options' buttons */
+    if (s_play)                     /* the Options' buttons; testlevels.txt's keys and walk */
+        return idx == 0 ? C1_TestLevelsPad(C1_PadReadGame(), C1_PadRead(), frame) << 16 : 0;
 
     /* pad 1 goes in the high half, as in pc/pad.c (PadUpdate shifts it down) */
 #ifdef C1_HOSTTEST

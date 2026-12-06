@@ -158,7 +158,15 @@ void C1_SleepUs(unsigned us);
 /* The pad of player 1 as the PSX reads it (pc/pad.h bits: 0x40 cross,
  * 0x800 start, 0x1000 up...); the left stick works as the d-pad. */
 unsigned C1_PadRead(void);
-unsigned C1_PadReadGame(void);               /* the game's: the Options' buttons (main.c) */
+unsigned C1_PadReadGame(void);
+/* USRDIR/<name> with logs.txt there too (main.c); the USRDIR folder */
+int C1_FlagFile(const char *name);
+const char *C1_UsrDir(void);
+/* c1_testlv.c: unlocked.txt, testlevels.txt */
+int  C1_Unlocked(void);
+void C1_UnlockLevels(void);
+uint32_t C1_TestLevelsPad(uint32_t game, uint32_t raw, int frame);
+void C1_TestLevelsFrame(void);               /* the game's: the Options' buttons (main.c) */
 /* the lock between the game thread and the audio thread */
 void C1_AudioLock(void);
 void C1_AudioUnlock(void);

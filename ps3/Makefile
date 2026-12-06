@@ -52,7 +52,7 @@ LD := ppu-gcc
 
 # Goes up by one with every patch; first line of the log, VERSION.TXT and
 # the header of autotest_result.txt.
-PATCHLEVEL := 41
+PATCHLEVEL := 42
 VERSION    := 0.2
 OUT_PKG    := cellbandicoot-$(VERSION).pkg
 
@@ -97,7 +97,7 @@ GAME_CFLAGS += -ffp-contract=off -fno-strict-aliasing -MMD -MP
 GAME_CFLAGS += -D__PS3__ -DCFLAGS_EXTENSIONS -DC1_PSX_EXACT -I$(ROOT)/src -Isource/game
 
 GAME_SRCS := $(notdir $(wildcard $(ROOT)/src/*.c)) pc/math.c pc/gfx/soft.c pc/gfx/c1_vtx.c pc/gfx/tex.c pc/sound/util.c
-GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o $(OBJ)/game/c1_play.o $(OBJ)/game/c1_menu.o $(OBJ)/game/c1_qol.o $(OBJ)/game/c1_ext.o $(OBJ)/game/c1_sound.o $(OBJ)/game/c1_synth.o $(OBJ)/game/c1_spu_audio.o
+GAME_OBJS := $(GAME_SRCS:%.c=$(OBJ)/game/%.o) $(OBJ)/game/c1_glue.o $(OBJ)/game/c1_play.o $(OBJ)/game/c1_menu.o $(OBJ)/game/c1_qol.o $(OBJ)/game/c1_testlv.o $(OBJ)/game/c1_ext.o $(OBJ)/game/c1_sound.o $(OBJ)/game/c1_synth.o $(OBJ)/game/c1_spu_audio.o
 
 OBJS := $(PLAT_OBJS) $(GAME_OBJS)
 
@@ -155,6 +155,10 @@ $(OBJ)/game/c1_menu.o: source/game/c1_menu.c
 	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
 
 $(OBJ)/game/c1_qol.o: source/game/c1_qol.c
+	@mkdir -p $(dir $@)
+	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
+
+$(OBJ)/game/c1_testlv.o: source/game/c1_testlv.c
 	@mkdir -p $(dir $@)
 	$(CC) $(GAME_CFLAGS) -Wall -Wno-unused -c $< -o $@
 
