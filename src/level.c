@@ -472,6 +472,9 @@ void LevelInitMisc(int flag) {
     ambiance_obj = 0;
     break;
   }
+#ifdef CFLAGS_EXTENSIONS
+  if (flag) { extern void C1_QolLevelStart(void); C1_QolLevelStart(); }   /* CellBandicoot: a level loaded */
+#endif
   is_first_zone = 1;
   box_count = 0;
   gem_stamp = 0;
@@ -531,13 +534,15 @@ void LevelRestart(level_state *state) {
   gool_object *collider;
 
 #ifdef CFLAGS_EXTENSIONS
-  /* the QoL options (ps3/source/game/c1_qol.c): the spawns and the box
-     count before this death */
-  extern void C1_QolRestoreSpawns(uint32_t*, const uint32_t*, int);
-  extern int C1_QolRestoreBoxCount(int, int, int);
+  /* the QoL options (ps3/source/game/c1_qol.c): the spawns before this
+     death; first_spawn is the way back from a bonus round, left alone */
+  extern void C1_QolAfterDeath(const uint32_t*);
   static uint32_t qol_spawns[GOOL_SPAWN_COUNT];
-  int qol_boxes = box_count;
+  int qol_death = !first_spawn;
   memcpy(qol_spawns, spawns, sizeof(qol_spawns));
+#endif
+#ifdef C1_HOSTTEST
+  { extern void C1_QolTestRestart(int, int, int, int, const uint32_t*); C1_QolTestRestart(0, first_spawn, checkpoint_id, box_count, spawns); }
 #endif
   bonus_round = 0;
   if (state->lid != ns.ldat->lid) { /* saved state for level different from cur? */
@@ -574,9 +579,6 @@ void LevelRestart(level_state *state) {
     }
     for (i=0;i<(int)(sizeof(spawns)/sizeof(uint32_t));i++)
       spawns[i] &= ~1;
-#ifdef CFLAGS_EXTENSIONS
-    C1_QolRestoreSpawns(spawns, qol_spawns, (int)(sizeof(spawns)/sizeof(uint32_t)));
-#endif
   }
   zone_eid = state->zone;
   zone = (entry*)NSOpen(&zone_eid, 1, 1);
@@ -618,16 +620,18 @@ void LevelRestart(level_state *state) {
   }
   LevelInitMisc(0);
   if (first_spawn) {
-#ifdef CFLAGS_EXTENSIONS
-    box_count = C1_QolRestoreBoxCount(state->_box_count, qol_boxes, checkpoint_id != -1);
-    first_spawn = 0;
-#else
     box_count = state->_box_count;
     first_spawn = 0;
     if (checkpoint_id != -1)
       box_count -= 0x100;
-#endif
   }
+#ifdef CFLAGS_EXTENSIONS
+  else if (qol_death)
+    C1_QolAfterDeath(qol_spawns);
+#endif
+#ifdef C1_HOSTTEST
+  { extern void C1_QolTestRestart(int, int, int, int, const uint32_t*); C1_QolTestRestart(1, first_spawn, checkpoint_id, box_count, spawns); }
+#endif
 }
 
 //----- (80026A40) --------------------------------------------------------

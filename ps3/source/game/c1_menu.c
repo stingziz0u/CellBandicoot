@@ -809,9 +809,9 @@ static int run_options(int in_game, int *first)
         else if (act == ACT_QOL) {
             item_t it[] = {
                 { "Gems after death", &c1_qol.gem_deaths, 0, 1, k_offon, 0,
-                  "DYING PAST A CHECKPOINT NO LONGER\nLOSES THE LEVEL'S GEM" },
+                  "AFTER DYING THE BROKEN BOXES STAY BROKEN\nAND COUNTED: THE GEM IS STILL THERE" },
                 { "Boxes through checkpoints", &c1_qol.boxes_stay, 0, 1, k_offon, 0,
-                  "BOXES BROKEN BEFORE DYING STAY BROKEN\nAND COUNTED WHEN YOU RESTART" },
+                  "AFTER DYING THE BROKEN BOXES STAY BROKEN\n(ALONE THE GEM IS LOST, AS IN THE GAME)" },
                 { "It's About Time style shadow", &c1_qol.shadow_iat, 0, 1, k_offon, 0,
                   "A MARKED RING AROUND CRASH'S SHADOW\nTO JUDGE THE LANDINGS" },
                 { "Better buffer jump", &c1_qol.buffer_jump, 0, 1, k_offon, 0,
@@ -1016,5 +1016,110 @@ void C1_MenuProbe(void)
            title ? title->state : -1, (unsigned)globals.dword_80061890, s_font, has, w, texid,
            has ? uv[0].x : 0, has ? uv[0].y : 0, has ? uv[3].x : 0, has ? uv[3].y : 0,
            title && title->state == 14 && globals.dword_80061890 == 4);
+}
+#endif
+
+#ifdef C1_HOSTTEST
+/* host_main's "unit": the Controls' bindings, options.cfg (its old forms
+   too) and the unlocked map on a loaded slot */
+#define MCHECK(c, what) do { if (c) printf("UNIT ok   menu: %s\n", what); \
+                             else { printf("UNIT FAIL menu: %s\n", what); fails++; } } while (0)
+static int binds_valid(void)
+{
+    int i, j;
+    for (i = 0; i < C1_ACT_COUNT; i++) {
+        if (s_opt.bind[i] < 0 || s_opt.bind[i] >= C1_BTN_COUNT) return 0;
+        if (i != C1_ACT_SPIN2 && s_opt.bind[i] == C1_BTN_NONE) return 0;
+        for (j = 0; j < i; j++) if (s_opt.bind[i] && s_opt.bind[i] == s_opt.bind[j]) return 0;
+    }
+    return 1;
+}
+
+int C1_MenuSelfTest(void)
+{
+    int fails = 0, i, ok;
+    char path[256];
+    FILE *f;
+    c1_options keep;
+
+    controls_defaults();
+    MCHECK(s_opt.bind[C1_ACT_JUMP] == C1_BTN_CROSS && s_opt.bind[C1_ACT_SPIN] == C1_BTN_SQUARE
+           && s_opt.bind[C1_ACT_SPIN2] == C1_BTN_CIRCLE && s_opt.bind[C1_ACT_HUD] == C1_BTN_TRIANGLE
+           && s_opt.bind[C1_ACT_PAUSE] == C1_BTN_START && s_opt.vibration == 1 && s_opt.stick == 1
+           && s_opt.stick_dz == 3 && s_opt.stick_sens == 5, "defaults");
+    MCHECK(bind_set(C1_ACT_JUMP, C1_BTN_CIRCLE) && s_opt.bind[C1_ACT_JUMP] == C1_BTN_CIRCLE
+           && s_opt.bind[C1_ACT_SPIN2] == C1_BTN_CROSS, "jump on circle swaps with the 2nd spin");
+    MCHECK(bind_set(C1_ACT_HUD, C1_BTN_L1) && s_opt.bind[C1_ACT_HUD] == C1_BTN_L1, "HUD on a free button (L1)");
+    MCHECK(!bind_set(C1_ACT_JUMP, C1_BTN_NONE) && s_opt.bind[C1_ACT_JUMP] == C1_BTN_CIRCLE, "jump can't be none");
+    MCHECK(bind_set(C1_ACT_SPIN2, C1_BTN_NONE) && s_opt.bind[C1_ACT_SPIN2] == C1_BTN_NONE, "2nd spin can be none");
+    MCHECK(!bind_set(C1_ACT_SPIN2, C1_BTN_SQUARE) && s_opt.bind[C1_ACT_SPIN] == C1_BTN_SQUARE
+           && s_opt.bind[C1_ACT_SPIN2] == C1_BTN_NONE, "a none can't take a required action's button");
+    bind_cycle(C1_ACT_SPIN2, 1);
+    MCHECK(s_opt.bind[C1_ACT_SPIN2] != C1_BTN_NONE && binds_valid(), "2nd spin cycles to a free button");
+    ok = 1;
+    srand(41);
+    for (i = 0; i < 5000; i++) {
+        int a = rand() % C1_ACT_COUNT;
+        if (rand() & 1) bind_cycle(a, (rand() & 1) ? 1 : -1);
+        else bind_set(a, rand() % C1_BTN_COUNT);
+        if (!binds_valid()) { ok = 0; break; }
+    }
+    MCHECK(ok, "5000 random changes: never two actions on a button, never a required one on none");
+
+    /* options.cfg: written and read back */
+    keep = s_opt;
+    s_opt.stick_inv_x = 1; s_opt.stick_inv_y = 1; s_opt.stick_dz = 7; s_opt.stick_sens = 9;
+    s_opt.vibration = 0; s_opt.stick = 0;
+    c1_qol.gem_deaths = 1; c1_qol.boxes_stay = 0; c1_qol.shadow_iat = 1;
+    c1_qol.buffer_jump = 0; c1_qol.coyote = 1; c1_qol.box_counter = 1;
+    keep = s_opt;
+    options_save();
+    controls_defaults();
+    memset(&c1_qol, 0, sizeof(c1_qol));
+    options_load();
+    MCHECK(!memcmp(s_opt.bind, keep.bind, sizeof(keep.bind)) && s_opt.stick_inv_x == 1 && s_opt.stick_inv_y == 1
+           && s_opt.stick_dz == 7 && s_opt.stick_sens == 9 && s_opt.vibration == 0 && s_opt.stick == 0,
+           "the controls saved and read back");
+    MCHECK(c1_qol.gem_deaths == 1 && c1_qol.boxes_stay == 0 && c1_qol.shadow_iat == 1 && c1_qol.buffer_jump == 0
+           && c1_qol.coyote == 1 && c1_qol.box_counter == 1, "the QoL options saved and read back");
+
+    /* an options.cfg from before patch 41: jump on circle once into the buttons */
+    cfg_path(path, sizeof(path));
+    f = fopen(path, "w");
+    if (f) { fprintf(f, "music=7\nstick=1\njump_circle=1\nfov7=1\n"); fclose(f); }
+    controls_defaults(); s_binds = 0; s_opt.jump_circle = 0;
+    options_load();
+    MCHECK(s_opt.bind[C1_ACT_JUMP] == C1_BTN_CIRCLE && s_opt.bind[C1_ACT_SPIN2] == C1_BTN_CROSS
+           && s_opt.jump_circle == 0 && s_binds == 1 && s_opt.music == 7 && binds_valid(), "patch 40's jump_circle=1 carried over");
+    f = fopen(path, "w");
+    if (f) { fprintf(f, "stick=1\njump_circle=0\nfov7=1\n"); fclose(f); }
+    controls_defaults(); s_binds = 0;
+    options_load();
+    MCHECK(s_opt.bind[C1_ACT_JUMP] == C1_BTN_CROSS && s_opt.bind[C1_ACT_SPIN2] == C1_BTN_CIRCLE, "patch 40's jump on cross: the defaults");
+    /* broken values: the defaults */
+    f = fopen(path, "w");
+    if (f) { fprintf(f, "binds=1\nbind_jump=3\nbind_spin=3\nbind_spin2=0\nbind_hud=4\nbind_pause=9\nstick_deadzone=50\nstick_sensitivity=0\nvibration=5\nqol_coyote=7\n"); fclose(f); }
+    options_load();
+    MCHECK(binds_valid() && s_opt.bind[C1_ACT_JUMP] == C1_BTN_CROSS && s_opt.stick_dz == 3 && s_opt.stick_sens == 5
+           && s_opt.vibration == 1 && c1_qol.coyote == 1, "a broken options.cfg: the defaults (and 0/1 for the switches)");
+    f = fopen(path, "w");
+    if (f) { fprintf(f, "binds=1\nbind_jump=12\n"); fclose(f); }
+    options_load();
+    MCHECK(binds_valid() && s_opt.bind[C1_ACT_JUMP] == C1_BTN_CROSS, "a button out of range: the defaults");
+    remove(path);
+    controls_defaults();
+    memset(&c1_qol, 0, sizeof(c1_qol));
+
+    /* a slot with 5 levels open, loaded: unlocked.txt opens them all */
+    memset(&s_slots[0], 0, sizeof(s_slots[0]));
+    s_slots[0].used = 1;
+    s_slots[0].s.sv_levels_unlocked = 5;
+    slot_apply(0);
+    MCHECK(levels_unlocked == (C1_Unlocked() ? 0x20 : 5), C1_Unlocked() ? "unlocked.txt: a 5-level slot loads with 0x20"
+                                                                     : "no unlocked.txt: the slot's 5 levels");
+    LevelResetGlobals(1);
+    MCHECK(levels_unlocked == (C1_Unlocked() ? 0x20 : 1), C1_Unlocked() ? "unlocked.txt: a new game has 0x20"
+                                                                     : "no unlocked.txt: a new game has 1");
+    return fails;
 }
 #endif

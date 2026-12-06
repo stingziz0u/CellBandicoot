@@ -74,8 +74,10 @@ The decompilation has no memory card, so CellBandicoot has its own saves:
     X on one and press the new button), Stick settings (the left stick
     moves Crash, invert X/Y, deadzone, sensitivity), Vibration, Restore
     defaults;
-  - QoL changes, all off by default: gems after death, boxes through
-    checkpoints (broken boxes stay broken), an It's About Time style ring around
+  - QoL changes, all off by default: gems after death (the broken boxes
+    stay broken and counted after dying: the gem is still there), boxes
+    through checkpoints (they stay broken, the count as the game's: alone
+    the gem is lost), an It's About Time style ring around
     Crash's shadow, better buffer jump, better coyote time (the original
     already allows some of each, not always), a box counter (top middle,
     after a box breaks and with the HUD button);
@@ -85,6 +87,16 @@ Crash's shadow falls on boxes and platforms too (before patch 41 it fell
 through them to the ground below).
 
 Options are kept in `USRDIR/options.cfg`.
+
+## Host tests
+
+`hosttest/` also checks the Options without a console:
+`C1FLAGS="testlevels.txt unlocked.txt" C1USRDIR=<dir> ./c1_x86 <data> unit`
+(the bindings, options.cfg and its old forms, the unlocked map, the level
+test's sequence and keys), `./padtest.sh` (main.c's buttons, stick and
+vibration), and `QOL=gbrjcn QOLTEST=1 ./c1_x86 <data> run <n>` with
+`QOLTP`/`QOLCPBOX` (a checkpoint, boxes broken before and after it, a
+death: what stays) or `COYTEST`/`BUFTEST` (the jump help).
 
 ## Audio recording
 

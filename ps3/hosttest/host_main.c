@@ -38,7 +38,7 @@ unsigned long long C1_HostWallUs(void)   /* FRAMETIME (c1_glue.c) */
     return (unsigned long long)ts.tv_sec * 1000000ull + (unsigned long long)ts.tv_nsec / 1000;
 }
 void C1_SleepUs(unsigned us) { (void)us; }
-void C1_Rumble(int small_on, int big, int ms) { (void)small_on; (void)big; (void)ms; }
+void C1_Rumble(int small_on, int big, int ms) { if (getenv("QOLTEST")) printf("QT rumble small %d big %d %d ms\n", small_on, big, ms); }
 unsigned C1_PadRead(void) { return 0; }
 unsigned C1_PadReadGame(void) { return 0; }
 /* C1FLAGS="unlocked.txt testlevels.txt" */
@@ -166,6 +166,7 @@ int host_main(int argc, char **argv)
                     runs, 256, err, sizeof(err));
     if (n < 0) { fprintf(stderr, "%s\n", err); return 1; }
 
+    if (!strcmp(argv[2], "unit")) { extern int C1_UnitTests(void); return C1_UnitTests() ? 1 : 0; }
     if (!strcmp(argv[2], "list")) {
         for (i = 0; i < n; i++) printf("%d %s\n", i, C1_RunDesc(&runs[i], d, sizeof(d)));
         return 0;

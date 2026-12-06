@@ -1,14 +1,14 @@
 /*
  * CellBandicoot: the Options' "QoL changes" (patch 41), all off by default.
  *
- *  - Gem even if you die: the restart from a checkpoint takes one box off
- *    the count (LevelRestart's box_count -= 0x100: the original's "no
- *    deaths" rule, the count can then never reach the level's); skipped.
- *  - Boxes stay broken through checkpoints: the boxes broken after the
- *    checkpoint keep their spawn state and stay counted on the restart.
- *  - Buffer jump: jump pressed in the air a moment before landing jumps on
- *    landing.
- *  - Coyote time: jump a moment after walking off a ledge.
+ *  - Gems after death: the boxes broken stay broken and counted after a
+ *    death (see "boxes" below for what the game does).
+ *  - Boxes through checkpoints: the boxes broken stay broken after a death
+ *    (the count as the game's: the gem lost).
+ *  - Better buffer jump: jump pressed in the air a moment before landing
+ *    jumps on landing (the game keeps some of those itself).
+ *  - Better coyote time: jump a moment after walking off a ledge (the game
+ *    allows a frame or two now and then).
  *  - Box counter: broken / the level's boxes, top middle (c1_glue.c).
  *  - It's About Time style shadow: a dark ring around Crash's shadow
  *    (soft.c's SwShadowRing). The shadow itself on boxes and platforms
@@ -31,7 +31,8 @@
 #include "pc/gfx/soft.h"
 #include "ps3_game.h"
 
-c1_qol_t c1_qol;                     /* the Options' (C1_ApplyOptions) */
+c1_qol_t c1_qol;
+extern uint32_t spawns[GOOL_SPAWN_COUNT];                     /* the Options' (C1_ApplyOptions) */
 
 extern gool_object *crash;
 extern uint32_t frames_elapsed;
@@ -42,37 +43,36 @@ extern entry *cur_zone;
 
 /* ------------------------------------------------------------------ */
 /* boxes                                                               */
+/*
+ * What the game does (hosttest QOLTEST, a real checkpoint): box_count is
+ * 0x100 a box. Every death (LevelRestart, LevelInitMisc(0)) sets it to 0
+ * and LevelUpdate clears every spawn's broken bit (2): all the boxes come
+ * back, those broken before the checkpoint too; the open checkpoint box
+ * (spawn bit 8) counts itself again on its respawn. Behind the checkpoint
+ * the camera seldom lets Crash go back: the gem is lost. (first_spawn,
+ * box_count = the state's - 0x100, is the way back from a bonus round:
+ * the 0x100 is the checkpoint box counting itself again.)
+ *
+ * Here: the level's boxes from its zones (box_walk); after a death the
+ * broken ones broken again (Boxes through checkpoints and Gems after
+ * death) and, for the gem, the count set to the boxes broken each frame.
+ */
 
-static uint8_t s_box_id[GOOL_SPAWN_COUNT];   /* entity ids that are boxes */
-static lid_t s_box_lid = (lid_t)-1;
+static uint8_t s_box_sub[GOOL_SPAWN_COUNT];   /* entity id: a box's subtype + 1, 0 none */
+static int s_box_ready = 0;                   /* s_box_sub filled for this level's load */
 static int s_box_total = -1;
-
-static void box_level(void)
-{
-    if (!ns.ldat || ns.ldat->lid == s_box_lid) return;
-    s_box_lid = ns.ldat->lid;
-    memset(s_box_id, 0, sizeof(s_box_id));
-    s_box_total = -1;
-}
-
-/* gool.c's GoolObjectSpawn: an entity of type 0x22 (a box) */
-void C1_QolBoxSpawned(int id)
-{
-    box_level();
-    if (id >= 0 && id < GOOL_SPAWN_COUNT) s_box_id[id] = 1;
-}
+static int s_force = 0;                       /* the count is ours (a death, Gems after death) */
 
 /* every zone of the level: a walk over the neighbor lists from the current
-   zone (all of the NSF is in memory: NSLookup does no IO). The boxes are
-   counted once per entity id. hist (hosttest) gets the subtypes. */
+   zone (all of the NSF is in memory: NSLookup does no IO). The boxes once
+   per entity id; hist (hosttest) gets the subtypes. */
 static int box_walk(int *hist, int *zones)
 {
     static eid_t seen[256];
-    static uint8_t ids[GOOL_SPAWN_COUNT];
     int ns_ = 0, head = 0, n = 0, i, j;
 
     if (!cur_zone) return -1;
-    memset(ids, 0, sizeof(ids));
+    memset(s_box_sub, 0, sizeof(s_box_sub));
     seen[ns_++] = cur_zone->eid;
     while (head < ns_) {
         entry_ref ref;
@@ -85,8 +85,8 @@ static int box_walk(int *hist, int *zones)
         h = (zone_header*)zone->items[0];
         for (j = 0; j < (int)h->entity_count; j++) {
             zone_entity *e = (zone_entity*)zone->items[h->paths_idx + h->path_count + j];
-            if (e->type != 0x22 || e->id <= 0 || e->id >= GOOL_SPAWN_COUNT || ids[e->id]) continue;
-            ids[e->id] = 1;
+            if (e->type != 0x22 || e->id <= 0 || e->id >= GOOL_SPAWN_COUNT || s_box_sub[e->id]) continue;
+            s_box_sub[e->id] = e->subtype + 1;
             if (hist) hist[e->subtype & 31]++;
             if (!C1_BOX_UNCOUNTED(e->subtype)) n++;
         }
@@ -100,14 +100,42 @@ static int box_walk(int *hist, int *zones)
     return n;
 }
 
+static int box_ready(void)
+{
+    if (!s_box_ready) {
+        if (!ns.nsd || !cur_zone) return 0;
+        s_box_total = box_walk(0, 0);
+        s_box_ready = 1;
+    }
+    return 1;
+}
+
+/* main.c's CoreObjectsCreate (LevelInitMisc(1)): a level loaded */
+void C1_QolLevelStart(void)
+{
+    s_box_ready = 0;
+    s_box_total = -1;
+    s_force = 0;
+}
+
 int C1_QolBoxTotal(void)
 {
-    box_level();
-    if (s_box_total >= 0) return s_box_total;
-    if (!ns.nsd || !cur_zone) return -1;
-    s_box_total = box_walk(0, 0);
-    return s_box_total;
+    return box_ready() ? s_box_total : -1;
 }
+
+/* the boxes the gem counts that are broken now: their spawn bit 2, an
+   open checkpoint its bit 8 */
+static int box_broken(void)
+{
+    int i, n = 0;
+    for (i = 1; i < GOOL_SPAWN_COUNT; i++) {
+        int sub = s_box_sub[i] - 1;
+        if (sub < 0 || C1_BOX_UNCOUNTED(sub)) continue;
+        if ((spawns[i] & 2) || (sub == 4 && (spawns[i] & 8))) n++;
+    }
+    return n;
+}
+
 #ifdef C1_HOSTTEST
 void C1_QolBoxHist(void)
 {
@@ -118,32 +146,178 @@ void C1_QolBoxHist(void)
 }
 #endif
 
-/* level.c's LevelRestart, first_spawn: the spawns from the checkpoint's
- * state are back; with the option the boxes broken since keep theirs */
-void C1_QolRestoreSpawns(uint32_t *spawns, const uint32_t *before, int count)
+/* level.c's LevelRestart after a death (not the way back from a bonus
+   round): before, the spawns as they were when Crash died */
+void C1_QolAfterDeath(const uint32_t *before)
 {
     int i;
-    if (!c1_qol.boxes_stay) return;
-    for (i = 0; i < count && i < GOOL_SPAWN_COUNT; i++)
-        if (s_box_id[i] && (before[i] & 2)) spawns[i] = before[i] & ~1u;
+    if (!(c1_qol.boxes_stay || c1_qol.gem_deaths) || !box_ready()) return;
+    for (i = 1; i < GOOL_SPAWN_COUNT; i++)
+        if (s_box_sub[i] && (before[i] & 2))
+            spawns[i] |= 2;                     /* not spawned again */
+    if (c1_qol.gem_deaths) {
+        s_force = 1;
+        box_count = box_broken() << 8;
+    }
 }
 
-/* level.c: the box count after the restart. saved: the checkpoint's;
- * now: before the death; checkpoint: a checkpoint was reached */
-int C1_QolRestoreBoxCount(int saved, int now, int checkpoint)
+/* each frame after the objects: the count the gem sees, after a death */
+static void box_tick(void)
 {
-    int n = c1_qol.boxes_stay ? now : saved;
-    if (checkpoint && !c1_qol.gem_deaths) n -= 0x100;   /* the original's rule */
-    return n;
+    if (s_force && c1_qol.gem_deaths && box_ready()) box_count = box_broken() << 8;
 }
 
 /* ------------------------------------------------------------------ */
 /* jumps                                                               */
 
 static uint32_t s_buf_stamp, s_air_stamp;
+static int s_assist, s_assist_coyote;     /* the jump given again (frames) */
 static int s_buf, s_was_ground, s_walked_off, s_coyote_used;
 
 /* pad.c's PadUpdate, pad 0 after the frame's buttons (not in a demo) */
+#ifdef C1_HOSTTEST
+/* QOL="gbrjcn": the options (gem, boxes, ring, jump buffer, coyote,
+   counter); QOLTEST: what they do, on stdout */
+static gool_object *s_test_target;
+static uint32_t s_test_spin_at;
+extern void LevelSaveState(gool_object*, level_state*, int);
+static void qol_test_frame(void)
+{
+    static int applied, last_count = -999;
+    const char *q = getenv("QOL");
+    if (!applied && q) {
+        applied = 1;
+        c1_qol.gem_deaths = strchr(q, 'g') != 0;  c1_qol.boxes_stay = strchr(q, 'b') != 0;
+        c1_qol.shadow_iat = strchr(q, 'r') != 0;  c1_qol.buffer_jump = strchr(q, 'j') != 0;
+        c1_qol.coyote = strchr(q, 'c') != 0;      c1_qol.box_counter = strchr(q, 'n') != 0;
+    }
+    if (!getenv("QOLTEST")) return;
+    /* QOLCP=f: a checkpoint at frame f (a made-up one: entity 191);
+       QOLKILL=f: Crash falls dead at frame f */
+    if (getenv("QOLCP") && crash && game_state == GAME_STATE_PLAYING && frames_elapsed == (uint32_t)atoi(getenv("QOLCP"))) {
+        extern level_state savestate;
+        checkpoint_id = 191 << 8;
+        LevelSaveState(crash, &savestate, 0);
+        printf("QT checkpoint f %u saved count %d (%d boxes)\n", frames_elapsed, savestate._box_count, savestate._box_count >> 8);
+    }
+    if (getenv("QOLKILL") && crash && frames_elapsed == (uint32_t)atoi(getenv("QOLKILL"))) {
+        printf("QT kill f %u\n", frames_elapsed);
+        GoolSendEvent(0, crash, 0x900, 0, 0);
+    }
+    /* QOLTP=f: at frame f a restart put Crash over the nearest checkpoint
+       box of the level (its zone, a made-up save state); QOLCPBOX then
+       finds it spawned */
+    if (getenv("QOLTP") && crash && game_state == GAME_STATE_PLAYING && frames_elapsed == (uint32_t)atoi(getenv("QOLTP"))) {
+        extern level_state savestate;
+        extern void LevelRestart(level_state*);
+        static eid_t seen[256];
+        int n = 1, head = 0, j, k, done = 0;
+        seen[0] = cur_zone->eid;
+        while (head < n && !done) {
+            entry_ref ref; entry *zone; zone_header *h;
+            ref.value = 0; ref.eid = seen[head++];
+            zone = NSLookup(&ref);
+            if (!zone || ISERRORCODE((int)(intptr_t)zone)) continue;
+            h = (zone_header*)zone->items[0];
+            for (j = 0; j < (int)h->entity_count && !done && h->path_count > 0; j++) {   /* a zone with a camera path */
+                zone_entity *e = (zone_entity*)zone->items[h->paths_idx + h->path_count + j];
+                zone_rect *r = (zone_rect*)zone->items[1];
+                if (e->type != 0x22 || e->subtype != (getenv("QOLSUB") ? atoi(getenv("QOLSUB")) : 4) || (spawns[e->id] & 2)) continue;
+                level_state st = savestate;
+                st.zone = zone->eid; st.path_idx = 0; st.progress = 0; st.flag = 0;
+                st.player_trans.x = ((e->path_points[0].x << 2) + r->x) << 8;
+                st.player_trans.y = (((e->path_points[0].y << 2) + r->y) << 8) + (getenv("QOLTPY") ? atoi(getenv("QOLTPY")) : 0x60000);
+                st.player_trans.z = ((e->path_points[0].z << 2) + r->z) << 8;
+                for (k = 0; k < GOOL_SPAWN_COUNT; k++) st.spawns[k] = spawns[k];
+                st._box_count = box_count;
+                printf("QT teleport to checkpoint box id %d in zone %d (box count %d)\n", e->id, head - 1, box_count >> 8);
+                savestate = st;
+                LevelRestart(&savestate);
+                done = 1;
+            }
+            for (j = 0; j < (int)h->neighbor_count && j < 8; j++) {
+                eid_t nb = h->neighbors[j];
+                for (k = 0; k < n && seen[k] != nb; k++) ;
+                if (k == n && n < 256) seen[n++] = nb;
+            }
+        }
+        if (!done) printf("QT no checkpoint box found\n");
+    }
+    /* QOLCPBOX=f: from frame f, spun: a plain box (before), the checkpoint
+       box, another plain box (after); then Crash killed: what the restart
+       keeps of each and the count */
+    if (getenv("QOLCPBOX") && crash && game_state == GAME_STATE_PLAYING && frames_elapsed >= (uint32_t)atoi(getenv("QOLCPBOX"))) {
+        extern gool_object *objects;
+        static int st, pre = -1, post = -1, cp = -1;
+        static uint32_t t;
+        static int lid0 = -1;
+        int i;
+        if (lid0 < 0 && ns.ldat) lid0 = ns.ldat->lid;
+        if (!ns.ldat || (int)ns.ldat->lid != lid0) st = 9;     /* the level left: done */
+        box_ready();
+        if (st == 0 || st == 1 || st == 2) {
+            int want = st == 1 ? 4 : 2;
+            if (st != 0 && frames_elapsed - t < 70) goto cp_wait;
+            for (i = 0; i < 96; i++) {
+                gool_object *o = &objects[i];
+                int id;
+                id = o->pid_flags >> 8;
+                if (id <= 0 || id >= GOOL_SPAWN_COUNT || !(spawns[id] & 1) || (spawns[id] & 2) || id == pre) continue;
+                if (s_box_sub[id] - 1 != want || !o->entity || o->entity->id != id) continue;
+                crash->trans = o->trans;                    /* beside it */
+                crash->trans.x += 0x14000;
+                crash->velocity.x = crash->velocity.y = crash->velocity.z = 0;
+                s_test_target = o; s_test_spin_at = frames_elapsed + 3;
+                printf("QT spin %s box id %d f %u\n", st == 0 ? "pre" : st == 1 ? "checkpoint" : "post", id, frames_elapsed);
+                if (st == 0) pre = id; else if (st == 1) cp = id; else post = id;
+                st++; t = frames_elapsed;
+                break;
+            }
+            if (i == 96 && st == 0) { printf("QT no plain box\n"); st = 9; }
+        }
+        else if (st == 3 && frames_elapsed - t > 40) {
+            printf("QT before kill: pre %d bits %x, cp %d bits %x, post %d bits %x, count %d, checkpoint_id %d\n",
+                   pre, spawns[pre], cp, spawns[cp], post, post >= 0 ? spawns[post] : 0, box_count >> 8, checkpoint_id >> 8);
+            GoolSendEvent(0, crash, 0x900, 0, 0);
+            st = 4; t = frames_elapsed;
+        }
+        else if (st == 4 && frames_elapsed - t > 90) {
+            printf("QT after respawn: pre %d bits %x, cp %d bits %x, post %d bits %x, count %d (raw %d)\n",
+                   pre, spawns[pre], cp, spawns[cp], post, post >= 0 ? spawns[post] : 0, box_count >> 8, box_count);
+            st = 9;
+        }
+    }
+cp_wait:
+    if (s_test_target && frames_elapsed == s_test_spin_at) { GoolSendEvent(crash, s_test_target, 0x400, 0, 0); s_test_target = 0; }
+    { static int last_cp = -2, last_lid = -1;
+      if (ns.ldat && (int)ns.ldat->lid != last_lid) { last_lid = ns.ldat->lid; printf("QT lid %02x f %u\n", last_lid, frames_elapsed); }
+      if (checkpoint_id != last_cp) { printf("QT checkpoint_id %d f %u count %d\n", checkpoint_id == -1 ? -1 : checkpoint_id >> 8, frames_elapsed, box_count >> 8); last_cp = checkpoint_id; } }
+    C1_QolFrame(0);
+    C1_QolHud();
+    if (box_count != last_count) {
+        int i, d;
+        static uint32_t was[GOOL_SPAWN_COUNT];
+        box_ready();
+        d = box_broken();
+        for (i = 0; i < GOOL_SPAWN_COUNT; i++) {
+            if (s_box_sub[i] && (spawns[i] & 2) && !(was[i] & 2)) printf("QT   broke id %d subtype %d\n", i, s_box_sub[i] - 1);
+            was[i] = spawns[i];
+        }
+        printf("QT f %u boxes %d (raw %d) broken %d%s total %d\n", frames_elapsed, box_count >> 8, box_count, d,
+               d == box_count >> 8 ? "" : " (differ)", C1_QolBoxTotal());
+        last_count = box_count;
+    }
+}
+
+void C1_QolTestRestart(int phase, int first, int cp, int count, const uint32_t *sp)
+{
+    if (!getenv("QOLTEST")) return;
+    box_ready();
+    printf("QT restart %s f %u first %d cp %d count %d (%d boxes) broken %d\n",
+           phase ? "after" : "before", frames_elapsed, first, cp, count, count >> 8, box_broken());
+}
+#endif
+
 void C1_QolPad(void *p)
 {
     pad *pd = (pad*)p;
@@ -160,7 +334,8 @@ void C1_QolPad(void *p)
         static int pressed, landed_watch; static uint32_t tp;
         if (getenv("BUFON")) c1_qol.buffer_jump = 1;
         pd->tapped &= ~PSX_X; pd->held &= ~PSX_X;
-        if (!ground && !pressed && crash->velocity.y < 0 && c1_shadow_obj
+        if (ground && !pressed && frames_elapsed % 40 == 0) { pd->tapped |= PSX_X; pd->held |= PSX_X; }   /* a jump */
+        if (!ground && !s_was_ground && !pressed && !s_walked_off && crash->velocity.y < 0 && c1_shadow_obj
             && crash->trans.y - c1_shadow_obj->trans.y < 30000 && crash->trans.y - c1_shadow_obj->trans.y > 3000) {
             pd->tapped |= PSX_X; pd->held |= PSX_X; pressed = 1; tp = frames_elapsed;
         }
@@ -173,6 +348,18 @@ void C1_QolPad(void *p)
         if (pressed && frames_elapsed - tp > 40) pressed = 0;
     }
 #endif
+    /* the help: the press (and for the coyote time the ground) given again
+       for up to 3 frames, until Crash goes up: the GOOL does not always
+       take a jump on the very frame he lands */
+    if (s_assist > 0) {
+        if (crash->velocity.y > 0 || (!ground && !s_assist_coyote)) s_assist = 0;
+        else {
+            pd->tapped |= PSX_X;
+            pd->held |= PSX_X;
+            if (s_assist_coyote) crash->status_a |= 1;
+            s_assist--;
+        }
+    }
     /* buffer: a press in the air is kept a few frames (5, about 0.17 s) */
     if (c1_qol.buffer_jump) {
         if (!ground && (pd->tapped & PSX_X)) { s_buf = 1; s_buf_stamp = frames_elapsed; }
@@ -181,6 +368,7 @@ void C1_QolPad(void *p)
             pd->tapped |= PSX_X;
             pd->held |= PSX_X;
             s_buf = 0;
+            s_assist = 3; s_assist_coyote = 0;
         }
     }
     else s_buf = 0;
@@ -195,6 +383,8 @@ void C1_QolPad(void *p)
         && frames_elapsed - s_air_stamp <= 5 && (pd->tapped & PSX_X)) {
         crash->status_a |= 1;                        /* on the ground this frame: */
         s_coyote_used = 1;                           /* the GOOL jumps (hosttest COYTEST) */
+        s_buf = 0;                                   /* this press is the coyote's */
+        s_assist = 3; s_assist_coyote = 1;
     }
 #ifdef C1_HOSTTEST
     {   /* COYTEST: X pressed 2 frames after each walk-off; did he jump? */
@@ -205,12 +395,13 @@ void C1_QolPad(void *p)
             if (s_walked_off && !armed && frames_elapsed - s_air_stamp == (uint32_t)dly) {
                 armed = 1; watch = 6; t0 = frames_elapsed;
                 pd->tapped |= PSX_X; pd->held |= PSX_X;
-                if (c1_qol.coyote && !s_coyote_used) { crash->status_a |= 1; s_coyote_used = 1; }
+                if (c1_qol.coyote && !s_coyote_used) { crash->status_a |= 1; s_coyote_used = 1; s_assist = 3; s_assist_coyote = 1; }
                 printf("COY walk-off at %u, pressed (vy %d)\n", s_air_stamp, (int)crash->velocity.y);
             }
             else if (armed && watch > 0) {
                 watch--;
                 pd->held |= PSX_X;
+                if (getenv("COYDBG")) printf("COY   f %u vy %d gnd %d st %x assist %d\n", frames_elapsed, (int)crash->velocity.y, ground, crash->status_a, s_assist);
                 if (crash->velocity.y > 0) { printf("COY jumped after %u frames\n", frames_elapsed - t0); watch = 0; }
                 if (!watch) armed = 0;
             }
@@ -231,6 +422,10 @@ extern int paused;
 void C1_QolDraw(void *ot)
 {
     gool_object *s = c1_shadow_obj;
+    box_tick();
+#ifdef C1_HOSTTEST
+    qol_test_frame();
+#endif
     if (!c1_qol.shadow_iat || !s || !crash || game_state != GAME_STATE_PLAYING) return;
     if (!paused && c1_shadow_stamp != frames_elapsed) return;     /* none this frame */
     if ((s->status_b & GOOL_FLAG_INVISIBLE) || (crash->status_b & GOOL_FLAG_INVISIBLE)) return;
@@ -243,16 +438,23 @@ static unsigned long long s_show_until;
 static int s_last_boxes = -1;
 static lid_t s_last_lid = (lid_t)-1;
 
-/* gool.c's GoolSendEvent: an event for Crash */
+/* gool.c's GoolSendEvent: an event Crash takes (his state changes) */
 void C1_QolCrashEvent(uint32_t event)
 {
+#ifdef C1_HOSTTEST
+    if (getenv("QOLTEST")) printf("QT event %x f %u\n", event, frames_elapsed);
+#endif
     switch (event) {
     case 0x300:  /* hit */
+    case 0x700:  /* hit (Papu Papu, Cortex Power) */
     case 0x900:  /* fell */
+    case 0x1800: /* squashed */
     case 0x1900: /* squashed */
     case 0x1E00: /* exploded */
     case 0x1F00: /* burnt */
     case 0x2100: /* drowned */
+    case 0x2300: /* shocked */
+    case 0x2500: /* a boulder */
         C1_Rumble(0, 230, 350);
         break;
     }
@@ -266,7 +468,7 @@ void C1_QolFrame(int hud)
     int n;
 
     if (!crash || !ns.ldat || game_state != GAME_STATE_PLAYING) { s_last_boxes = -1; return; }
-    n = box_count & 0xFF;
+    n = box_count > 0 ? box_count >> 8 : 0;
     if (ns.ldat->lid != s_last_lid) { s_last_lid = ns.ldat->lid; s_last_boxes = n; s_show_until = 0; }
     if (s_last_boxes >= 0 && n > s_last_boxes) {
         s_show_until = now + SHOW_US;
@@ -286,8 +488,11 @@ void C1_QolHud(void)
     if (C1_TimeUs() > s_show_until) return;
     total = C1_QolBoxTotal();
     if (total <= 0) return;                      /* a boss, the map */
-    n = box_count & 0xFF;
+    n = box_count > 0 ? box_count >> 8 : 0;
     snprintf(buf, sizeof(buf), "BOXES %d/%d", n, total);
+#ifdef C1_HOSTTEST
+    { static char last[32]; if (getenv("QOLTEST") && strcmp(last, buf)) { printf("QT hud %s\n", buf); strcpy(last, buf); } }
+#endif
     w = (int)strlen(buf) * 8;
     x = 256.0f - w * px / 2;
     C1P_DrawTextScaled(x + 1, 17, buf, px, py, 0, 0, 0);          /* its shadow */

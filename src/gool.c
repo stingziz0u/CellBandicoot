@@ -723,9 +723,6 @@ gool_object *GoolObjectSpawn(entry *zone, int entity_idx) {
     prev_box_entity = entity; /* set for next call */
   }
   id = entity->id;
-#ifdef CFLAGS_EXTENSIONS
-  { extern void C1_QolBoxSpawned(int); if (entity->type == 0x22) C1_QolBoxSpawned(id); }
-#endif
   spawn = spawns[id];
   if ((spawn & 1) || (spawn & 2)) { /* already spawned? */
     if (entity->type == 0x22)
@@ -3771,9 +3768,6 @@ int GoolSendEvent(gool_object *sender, gool_object *recipient, uint32_t event, i
   if (sender)
     sender->misc_flag = !!recipient;
   if (!recipient) { return SUCCESS; }
-#ifdef CFLAGS_EXTENSIONS
-  if (recipient == crash) { extern void C1_QolCrashEvent(uint32_t); C1_QolCrashEvent(event); }   /* the vibration */
-#endif
   recipient->interrupter = sender;
   res = ERROR_INVALID_STATERETURN; /* set default (for when no ESR) */
   if (recipient->ep) { /* recipient has event service routine? */
@@ -3830,6 +3824,11 @@ int GoolSendEvent(gool_object *sender, gool_object *recipient, uint32_t event, i
       recipient->event = event;
       if (event == 0x1800 || event == GOOL_EVENT_SQUASH)
         recipient->status_a |= 0x10000;
+#ifdef CFLAGS_EXTENSIONS
+      /* CellBandicoot: the vibration, an event Crash takes (not one his
+         state turns away, as while blinking after a hit) */
+      if (recipient == crash) { extern void C1_QolCrashEvent(uint32_t); C1_QolCrashEvent(event); }
+#endif
       GoolObjectChangeState(recipient, state, argc, argv);
     }
     else if (sender)
