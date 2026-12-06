@@ -192,6 +192,30 @@ static void qol_test_frame(void)
         c1_qol.coyote = strchr(q, 'c') != 0;      c1_qol.box_counter = strchr(q, 'n') != 0;
     }
     if (!getenv("QOLTEST")) return;
+    /* CRASHDBG=f: from frame f, Crash's position and speed each frame */
+    if (getenv("CRASHDBG") && crash && frames_elapsed >= (uint32_t)atoi(getenv("CRASHDBG")))
+        printf("CD f %u st %d trans %d %d %d vel %d %d %d status_a %x b %x c %x state %d zone %08x\n", frames_elapsed, game_state,
+               crash->trans.x, crash->trans.y, crash->trans.z, crash->velocity.x, crash->velocity.y, crash->velocity.z,
+               crash->status_a, crash->status_b, crash->status_c, crash->state, cur_zone ? (unsigned)cur_zone->eid : 0), fflush(stdout);
+    /* HUDDBG=n: every n frames, the HUD's objects (category 0x200) and the
+       2D ones: where they are (the 16:9 shows past the PSX's 4:3) */
+    if (getenv("HUDDBG") && frames_elapsed % (uint32_t)atoi(getenv("HUDDBG")) == 0) {
+        static uint32_t last[96][3];
+        extern gool_object *objects; extern gool_handle free_objects;
+        int i;
+        for (i = 0; i < 96; i++) {
+            gool_object *o = &objects[i]; gool_header *gh;
+            if (o->parent == (gool_object*)&free_objects || !o->global) continue;
+            gh = (gool_header*)o->global->items[0];
+            if (gh->category != 0x200 && !(o->status_b & GOOL_FLAG_2D)) continue;
+            if ((o->status_b & GOOL_FLAG_INVISIBLE) && getenv("HUDVIS")) continue;
+            if (getenv("HUDVIS") && last[i][0] == (uint32_t)o->trans.x && last[i][1] == (uint32_t)o->trans.y && last[i][2] == o->status_b) continue;
+            last[i][0] = o->trans.x; last[i][1] = o->trans.y; last[i][2] = o->status_b;
+            printf("HUD f %u obj %d cat %x type %d sub %d status_b %x anim %d trans %d %d %d scale %d%s\n", frames_elapsed, i,
+                   gh->category, gh->type, o->subtype, o->status_b, o->anim_seq ? o->anim_seq->type : -1,
+                   o->trans.x, o->trans.y, o->trans.z, o->scale.x, (o->status_b & GOOL_FLAG_INVISIBLE) ? " invisible" : "");
+        }
+    }
     /* QOLCP=f: a checkpoint at frame f (a made-up one: entity 191);
        QOLKILL=f: Crash falls dead at frame f */
     if (getenv("QOLCP") && crash && game_state == GAME_STATE_PLAYING && frames_elapsed == (uint32_t)atoi(getenv("QOLCP"))) {
@@ -289,6 +313,62 @@ static void qol_test_frame(void)
     }
 cp_wait:
     if (s_test_target && frames_elapsed == s_test_spin_at) { GoolSendEvent(crash, s_test_target, 0x400, 0, 0); s_test_target = 0; }
+    /* HUDBREAK=f: from frame f, every 40 frames a box not broken yet spun
+       open beside Crash (what it gives shows on the HUD: HUDDBG) */
+    if (getenv("HUDBREAK") && crash && game_state == GAME_STATE_PLAYING
+        && frames_elapsed >= (uint32_t)atoi(getenv("HUDBREAK")) && frames_elapsed % 40 == 0) {
+        extern gool_object *objects;
+        static uint8_t tried[GOOL_SPAWN_COUNT];
+        int i;
+        box_ready();
+        for (i = 0; i < 96; i++) {
+            gool_object *o = &objects[i];
+            int id = o->pid_flags >> 8;
+            if (id <= 0 || id >= GOOL_SPAWN_COUNT || !(spawns[id] & 1) || (spawns[id] & 2) || tried[id]) continue;
+            if (!s_box_sub[id] || !o->entity || o->entity->id != id) continue;
+            if (s_box_sub[id] - 1 == 3 || s_box_sub[id] - 1 == 18) continue;   /* TNT, nitro */
+            tried[id] = 1;
+            crash->trans = o->trans; crash->trans.x += 0x14000;
+            crash->velocity.x = crash->velocity.y = crash->velocity.z = 0;
+            s_test_target = o; s_test_spin_at = frames_elapsed + 3;
+            printf("HUD spin box id %d sub %d f %u\n", id, s_box_sub[id] - 1, frames_elapsed);
+            break;
+        }
+    }
+    /* QOLSHAD=f: at frame f Crash put 0x80000 over a plain box: where his
+       shadow ends up (the box's top, or the ground under it) */
+    if (getenv("QOLSHAD") && crash && game_state == GAME_STATE_PLAYING) {
+        extern gool_object *objects;
+        extern gool_object *c1_shadow_obj;
+        static gool_object *box; static uint32_t t0; static int n;
+        uint32_t f = (uint32_t)atoi(getenv("QOLSHAD"));
+        int i;
+        if (!box && frames_elapsed >= f && !n) {
+            for (i = 0; i < 96; i++) {
+                gool_object *o = &objects[i];
+                int id = o->pid_flags >> 8;
+                if (id <= 0 || id >= GOOL_SPAWN_COUNT || !(spawns[id] & 1) || (spawns[id] & 2)) continue;
+                if (!s_box_sub[id] || !o->entity || o->entity->id != id) continue;
+                box = o; t0 = frames_elapsed;
+                crash->trans = o->trans; crash->trans.y += getenv("QOLSHADY") ? atoi(getenv("QOLSHADY")) : 0x80000;
+                crash->velocity.x = crash->velocity.y = crash->velocity.z = 0;
+                printf("QT over box id %d sub %d at y %d\n", id, s_box_sub[id] - 1, o->trans.y);
+                break;
+            }
+            n = 1;
+        }
+        else if (box && frames_elapsed - t0 < 25) {
+            gool_bound bb;
+            crash->trans.x = box->trans.x; crash->trans.z = box->trans.z;   /* held over it */
+            int top;
+            GoolObjectGetBound(box, &bb);
+            top = bb.p2.y;
+            if (getenv("SHADDBG")) printf("QT   box status_b %x parent %p x %d..%d z %d..%d crash x %d z %d\n", box->status_b, (void*)box->parent, bb.p1.x, bb.p2.x, bb.p1.z, bb.p2.z, crash->trans.x, crash->trans.z);
+            printf("QT   f %u crash y %d gnd %d | shadow y %d | box top %d | %s\n", frames_elapsed, crash->trans.y,
+                   crash->status_a & 1, c1_shadow_obj ? c1_shadow_obj->trans.y : -1, top,
+                   c1_shadow_obj && top && abs(c1_shadow_obj->trans.y - top) < 4000 ? "ON THE BOX" : "");
+        }
+    }
     { static int last_cp = -2, last_lid = -1;
       if (ns.ldat && (int)ns.ldat->lid != last_lid) { last_lid = ns.ldat->lid; printf("QT lid %02x f %u\n", last_lid, frames_elapsed); }
       if (checkpoint_id != last_cp) { printf("QT checkpoint_id %d f %u count %d\n", checkpoint_id == -1 ? -1 : checkpoint_id >> 8, frames_elapsed, box_count >> 8); last_cp = checkpoint_id; } }
@@ -429,7 +509,8 @@ void C1_QolDraw(void *ot)
     if (!c1_qol.shadow_iat || !s || !crash || game_state != GAME_STATE_PLAYING) return;
     if (!paused && c1_shadow_stamp != frames_elapsed) return;     /* none this frame */
     if ((s->status_b & GOOL_FLAG_INVISIBLE) || (crash->status_b & GOOL_FLAG_INVISIBLE)) return;
-    SwShadowRing(&s->trans, 150, 122, s->size, ot, GLGetPrimsTail());
+    { extern int c1_shadow_on_obj;
+      SwShadowRing(&s->trans, 150, 122, s->size, c1_shadow_on_obj ? 20 : 8, ot, GLGetPrimsTail()); }
 }
 
 /* the counter: some seconds after a box breaks or the HUD's button */

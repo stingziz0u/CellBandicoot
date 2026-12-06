@@ -48,10 +48,6 @@ extern uint16_t level_spawns[GOOL_LEVEL_SPAWN_COUNT];
 extern gool_handle handles[8];
 extern gool_bound object_bounds[96];
 extern int object_bound_count;
-#ifdef CFLAGS_EXTENSIONS
-gool_bound c1_prev_bounds[96];     /* CellBandicoot: last frame's object_bounds (gool.c) */
-int c1_prev_bound_count;
-#endif
 extern uint32_t screen_proj;
 
 #ifdef PSX
@@ -1193,22 +1189,53 @@ gool_objnode ZoneFindNearestObjectNode(gool_object *obj, vec *v) {
     res.obj = found_max; /* put max object in the result */
   }
 #ifdef CFLAGS_EXTENSIONS
-  /* CellBandicoot: Crash's shadow updates before nearly every object has
-     put its bound in the list (0 to 3 of them, measured): it fell
-     through boxes and platforms to the ground. Last frame's whole list
-     puts it on top of them; only the height changes, the result stays. */
-  if (obj && crash && obj->parent == crash && obj != crash) {
+  /* CellBandicoot: the game records an object's bound only when it is
+     collidable and near Crash, as it updates (0 to 3 of them when the
+     shadow asks, hosttest): the shadow fell through boxes, platforms and
+     enemies to the ground. Here every live one, its bound as it stands:
+     the highest under Crash, over the ground found, is the result (an
+     object: the GOOL puts the shadow at v->y; with a node it takes the
+     node's own height, hosttest QOLSHAD). */
+  if (obj && crash && obj->parent == crash && obj != crash
+#ifdef C1_HOSTTEST
+      && !getenv("NOSHADFIX")
+#endif
+      ) {
+    extern gool_handle free_objects;
+    extern gool_object *objects;
     int top = res.value ? v->y : -999999999;
-    for (i=0;i<c1_prev_bound_count;i++) {
-      bound = &c1_prev_bounds[i];
-      if (bound->obj == crash || !(bound->obj->status_b & 0x20000)) { continue; }
-      if (bound->p1.x <= va.x && va.x <= bound->p2.x
-        && bound->p1.z <= va.z && va.z <= bound->p2.z
-        && bound->p2.y > top && bound->p2.y <= va.y + 2000)
-        top = bound->p2.y;
+    gool_object *top_obj = 0;
+    gool_bound b;
+    for (i=0;i<GOOL_OBJECT_COUNT;i++) {
+      gool_object *o = &objects[i];
+      gool_header *gh;
+      if (o == crash || o == obj || o->parent == (gool_object*)&free_objects || !o->global) { continue; }
+      gh = (gool_header*)o->global->items[0];
+      if (!(o->status_b & 0x20000) && gh->category != 0x300) { continue; }   /* platforms, boxes, enemies */
+      if ((o->status_b & GOOL_FLAG_INVISIBLE) || !o->anim_seq) { continue; }   /* no frame: no bound */
+      GoolObjectGetBound(o, &b);
+      if (b.p1.x <= va.x && va.x <= b.p2.x
+        && b.p1.z <= va.z && va.z <= b.p2.z
+        && b.p2.y > top && b.p2.y <= va.y + 2000) {
+        top = b.p2.y;
+        top_obj = o;
+      }
     }
-    if (res.value && top > v->y)
+#ifdef C1_HOSTTEST
+    { extern uint32_t frames_elapsed; if (getenv("SHADDBG")) printf("SHADDBG f %u res %x v.y %d va.y %d top %d top_obj %p\n", frames_elapsed, (unsigned)res.value, v->y, va.y, top, (void*)top_obj); }
+#endif
+    if (top_obj) {
       v->y = top;
+      res.obj = top_obj;
+    }
+    /* on an object the shadow is drawn a little over its top and a few
+       ordering slots nearer (gfx.c): the same height as the box's top
+       face, it went under it */
+    {
+      extern int c1_shadow_on_obj;
+      c1_shadow_on_obj = (res.value & ~0xFFFFu) != 0;
+      if (c1_shadow_on_obj) v->y += 0x400;
+    }
   }
 #endif
   return res; /* return; either obj or node */

@@ -948,6 +948,14 @@ int StopAtWalls(vec *trans, int x, int z, int *adj_x, int *adj_z, gool_object *o
         break;
       }
     }
+#ifdef CFLAGS_EXTENSIONS
+    /* CellBandicoot: the offsets go 16 each way, so past 47 no point of
+       the 32x32 bitmap is in reach any more: the search over, nothing
+       found. Without this it went on 16 further each time, forever: the
+       game froze (hosttest, The Lab, Crash against a wall). Every search
+       that ended before ends the same. */
+    if (!done && (x > 47 || z > 47)) { break; }
+#endif
   }
   if (ret < 0x100) { /* function has not been called recursively? */
     if (obj->collider)

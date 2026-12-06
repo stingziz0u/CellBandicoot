@@ -39,6 +39,11 @@ static inline void GfxCopyMatrix(mat16 *m_s, mat16 *m_d) {
 #include "pc/gfx/gl.h"
 extern sw_transform_struct params;
 extern gl_context context;
+#ifdef CFLAGS_EXTENSIONS
+extern gool_object *c1_shadow_obj;   /* CellBandicoot: Crash's shadow (gool.c), on an object (level.c) */
+extern int c1_shadow_on_obj;
+#define C1_SHADOW_OT_BIAS 16
+#endif
 #define ticks_per_frame context.ticks_per_frame
 
 static rgb Rgb8To32(rgb8 c) {
@@ -1123,7 +1128,13 @@ void GfxTransformSvtx(svtx_frame *frame, void *ot, gool_object *obj) {
       polys,
       header,
       obj->scale.x,
-      obj->size + 0x800-(screen_proj/2),
+      obj->size + 0x800-(screen_proj/2)
+#ifdef CFLAGS_EXTENSIONS
+        /* CellBandicoot: Crash's shadow on a box, a platform or an enemy:
+           drawn after the top it lies on (level.c lifts it a little) */
+        + (obj == c1_shadow_obj && c1_shadow_on_obj ? C1_SHADOW_OT_BIAS : 0)
+#endif
+      ,
       prims_tail,
       (rect28*)uv_map,
       1,

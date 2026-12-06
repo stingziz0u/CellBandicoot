@@ -139,6 +139,7 @@ uint32_t frames_elapsed;           /* 80060E04 */
 #ifdef CFLAGS_EXTENSIONS
 gool_object *c1_shadow_obj;        /* CellBandicoot: Crash's shadow, the frame it was placed */
 uint32_t c1_shadow_stamp;
+int c1_shadow_on_obj;              /* on a box, platform or enemy (level.c) */
 #endif
 gool_bound object_bounds[96];      /* 80060E08 */
 int object_bound_count;            /* 80061888 */
@@ -1049,10 +1050,6 @@ void GoolUpdateObjects(int flag) {
 
 #ifdef CFLAGS_EXTENSIONS
   hq.crash_updated = 0;
-  { /* CellBandicoot: last frame's bounds, for Crash's shadow (level.c) */
-    extern gool_bound c1_prev_bounds[96]; extern int c1_prev_bound_count;
-    memcpy(c1_prev_bounds, object_bounds, sizeof(gool_bound) * object_bound_count);
-    c1_prev_bound_count = object_bound_count; }
 #endif
   object_bound_count = 0;
   draw_count_ro = draw_count;

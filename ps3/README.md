@@ -84,7 +84,8 @@ The decompilation has no memory card, so CellBandicoot has its own saves:
   - Save game (in a level or on the map): the progress into a slot.
 
 Crash's shadow falls on boxes and platforms too (before patch 41 it fell
-through them to the ground below).
+through them to the ground below), and on enemies and boxes it is drawn over
+their top (patch 45), as is the QoL ring.
 
 Options are kept in `USRDIR/options.cfg`.
 
@@ -92,11 +93,15 @@ Options are kept in `USRDIR/options.cfg`.
 
 `hosttest/` also checks the Options without a console:
 `C1FLAGS="testlevels.txt unlocked.txt" C1USRDIR=<dir> ./c1_x86 <data> unit`
+(`<dir>/testlevels.txt` holding `10`)
 (the bindings, options.cfg and its old forms, the unlocked map, the level
 test's sequence and keys), `./padtest.sh` (main.c's buttons, stick and
 vibration), and `QOL=gbrjcn QOLTEST=1 ./c1_x86 <data> run <n>` with
 `QOLTP`/`QOLCPBOX` (a checkpoint, boxes broken before and after it, a
-death: what stays) or `COYTEST`/`BUFTEST` (the jump help).
+death: what stays), `COYTEST`/`BUFTEST` (the jump help), `QOLSHAD` (Crash
+held over a box: where his shadow falls) or `HUDBREAK`/`HUDDBG` (boxes
+opened, the HUD's objects). `WIDE=1 GPU=1 FPS60=1 FILLDIAG=1` prints the
+16:9 fill's counts each frame.
 
 ## Audio recording
 

@@ -155,6 +155,13 @@ void MidiTogglePlayback(int a1) {
   MLOG("toggle %x: %d sequences, state %d, second at %d", a1, seq_count, midi_state, (int)seq2_vol);
   if (seq_count < 2) { return; } /* return if less than 2 seqs */
   if (midi_state != 3) { return; } /* return if not resuming playback */
+#ifdef CFLAGS_EXTENSIONS
+  /* the GOOL asks every time Crash crosses the trigger, not only when the
+     music has to change: already there, nothing to do (a resume of the
+     playing sequence would restart its notes) */
+  if (a1 >> 8 == 3 ? (midi_seqs[1].state == 1 && midi_seqs[0].state != 1)
+                   : (midi_seqs[0].state == 1 && midi_seqs[1].state != 1)) { return; }
+#endif
   if (a1 >> 8 == 3) {
     if (mus_vol || sfx_vol) {
       /* bug: orig impl set this to 0x3FFF (14 bit volume) 
