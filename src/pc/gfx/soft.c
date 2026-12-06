@@ -1111,6 +1111,7 @@ static fill_nb_t fill_nb[FILL_NB_MAX]; /* the neighbours' worlds in memory */
 /* how far from the zone the fill looks: 1 its neighbours, 2 theirs too (the
    16:9: what the wider view shows of the next areas; c1_glue.c) */
 int c1_fill_depth = 1;
+int c1_fill_noworldout = 0;          /* the test: every world's polygons gone through (hosttest NOWORLDOUT) */
 #ifdef C1_HOSTTEST
 unsigned c1_tex_miss, c1_tex_ok;
 void *c1_fillprims[65536]; int c1_fillprims_n;   /* DUMP: which are the fill's */
@@ -1480,6 +1481,70 @@ static const c1_wv_t *SwWorldVerts(zone_world *world, sw_transform_struct *param
   return out;
 }
 
+/* The box around a world's vertices, in its own coordinates as the SPUs'
+   job reads them (c1_vtx.c's run_world): worked out once per world. */
+#define WB_MAX 512
+static struct { const wgeo_header *wh; int32_t lo[3], hi[3]; } wb[WB_MAX];
+static void WorldBox(zone_world *w, int32_t lo[3], int32_t hi[3]) {
+  const wgeo_header *wh = w->header;
+  unsigned h = (unsigned)(((uintptr_t)wh >> 4) * 2654435761u) % WB_MAX, i;
+  int32_t p[3];
+  int k, c;
+  for (i=0;i<WB_MAX;i++,h=(h+1)%WB_MAX) {
+    if (wb[h].wh == wh) {
+      for (c=0;c<3;c++) { lo[c] = wb[h].lo[c]; hi[c] = wb[h].hi[c]; }
+      return;
+    }
+    if (!wb[h].wh) { break; }
+  }
+  for (c=0;c<3;c++) { lo[c] = 0x7FFFFFFF; hi[c] = -0x7FFFFFFF; }
+  for (k=0;k<(int)wh->vert_count;k++) {
+    wgeo_vertex *v = &w->vertices[k];
+    p[0] = (int16_t)(v->x*8);
+    p[1] = (int16_t)(v->y*8);
+    p[2] = (int16_t)((v->z8+(v->z2<<8)+(v->z3<<10))*8);
+    for (c=0;c<3;c++) { if (p[c] < lo[c]) { lo[c] = p[c]; } if (p[c] > hi[c]) { hi[c] = p[c]; } }
+  }
+  if (i == WB_MAX || wb[h].wh) {                     /* full: start over */
+    memset(wb, 0, sizeof(wb));
+    h = (unsigned)(((uintptr_t)wh >> 4) * 2654435761u) % WB_MAX;
+  }
+  wb[h].wh = wh;
+  for (c=0;c<3;c++) { wb[h].lo[c] = lo[c]; wb[h].hi[c] = hi[c]; }
+}
+
+/* 1: a neighbour's world of which the fill can draw nothing, so neither
+   its vertices (the SPU jobs) nor its polygons are worth the work: every
+   corner of its box past the PSX's far plane (then every vertex is, and
+   FillDrops drops each polygon as culled), or every corner in front of the
+   camera and off the same side of the view (then every vertex is past it
+   or off that side: dropped as off view). The view's sides as c1_vtx.c's
+   outcodes, 2 pixels wider. Patch 46's log: 20000 culled polygons a frame
+   and 50 of the 70 vertex jobs on the PPU, from the far worlds. */
+static int WorldOut(zone_world *w, sw_transform_struct *params) {
+  int32_t lo[3], hi[3];
+  int64_t rx, ry, rz, proj = params->screen_proj;
+  int64_t ox = params->screen.x, oy = params->screen.y;
+  int64_t hw = c1_view_half_w + 2, hh = c1_view_half_h + 2;
+  int far = 1, near = 0, l = 1, r = 1, t = 1, b = 1, i;
+  const int16_t *m = &params->m_rot.m[0][0];
+  if (!w->header->vert_count || w->header->vert_count > 4096) { return 0; }
+  WorldBox(w, lo, hi);
+  for (i=0;i<8;i++) {
+    int32_t x = i & 1 ? hi[0] : lo[0], y = i & 2 ? hi[1] : lo[1], z = i & 4 ? hi[2] : lo[2];
+    rx = ((int64_t)w->trans.x*4096+(int64_t)m[0]*x+(int64_t)m[1]*y+(int64_t)m[2]*z)>>12;
+    ry = ((int64_t)w->trans.y*4096+(int64_t)m[3]*x+(int64_t)m[4]*y+(int64_t)m[5]*z)>>12;
+    rz = ((int64_t)w->trans.z*4096+(int64_t)m[6]*x+(int64_t)m[7]*y+(int64_t)m[8]*z)>>12;
+    if (rz <= 0xFFFF) { far = 0; }
+    if (rz < C1V_NEAR_W) { near = 1; }
+    if (!(rx*proj + (ox+hw)*rz < 0)) { l = 0; }
+    if (!(rx*proj + (ox-hw)*rz > 0)) { r = 0; }
+    if (!(ry*proj + (oy+hh)*rz < 0)) { t = 0; }
+    if (!(ry*proj + (oy-hh)*rz > 0)) { b = 0; }
+  }
+  return far || (!near && (l || r || t || b));
+}
+
 /* All the frame's world vertices before any polygon (the list's worlds, and
    for the fill the neighbours' in memory): each once, on the SPUs when
    there are, then the polygons read them. None with a pre-shader (the
@@ -1548,6 +1613,7 @@ static void SwWorldJobs(sw_transform_struct *params, sw_shader_t pre_shader, int
           nw->polygons = (wgeo_polygon*)wgeo->items[1];
           nw->vertices = (wgeo_vertex*)wgeo->items[2];
           nw->texinfos = wh->texinfos;
+          if (!c1_fill_noworldout && WorldOut(nw, params)) { c1_diag.worlds_out++; continue; }
           nw->tag = tag;
           fill_nb[fill_nb_n].depth = d;
           fill_nb[fill_nb_n].zone = zq[qi]->eid;
@@ -1675,9 +1741,9 @@ static void SwTransformAndShadeWorlds(
 #ifdef C1_HOSTTEST
   if (getenv("FILLDIAG")) {  /* the fill's counts, to compare two builds */
     extern uint32_t frames_elapsed; extern int c1_fillprims_n;
-    printf("FD f %u drawn %d %d %d view %d back %d cull %d tex %d front %d prims %d zones %d nb %d\n", frames_elapsed,
+    printf("FD f %u drawn %d %d %d view %d back %d cull %d tex %d front %d prims %d zones %d nb %d out %d\n", frames_elapsed,
       c1_diag.drawn[1], c1_diag.drawn[2], c1_diag.drawn[3], c1_diag.drop_view, c1_diag.drop_back,
-      c1_diag.drop_cull, c1_diag.drop_tex, c1_diag.drop_front, c1_fillprims_n, c1_diag.zones_in, c1_diag.nb_n);
+      c1_diag.drop_cull, c1_diag.drop_tex, c1_diag.drop_front, c1_fillprims_n, c1_diag.zones_in, c1_diag.nb_n, c1_diag.worlds_out);
   }
 #endif
 }

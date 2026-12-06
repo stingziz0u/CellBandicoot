@@ -474,6 +474,7 @@ static void FrameRate(void)
            not the narrowing (patch 30 left it out with the title's logo) */
         int map = ns.ldat && ns.ldat->lid == LID_TITLE && title_state == 15;
         float z = wide && lvl ? 1.0f + (float)(s_play ? C1_MenuWideFov() : 0) / 30.0f : 1.0f;
+        { extern int c1_hud_wide; c1_hud_wide = wide; }   /* gool.c: the counters at the 16:9 sides */
         c1_ot_zoom = z;
         /* the fill only in a level's play (the title, the map, the level's
            end are not: the title's logo was drawn twice) */
@@ -509,6 +510,9 @@ static void FrameRate(void)
               c1_fill_noband = c1_fill_mode == 5;
               if ((c1_fill_mode == 0 && wide) || c1_fill_mode == 5) c1_fill_depth = 31; }
 #ifdef C1_HOSTTEST
+            { extern int c1_fill_noworldout; static int nw = -1;
+              if (nw < 0) nw = getenv("NOWORLDOUT") ? atoi(getenv("NOWORLDOUT")) : 0;
+              c1_fill_noworldout = nw; }
             { extern int c1_fill_inband; static int ib = -1;
               if (ib < 0) ib = getenv("FILLINBAND") ? atoi(getenv("FILLINBAND")) : 0;
               c1_fill_inband = ib; }
@@ -544,7 +548,7 @@ static void DiagFrame(void)
     extern float c1_ot_zoom;
     static uint32_t last_zone = 0;
     static int n = 0, maxfill = 0, maxhits = 0;
-    static double s_list, s_fill[4], s_near[4], s_dv, s_db, s_dt, s_df, s_dc, s_nb;
+    static double s_list, s_fill[4], s_near[4], s_dv, s_db, s_dt, s_df, s_dc, s_nb, s_wo;
     static double s_lc, s_rl[4], s_fr, s_mg;
     const c1_diag_t *d = &c1_diag;
     char zn[16], a[16], b[16], line[96];
@@ -571,7 +575,7 @@ static void DiagFrame(void)
         s_list += d->list;
         for (i = 0; i < 4; i++) { s_fill[i] += d->drawn[i]; s_near[i] += d->nears[i]; }
         s_dv += d->drop_view; s_db += d->drop_back; s_dt += d->drop_tex; s_df += d->drop_fog; s_dc += d->drop_cull;
-        s_nb += d->nb_n;
+        s_nb += d->nb_n; s_wo += d->worlds_out;
         s_lc += d->list_cull; s_fr += d->drop_front; s_mg += d->margin;
         for (i = 0; i < 4; i++) s_rl[i] += d->relaxed[i];
         if (fill > maxfill) maxfill = fill;
@@ -582,11 +586,11 @@ static void DiagFrame(void)
             C1_Log("[fill]   fill drawn though PSX-culled %.0f %.0f %.0f; near the camera %.1f %.1f %.1f; dropped: off view %.0f, backs %.0f, texture out %.0f, fog %.0f, culled %.0f, walls in front of Crash %.0f",
                    s_rl[1] / n, s_rl[2] / n, s_rl[3] / n, s_near[1] / n, s_near[2] / n, s_near[3] / n,
                    s_dv / n, s_db / n, s_dt / n, s_df / n, s_dc / n, s_fr / n);
-            C1_Log("[fill]   %.1f neighbour worlds; zone fill: %s %d (margin %.0f polygons); depth test %s, PSX cull relaxed %s, fill %s",
-                   s_nb / n, c1_fill_lists ? "the lists of points each way:" : "all its geometry", c1_fill_lists, s_mg / n,
+            C1_Log("[fill]   %.1f neighbour worlds (%.1f more left out whole: past the far plane or off the view); zone fill: %s %d (margin %.0f polygons); depth test %s, PSX cull relaxed %s, fill %s",
+                   s_nb / n, s_wo / n, c1_fill_lists ? "the lists of points each way:" : "all its geometry", c1_fill_lists, s_mg / n,
                    c1_diag_nodepth ? "off" : "on", c1_relax_cull ? "on" : "off", c1_fill_over ? "over the list at the sides" : "only where the list drew nothing");
             n = 0; maxfill = 0; maxhits = 0;
-            s_list = s_dv = s_db = s_dt = s_df = s_dc = s_nb = s_lc = s_fr = s_mg = 0;
+            s_list = s_dv = s_db = s_dt = s_df = s_dc = s_nb = s_lc = s_fr = s_mg = s_wo = 0;
             for (i = 0; i < 4; i++) s_fill[i] = s_near[i] = s_rl[i] = 0;
         }
     }

@@ -233,6 +233,32 @@ static void qol_test_frame(void)
         c1_qol.coyote = strchr(q, 'c') != 0;      c1_qol.box_counter = strchr(q, 'n') != 0;
     }
     if (!getenv("QOLTEST")) return;
+    /* RESOLVEALL=1: every zone of the level translated (NSLookup) at the
+       start, as patch 44's box walk did: the fill then has the whole level
+       (to test WorldOut, soft.c) */
+    if (getenv("RESOLVEALL") && cur_zone) {
+        static int done;
+        static eid_t q[256];
+        int n = 0, hd = 0, j, i;
+        if (!done) {
+            done = 1;
+            q[n++] = cur_zone->eid;
+            while (hd < n) {
+                entry_ref ref; entry *z; zone_header *h;
+                ref.value = 0; ref.eid = q[hd++];
+                z = NSLookup(&ref);
+                if (!z || ISERRORCODE((int)(intptr_t)z)) continue;
+                h = (zone_header*)z->items[0];
+                for (j = 0; j < (int)h->neighbor_count && j < 8; j++) {
+                    entry_ref r; eid_t nb;
+                    r.value = h->neighbors[j];
+                    nb = r.is_eid ? r.eid : (r.pte ? r.pte->eid : 0);
+                    for (i = 0; i < n && q[i] != nb; i++) ;
+                    if (nb && i == n && n < 256) q[n++] = nb;
+                }
+            }
+        }
+    }
     /* CRASHDBG=f: from frame f, Crash's position and speed each frame */
     if (getenv("CRASHDBG") && crash && frames_elapsed >= (uint32_t)atoi(getenv("CRASHDBG")))
         printf("CD f %u st %d trans %d %d %d vel %d %d %d status_a %x b %x c %x state %d zone %08x\n", frames_elapsed, game_state,

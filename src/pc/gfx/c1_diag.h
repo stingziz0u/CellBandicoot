@@ -39,6 +39,7 @@ typedef struct {
   int margin;                   /* the lists' margin: polygons of the points around */
   int zones_in, zones_out;      /* zones reached in memory; neighbour links not in memory */
   int max_hit;                  /* FILL_MAX_DRAWN reached */
+  int worlds_out;               /* neighbours' worlds left out whole (WorldOut) */
   int nb_n;
   c1_diag_nb_t nb[C1_DIAG_NB];
 } c1_diag_t;

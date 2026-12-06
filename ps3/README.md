@@ -87,6 +87,8 @@ Crash's shadow falls on boxes and platforms too (before patch 41 it fell
 through them to the ground below), and on enemies and boxes it is drawn over
 their top (patch 45), as is the QoL ring.
 
+At 16:9 the wumpa and lives counters sit at the screen's sides.
+
 Options are kept in `USRDIR/options.cfg`.
 
 ## Host tests
@@ -101,7 +103,8 @@ vibration), and `QOL=gbrjcn QOLTEST=1 ./c1_x86 <data> run <n>` with
 death: what stays), `COYTEST`/`BUFTEST` (the jump help), `QOLSHAD` (Crash
 held over a box: where his shadow falls) or `HUDBREAK`/`HUDDBG` (boxes
 opened, the HUD's objects). `WIDE=1 GPU=1 FPS60=1 FILLDIAG=1` prints the
-16:9 fill's counts each frame.
+16:9 fill's counts each frame; `RESOLVEALL=1` (with `QOLTEST=1`) puts the
+whole level in memory, `NOWORLDOUT=1` turns off the fill's whole-world cut.
 
 ## Audio recording
 

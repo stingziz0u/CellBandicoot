@@ -138,6 +138,8 @@ gool_object *cur_obj;              /* 80060E00 */
 uint32_t frames_elapsed;           /* 80060E04 */
 #ifdef CFLAGS_EXTENSIONS
 gool_object *c1_shadow_obj;        /* CellBandicoot: Crash's shadow, the frame it was placed */
+int c1_hud_wide;                   /* the 16:9 view: the HUD's counters at its sides (c1_glue.c) */
+#define C1_HUD_WIDE_DX ((341 - 256) << 8)
 uint32_t c1_shadow_stamp;
 int c1_shadow_on_obj;              /* on a box, platform or enemy (level.c) */
 #endif
@@ -1437,9 +1439,21 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
     extern void C1P_KeepBegin(void), C1P_KeepBeginZ(float), C1P_KeepEnd(void);
     extern float C1P_FlyZoom(const void*), c1_ot_zoom;
     if (category == 0x200) {
+      /* at 16:9 the wumpa and lives counters (the HUD objects 0, 1 and
+         their digits, 10, away from the middle) go out to the screen's
+         sides, as far from them as from the 4:3's: 2D objects are placed
+         in pixels (trans >> 8), 256 to the 4:3's side, 341 to the 16:9's */
+      extern int c1_hud_wide;
+      int dx = 0;
+      if (c1_hud_wide && header && header->type == 4
+        && (obj->subtype == 0 || obj->subtype == 1 || obj->subtype == 10)
+        && abs(obj->trans.x) >= (96 << 8))
+        dx = obj->trans.x > 0 ? C1_HUD_WIDE_DX : -C1_HUD_WIDE_DX;
+      obj->trans.x += dx;
       C1P_KeepBegin();
       GoolObjectTransform(obj);
       C1P_KeepEnd();
+      obj->trans.x -= dx;
     }
     /* a pickup flying to the HUD (2D, another category): from the narrowed
        view to the HUD's (c1_play.c) */
