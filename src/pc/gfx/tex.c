@@ -178,6 +178,7 @@ void TexturesUpdate() {
          texture appeared (the wumpa and masks out of a box): a dip. */
       int y;
       if (atlas->dx1 > atlas->dx0 && atlas->dy1 > atlas->dy0) {
+        { extern unsigned c1_tex_rows; c1_tex_rows += (unsigned)(atlas->dy1 - atlas->dy0); }
         for (y=atlas->dy0;y<atlas->dy1;y++) {
           rect.x = atlas->offset.x + atlas->dx0; rect.y = atlas->offset.y + y;
           rect.w = atlas->dx1 - atlas->dx0; rect.h = 1;

@@ -271,7 +271,7 @@ static void qol_test_frame(void)
             gool_object *o = &objects[i]; gool_header *gh; vec s;
             if (o->parent == (gool_object*)&free_objects || !o->global) continue;
             gh = (gool_header*)o->global->items[0];
-            if (getenv("FRUITLIST")) printf("FL obj %d type %d sub %d cat %x status_b %x\n", i, (int)gh->type, (int)o->subtype, (unsigned)gh->category, (unsigned)o->status_b);
+            if (getenv("FRUITLIST")) { extern char *NSEIDToString(eid_t); printf("FL obj %d type %d sub %d cat %x status_b %x name %s\n", i, (int)gh->type, (int)o->subtype, (unsigned)gh->category, (unsigned)o->status_b, NSEIDToString(o->global->eid)); }
             if ((int)gh->type != (getenv("FRUITTYPE") ? atoi(getenv("FRUITTYPE")) : 34) || (o->status_b & GOOL_FLAG_2D) || (o->status_b & GOOL_FLAG_INVISIBLE)) continue;
             GoolProject(&o->trans, &s);
             if (s.z <= 0) continue;
@@ -281,6 +281,37 @@ static void qol_test_frame(void)
             printf("FT f %u crash on wumpa obj %d sub %d, screen x %d\n", frames_elapsed, (int)(best - objects), (int)best->subtype, bx);
             crash->trans = best->trans;
             crash->velocity.x = crash->velocity.y = crash->velocity.z = 0;
+        }
+    }
+    /* ENTLIST=type: the level's entities of that GOOL type, by subtype (once) */
+    if (getenv("ENTLIST") && cur_zone) {
+        static int done;
+        if (!done) {
+            static eid_t q[256];
+            int n = 0, hd = 0, j, i, want = atoi(getenv("ENTLIST")), hist[256];
+            done = 1;
+            memset(hist, 0, sizeof(hist));
+            q[n++] = cur_zone->eid;
+            while (hd < n) {
+                eid_t zeid = q[hd++];
+                zone_header *h = (zone_header*)zone_item(zeid, 0, 0);
+                int items = 0;
+                if (!h) continue;
+                zone_item(zeid, 0, &items);
+                for (j = 0; j < (int)h->entity_count; j++) {
+                    int k = (int)(h->paths_idx + h->path_count) + j;
+                    zone_entity *e = k < items ? (zone_entity*)zone_item(zeid, k, 0) : 0;
+                    if (e && e->type == want) hist[e->subtype]++;
+                }
+                for (j = 0; j < (int)h->neighbor_count && j < 8; j++) {
+                    entry_ref r; eid_t nb;
+                    r.value = h->neighbors[j];
+                    nb = r.is_eid ? r.eid : (r.pte ? r.pte->eid : 0);
+                    for (i = 0; i < n && q[i] != nb; i++) ;
+                    if (nb && i == n && n < 256) q[n++] = nb;
+                }
+            }
+            for (i = 0; i < 256; i++) if (hist[i]) printf("ENT lid %02x type %d subtype %d: %d\n", ns.ldat->lid, want, i, hist[i]);
         }
     }
     /* CRASHDBG=f: from frame f, Crash's position and speed each frame */

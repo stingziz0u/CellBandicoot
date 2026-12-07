@@ -156,16 +156,18 @@ static void renderer_frame(void)
         return;
     }
     if (select_held() && PS3_Pad_Pressed(PAD_L2)) {   /* the zone's fill: all at the sides, all inside too, the lists' margin */
-        extern int c1_fill_lists, c1_fill_inband;
+        extern int c1_fill_lists, c1_fill_inband, c1_fill_inmargin;
         static int st = 0;
-        static const int lists[5] = { 0, 0, 8, 16, 4 };
-        char t[64];
+        static const int lists[5] = { 0, 0, 0, 8, 16 };
+        char t[72];
         st = (st + 1) % 5;
         c1_fill_lists = lists[st];
-        c1_fill_inband = st == 1;
+        c1_fill_inband = st == 2;
+        c1_fill_inmargin = st == 0 ? 4 : 0;
         if (c1_fill_lists) snprintf(t, sizeof(t), "Fill: the lists of %d points each way", c1_fill_lists);
         else if (c1_fill_inband) snprintf(t, sizeof(t), "Fill: everything, inside the 4:3 too (patch 39-48)");
-        else snprintf(t, sizeof(t), "Fill: everything at the sides (patch 49)");
+        else if (c1_fill_inmargin) snprintf(t, sizeof(t), "Fill: the sides, inside the lists of 4 points (patch 50)");
+        else snprintf(t, sizeof(t), "Fill: everything at the sides only (patch 49)");
         notice(t, 150);
         ps3_logf("[diag] %s", t);
         return;

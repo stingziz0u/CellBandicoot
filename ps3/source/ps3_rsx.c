@@ -468,6 +468,14 @@ void PS3_Rsx_Depth(int mode)
         rsxSetAlphaTestEnable(ctx, GCM_FALSE);
         rsxSetStencilTestEnable(ctx, GCM_FALSE);
     }
+    else if (mode == C1_DEPTH_DECAL) {      /* after the list: where its surface is, not over nearer things */
+        rsxSetDepthTestEnable(ctx, GCM_TRUE);
+        rsxSetDepthFunc(ctx, GCM_LEQUAL);
+        rsxSetDepthWriteEnable(ctx, GCM_FALSE);
+        rsxSetAlphaFunc(ctx, GCM_GREATER, 0);
+        rsxSetAlphaTestEnable(ctx, GCM_TRUE);
+        rsxSetStencilTestEnable(ctx, GCM_FALSE);
+    }
     else {
         rsxSetDepthTestEnable(ctx, GCM_TRUE);
         int mark = mode == C1_DEPTH_MARK || mode == C1_DEPTH_MARK_SKY;

@@ -80,7 +80,7 @@ static int s_rec_xf_n = 0;
 
 /* the 16:9 depth test (ot_draw): the batch's mode (-1: none, as before),
  * the next primitive's, and whether its vertices carry their depth */
-static int s_dmode = -1, s_dmode_next = -1, s_dz = 0, s_dfill = 0;
+static int s_dmode = -1, s_dmode_next = -1, s_dz = 0, s_dfill = 0, s_ddecal = 0;
 
 unsigned c1_rt_draws[2], c1_rt_verts[2];   /* the last frame's draws and vertices: the list, the fill ([perf]) */
 static int s_pass_fill = 0;
@@ -299,7 +299,7 @@ static void vert(const vec *v, const rgba *c, const fvec *uv)
     o->g = (uint8_t)(c->g >> 24);
     o->b = (uint8_t)(c->b >> 24);
     o->a = 255;
-    o->z = s_dz && v->z > 0 ? 1.0f - 2.0f * C1_DEPTH_K / ((float)v->z * (s_dfill ? 1.02f : 1.0f)) : -0.98f;   /* as c1_vp3.vcg's */
+    o->z = s_dz && v->z > 0 ? 1.0f - 2.0f * C1_DEPTH_K / ((float)v->z * (s_dfill ? 1.02f : s_ddecal ? 0.996f : 1.0f)) : -0.98f;   /* as c1_vp3.vcg's */
     if (o->z < -0.98f) o->z = -0.98f;        /* inside the near plane (the RSX clips at -1) */
 }
 
@@ -394,8 +394,13 @@ static void ot_draw(void *arg)
        need no order between them, and in the PSX's order they changed the
        texture, blend or shading every few polygons: a draw each (patch 47's
        log: 877 draws a frame, the render thread 14 ms). */
-    for (pass = 0; pass < (j->depth ? 4 : 1); pass++) {
-    if (pass == 1) {               /* the fill: in the 4:3 view only over the sky */
+    /* pass 1 (patch 50): Crash's shadow and the QoL ring (PRIM_FLAG_DECAL)
+       after the list, tested against its depth: on the box's top they lie
+       on, behind what is nearer. In the PSX's order a box's nearer polygons
+       came after them and covered them, depending on where Crash stood. */
+    for (pass = 0; pass < (j->depth ? 5 : 1); pass++) {
+    if (pass == 1) flush();
+    if (pass == 2) {               /* the fill: in the 4:3 view only over the sky */
         flush();
         s_pass_fill = 1;
         /* the marks cleared: everywhere for the test (mode 6), at the sides
@@ -409,12 +414,15 @@ static void ot_draw(void *arg)
         int pf = prim->type == 1 ? ((poly3i *)prim)->flags : prim->type >= 2 ? ((poly4i *)prim)->flags : 0;
         /* the fill's sky stays in the PSX's order (behind, soft.c) */
         int late = (pf & PRIM_FLAG_FILL) && !(pf & PRIM_FLAG_SKY);
-        if (j->depth && late != (pass >= 1)) continue;
-        if (pass >= 1) {
+        if (j->depth) {
+            int want = late ? 2 : (pf & PRIM_FLAG_DECAL) ? 1 : 0;
+            if (pass >= 2 ? want != 2 : want != pass) continue;
+        }
+        if (pass >= 2) {
             int opq = (pf & 3) == 3;
             int txd = prim->type == 1 ? ((poly3i *)prim)->texid > 0
                     : prim->type == 2 ? ((poly4i *)prim)->texid > 0 : 0;
-            if (pass != (opq ? (txd ? 1 : 2) : 3)) continue;
+            if (pass != (opq ? (txd ? 2 : 3) : 4)) continue;
         }
         const rgba *col = 0;                 /* the diagnostics' tint, or the prim's colours */
         if (j->diag && (pf & PRIM_FLAG_WORLD)) {
@@ -443,7 +451,8 @@ static void ot_draw(void *arg)
                the fill shows only where there is no mark: it never covers
                what the PSX's own picture has (with the fill off all was
                right: patch 39's report); only its holes and the sky */
-            if (pass) s_dmode_next = opaque ? C1_DEPTH_TEST : C1_DEPTH_TEST_NOWRITE;
+            if (pass >= 2) s_dmode_next = opaque ? C1_DEPTH_TEST : C1_DEPTH_TEST_NOWRITE;
+            else if (pass == 1) s_dmode_next = C1_DEPTH_DECAL;
             else if (flat) s_dmode_next = opaque ? C1_DEPTH_WRITE_NEAR : C1_DEPTH_MARK;   /* the HUD: depth 0 */
             else if (pf & (PRIM_FLAG_SKY | PRIM_FLAG_BACKDROP))
                 s_dmode_next = C1_DEPTH_MARK_SKY;   /* the sky: the fill over it at the sides only */
@@ -451,7 +460,8 @@ static void ot_draw(void *arg)
                 s_dmode_next = C1_DEPTH_MARK;  /* as c1's gl.c: no depth written; marked */
             else s_dmode_next = C1_DEPTH_WRITE;
             s_dz = !flat;
-            s_dfill = pass != 0;                /* 2% farther: the list wins on its surface */
+            s_dfill = pass >= 2;                /* 2% farther: the list wins on its surface */
+            s_ddecal = pass == 1;               /* 0.4% nearer: on the surface it lies on */
         }
         if (prim->type == 1) {
             poly3i *p = (poly3i *)prim;
@@ -485,7 +495,7 @@ static void ot_draw(void *arg)
     s_pass_fill = 0;
     if (j->depth) PS3_Rsx_Depth(C1_DEPTH_OFF);
     s_dmode = s_dmode_next = -1;
-    s_dz = 0; s_dfill = 0;
+    s_dz = 0; s_dfill = 0; s_ddecal = 0;
     s_rec_on = 0;
     s_z = 1.0f;
     s_kept = 0;

@@ -278,7 +278,15 @@ void CoreLoop(lid_t lid) {
       else
         GfxTransformWorlds(ot);
     }
+#ifdef CFLAGS_EXTENSIONS
+    { /* CellBandicoot: [perf]'s objects' logic (their GOOL, and their models) */
+      extern unsigned long long C1_TimeUs(void), c1_gool_us;
+      unsigned long long t0 = C1_TimeUs();
+      GoolUpdateObjects(!paused);
+      c1_gool_us += C1_TimeUs() - t0; }
+#else
     GoolUpdateObjects(!paused);
+#endif
 #ifdef CFLAGS_EXTENSIONS
     CamExRestore();
     /* TODO: move these out of main.c */

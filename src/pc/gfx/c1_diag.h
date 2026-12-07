@@ -13,6 +13,7 @@
 #define PRIM_FLAG_NEAR      0x200   /* a corner nearer than C1_DIAG_NEAR (or behind the camera) */
 #define PRIM_FLAG_WORLD     0x400   /* a world's polygon (list or fill), not an object's */
 #define PRIM_FLAG_FRONT     0x800   /* a fill wall in front of Crash (shown: Select+Square) */
+#define PRIM_FLAG_DECAL     0x1000  /* Crash's shadow, the QoL ring: drawn after the list (c1_play.c) */
 #define C1_DIAG_NEAR        128
 
 #define C1_DIAG_NB 48

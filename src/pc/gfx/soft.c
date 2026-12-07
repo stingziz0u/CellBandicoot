@@ -195,6 +195,11 @@ extern float c1_keep_zoom;           /* its narrowing (1, or what flies to the H
 /* the rows of m_rot, trans and the projection; -1 when the frame has no
    more (that one then goes the PSX's way) */
 static int SwGpuXformF(mat16 *m_rot, const float *t, sw_transform_struct *p);
+/* Crash's shadow and the QoL ring (gool.c, c1_qol.c): drawn after the list,
+   tested against its depth (c1_play.c's decal pass), a little nearer: the
+   same picture (the transform scaled as a whole), the depth 0.4% less */
+int c1_decal_on = 0;
+#define C1_DECAL_S 0.996f
 static int SwGpuXform(mat16 *m_rot, vec *trans, sw_transform_struct *p) {
   float t[3];
   t[0] = (float)trans->x; t[1] = (float)trans->y; t[2] = (float)trans->z;
@@ -245,6 +250,7 @@ static int SwGpuXformF(mat16 *m_rot, const float *trans, sw_transform_struct *p)
   }
   r[3] = z*(pr*trans[0] + ox*r[11]);
   r[7] = z*(pr*trans[1] + oy*r[11]);
+  if (c1_decal_on) { for (k=0;k<12;k++) { r[k] *= C1_DECAL_S; } }
   return c1_xf_n++;
 }
 
@@ -858,7 +864,7 @@ static void SwSvtxPolys(sw_defer_t *d) {
       prim->uvs[ii]=uvs[ii];
     }
     prim->texid = texid;
-    prim->flags = info.semi_trans;
+    prim->flags = info.semi_trans | (c1_decal_on ? PRIM_FLAG_DECAL : 0);
     if (gm >= 0) { prim->flags |= PRIM_GPU(gm); }
     if (flag) {
       z_min=min(min(r_verts[0].z,r_verts[1].z),r_verts[2].z);
@@ -973,7 +979,7 @@ static void SwCvtxPolys(sw_defer_t *d) {
       prim->uvs[ii]=uvs[ii];
     }
     prim->texid = texid;
-    prim->flags = info.semi_trans;
+    prim->flags = info.semi_trans | (c1_decal_on ? PRIM_FLAG_DECAL : 0);
     if (gm >= 0) { prim->flags |= PRIM_GPU(gm); }
     z_sum = r_verts[0].z+r_verts[1].z+r_verts[2].z;
     z_idx = far - ((z_sum/32)+idx_adj);
@@ -1186,6 +1192,14 @@ static int fill_nb_n;
    48's report). Off since patch 49: the fill is the sides' again. */
 int c1_fill_inband = 0;
 extern int c1_fill_noband;           /* the test (fill mode 5): everything, no 4:3 band */
+/* inside the 4:3 view (patch 50): the zone's polygons in the game's lists of
+   the camera's path points around this one (c1_fill_inmargin each way,
+   MarginBuild): what the 60 fps camera, between two points, and the edges
+   of the view show that this point's list leaves out (patch 49's report:
+   glitches at the sides, black blocks in the distance). Not the whole zone
+   (patches 39-48: two thirds of the fill's work). */
+int c1_fill_inmargin = 4;
+static int fill_inok = 0;            /* the polygon is one of them (FillDrops, SwWorldPoly) */
 int c1_relax_cull = 1;               /* the GPU draws what the PSX culls near the camera (Select+Circle) */
 /* every world of every zone in memory that can be reached from this one,
    all their polygons, depth-tested (no lists' margin, no walls or fog
@@ -1319,7 +1333,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
       { c1_diag.drop_view++; return 0; }
     /* inside the 4:3 view: kept since patch 33, shown only where the list
        drew nothing opaque (the RSX's stencil, ps3_rsx.c): the holes */
-    if (!behind && !c1_fill_inband && !c1_fill_noband && xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
+    if (!behind && !c1_fill_inband && !c1_fill_noband && !fill_inok && xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
       && ymin > -120+FILL_EDGE && ymax < 120-FILL_EDGE)
       { c1_diag.drop_view++; return 0; }
     /* facing away (or edge-on): the PSX's lists hold the polygons that face
@@ -1791,7 +1805,7 @@ static void SwTransformAndShadeWorlds(
 /* 1: SwWorldPoly would drop it as a fill polygon (off the view, inside the
    4:3, a vertex the PSX culls): a few bit operations, not the whole
    SwWorldPoly (most of the fill's polygons are dropped) */
-static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx, int relax) {
+static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx, int relax, int inok) {
   wgeo_polygon *poly;
   int a, b, c, hard;
 
@@ -1806,7 +1820,7 @@ static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx, 
                || (a & b & c & C1V_BEHIND)
              : ((a|b|c) & C1V_BAD) != 0;
   if (hard) { c1_diag.drop_cull++; return 1; }
-  if ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|(c1_fill_inband || c1_fill_noband ? 0 : C1V_OC_IN))) { c1_diag.drop_view++; return 1; }
+  if ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|(c1_fill_inband || c1_fill_noband || inok ? 0 : C1V_OC_IN))) { c1_diag.drop_view++; return 1; }
   /* facing away, all three corners on the screen: SwWorldPoly's own test
      on the same screen positions, before it decodes and shades the
      polygon (patch 44's logs: a thousand backs a frame went that far) */
@@ -1877,7 +1891,7 @@ static void MarginBuild(poly_id_list *cur) {
   zone_path *path = cur_path;
   entry *slst;
   poly_id_list *src, *dst, *t;
-  int pt, k, idx, n = c1_fill_lists;
+  int pt, k, idx, n = c1_fill_lists > 0 ? c1_fill_lists : (c1_fill_inband ? 0 : c1_fill_inmargin);
 
   if (!path || !cur_zone || n <= 0) { mg_n = 0; mg_pt = -1; return; }
   pt = cur_progress >> 8;
@@ -1925,10 +1939,14 @@ static void SwFillWorlds(
   zone_header *zh;
   wgeo_header *wh;
   zone_world *nw;
-  int slots, drawn, gm;
+  int slots, drawn, gm, inok, mg_in;
   int i, k, n, world_idx, poly_idx;
 
   poly_ids = poly_id_list->ids;
+  /* the margin's polygons inside the 4:3 view (c1_fill_inmargin): built
+     for this path point (MarginBuild, SwTransformAndShadeWorlds) */
+  mg_in = c1_fill_inmargin > 0 && !c1_fill_lists && !c1_fill_inband && mg_set == c1_fill_inmargin
+       && mg_zone == cur_zone && mg_path == cur_path && mg_pt == (cur_progress >> 8);
   slots = min_z_idx;      /* the list's farthest slot: the fill goes before it */
   drawn = 0;
   zh = (zone_header*)cur_zone->items[0];
@@ -1943,9 +1961,11 @@ static void SwFillWorlds(
       if (world_idx >= (int)zh->world_count || !(wh = params->worlds[world_idx].header)) { continue; }
       if (poly_idx >= (int)wh->poly_count || fill_mark[world_idx][poly_idx] == fill_gen) { continue; }
       gm = SwWorldXform(wm, params, world_idx, post_shader);
-      if (FillDrops(&params->worlds[world_idx], wv_zone[world_idx], poly_idx, gm >= 0 && c1_relax_cull)) { continue; }
+      if (FillDrops(&params->worlds[world_idx], wv_zone[world_idx], poly_idx, gm >= 0 && c1_relax_cull, 1)) { continue; }
+      fill_inok = 1;
       drawn += SwWorldPoly(params, world_idx, poly_idx, ot, far, anim_counter,
         prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm, wv_zone[world_idx]);
+      fill_inok = 0;
       if (drawn >= FILL_MAX_DRAWN) { c1_diag.max_hit = 1; return; }
     }
   }
@@ -1959,9 +1979,12 @@ static void SwFillWorlds(
     for (poly_idx=0;poly_idx<n;poly_idx++) {
       FillPrefetch(&params->worlds[world_idx], wv_zone[world_idx], poly_idx, n);
       if (fill_mark[world_idx][poly_idx] == fill_gen) { continue; }
-      if (FillDrops(&params->worlds[world_idx], wv_zone[world_idx], poly_idx, gm >= 0 && c1_relax_cull)) { continue; }
+      inok = mg_in && mg_mark[world_idx][poly_idx] == mg_gen;
+      if (FillDrops(&params->worlds[world_idx], wv_zone[world_idx], poly_idx, gm >= 0 && c1_relax_cull, inok)) { continue; }
+      fill_inok = inok;
       drawn += SwWorldPoly(params, world_idx, poly_idx, ot, far, anim_counter,
         prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm, wv_zone[world_idx]);
+      fill_inok = 0;
       if (drawn >= FILL_MAX_DRAWN) { c1_diag.max_hit = 1; return; }
     }
   }
@@ -1979,7 +2002,7 @@ static void SwFillWorlds(
       fill_zmin = 0x7FFFFFFF; fill_zmax = -0x7FFFFFFF;
       for (poly_idx=0;poly_idx<n;poly_idx++) {
         FillPrefetch(nw, fill_nb[k].wv, poly_idx, n);
-        if (FillDrops(nw, fill_nb[k].wv, poly_idx, gm >= 0 && c1_relax_cull)) { continue; }
+        if (FillDrops(nw, fill_nb[k].wv, poly_idx, gm >= 0 && c1_relax_cull, 0)) { continue; }
         drawn += SwWorldPoly(&fill_params, 0, poly_idx, ot, far, anim_counter,
           prims_tail, pre_shader, post_shader, &min_z_idx, org, slots, gm, fill_nb[k].wv);
         if (drawn >= FILL_MAX_DRAWN) { c1_diag.max_hit = 1; break; }
@@ -2362,7 +2385,7 @@ void SwShadowRing(vec *pos, int r_out, int r_in, int size, int bias, void *ot, v
     prim->verts[2] = in[i]; prim->verts[3] = in[i+1];
     prim->colors[0] = prim->colors[1] = prim->colors[2] = prim->colors[3] = Rgb8ToA32(color);
     prim->texid = -1;
-    prim->flags = 2;
+    prim->flags = 2 | PRIM_FLAG_DECAL;
     prim->next = ((poly4i * P32 *)ot)[z_idx];
     prim->type = 3;
     ((poly4i * P32 *)ot)[z_idx] = prim;

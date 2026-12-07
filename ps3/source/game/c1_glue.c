@@ -474,9 +474,11 @@ static void FrameRate(void)
            not the narrowing (patch 30 left it out with the title's logo) */
         int map = ns.ldat && ns.ldat->lid == LID_TITLE && title_state == 15;
 #ifdef C1_HOSTTEST
-        float z = wide && lvl ? 1.0f + (float)(s_play ? C1_MenuWideFov() : (getenv("WIDEFOV") ? atoi(getenv("WIDEFOV")) : 0)) / 30.0f : 1.0f;
+        float z = wide && (lvl || map) ? 1.0f + (float)(s_play ? C1_MenuWideFov() : (getenv("WIDEFOV") ? atoi(getenv("WIDEFOV")) : 0)) / 30.0f : 1.0f;
 #else
-        float z = wide && lvl ? 1.0f + (float)(s_play ? C1_MenuWideFov() : 0) / 30.0f : 1.0f;
+        /* the map narrowed too since patch 50: the whole 16:9 of it was the
+           fill's heaviest (6 to 12 ms a frame, patch 49's log) */
+        float z = wide && (lvl || map) ? 1.0f + (float)(s_play ? C1_MenuWideFov() : 0) / 30.0f : 1.0f;
 #endif
         { extern int c1_hud_wide; c1_hud_wide = wide && lvl; }   /* gool.c: the counters at the 16:9 sides */
         c1_ot_zoom = z;
@@ -514,6 +516,9 @@ static void FrameRate(void)
               c1_fill_noband = c1_fill_mode == 5;
               if ((c1_fill_mode == 0 && wide) || c1_fill_mode == 5) c1_fill_depth = 31; }
 #ifdef C1_HOSTTEST
+            { extern int c1_fill_inmargin; static int im = -1;
+              if (im < 0) im = getenv("FILLINMARGIN") ? atoi(getenv("FILLINMARGIN")) : 4;
+              c1_fill_inmargin = im; }
             { extern int c1_fill_noworldout; static int nw = -1;
               if (nw < 0) nw = getenv("NOWORLDOUT") ? atoi(getenv("NOWORLDOUT")) : 0;
               c1_fill_noworldout = nw; }
@@ -635,13 +640,13 @@ static void DiagFrame(void)
                 gool_header *gh;
                 if (o->parent == (gool_object *)&free_objects || !o->global) continue;
                 gh = (gool_header *)o->global->items[0];
-                if (!(o->status_b & GOOL_FLAG_2D) && gh->category != 0x200) continue;
-                if (o->status_b & GOOL_FLAG_INVISIBLE) continue;
-                C1_Log("[dump] 2D object %d: type %d subtype %d category %x state %d, at %d %d %d (pixels %d %d), status %x %x %x, parent %d",
-                       i, (int)gh->type, (int)o->subtype, (unsigned)gh->category, (int)o->state,
+                {   extern char *NSEIDToString(eid_t);
+                    C1_Log("[dump] object %d %s: type %d subtype %d category %x state %d%s%s, at %d %d %d (pixels %d %d), status %x %x %x, parent %d",
+                       i, NSEIDToString(o->global->eid), (int)gh->type, (int)o->subtype, (unsigned)gh->category, (int)o->state,
+                       (o->status_b & GOOL_FLAG_2D) ? ", 2D" : "", (o->status_b & GOOL_FLAG_INVISIBLE) ? ", invisible" : "",
                        (int)o->trans.x, (int)o->trans.y, (int)o->trans.z, (int)(o->trans.x >> 8), (int)(o->trans.y >> 8),
                        (unsigned)o->status_a, (unsigned)o->status_b, (unsigned)o->status_c,
-                       o->parent && o->parent >= objects && o->parent < objects + 96 ? (int)(o->parent - objects) : -1);
+                       o->parent && o->parent >= objects && o->parent < objects + 96 ? (int)(o->parent - objects) : -1); }
             }
             snprintf(path, sizeof(path), "%s/shot_%03d.bmp", C1_UsrDir(), shot++);
             PS3_Video_RequestShot(path);
@@ -693,11 +698,13 @@ static ticks_t s_fade_hold_t0;
  * ordering table, the RSX commands); flip: PS3_Rsx_EndFrame (waiting for
  * the RSX / the screen); pace: sleeping to hold 30 or 60 fps. In ms. */
 unsigned long long c1_fill_us = 0, c1_list_us = 0, c1_obj_us = 0;   /* soft.c */
+unsigned long long c1_gool_us = 0;   /* main.c: GoolUpdateObjects (the objects' logic and models) */
+unsigned c1_tex_rows = 0;            /* tex.c: texture rows sent to the RSX */
 
 unsigned long long c1_wwait_us = 0, c1_owait_us = 0;               /* soft.c: waiting for the SPUs */
 unsigned c1_ojobs_spu = 0, c1_ojobs_ppu = 0, c1_wjobs_spu = 0, c1_wjobs_ppu = 0;   /* soft.c */
 extern unsigned long long c1_spu_wait_us;                             /* ps3_spu.c */
-typedef struct { unsigned long long game, list, fill, obj, ww, ow, draw, gw, flip, pace, rt, fw, gpu; } perf_t;
+typedef struct { unsigned long long game, list, fill, obj, ww, ow, draw, gw, flip, pace, rt, fw, gpu, gool, texrows, live; } perf_t;
 static struct { perf_t sum, max; unsigned long long out; unsigned oj_spu, oj_ppu, wj_spu, wj_ppu; int n, slow; } s_perf;
 
 #define PMAX(f) if (fr.f > s_perf.max.f) s_perf.max.f = fr.f
@@ -716,6 +723,12 @@ static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsig
     fr.list = c1_list_us; c1_list_us = 0;
     fr.fill = c1_fill_us; c1_fill_us = 0;
     fr.obj = c1_obj_us; c1_obj_us = 0;
+    fr.gool = c1_gool_us; c1_gool_us = 0;
+    fr.texrows = c1_tex_rows; c1_tex_rows = 0;
+    {   extern gool_object *objects; extern gool_handle free_objects;
+        int i, live = 0;
+        for (i = 0; i < 96; i++) if (objects[i].parent != (gool_object *)&free_objects && objects[i].global) live++;
+        fr.live = live; }
     fr.ww = c1_wwait_us; c1_wwait_us = 0;
     fr.ow = c1_owait_us; c1_owait_us = 0;
     c1_spu_wait_us = 0;
@@ -725,6 +738,8 @@ static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsig
     s_perf.sum.obj += fr.obj; s_perf.sum.ww += fr.ww; s_perf.sum.ow += fr.ow;
     s_perf.sum.draw += fr.draw; s_perf.sum.gw += fr.gw; s_perf.sum.flip += fr.flip;
     s_perf.sum.pace += fr.pace; s_perf.sum.rt += fr.rt; s_perf.sum.fw += fr.fw; s_perf.sum.gpu += fr.gpu;
+    s_perf.sum.gool += fr.gool; s_perf.sum.texrows += fr.texrows; s_perf.sum.live += fr.live;
+    if (fr.gool > s_perf.max.gool) s_perf.max.gool = fr.gool;
     PMAX(game); PMAX(list); PMAX(fill); PMAX(obj); PMAX(ww); PMAX(ow); PMAX(draw); PMAX(gw);
     PMAX(flip); PMAX(rt); PMAX(gpu);
     s_perf.oj_spu += c1_ojobs_spu; s_perf.oj_ppu += c1_ojobs_ppu;
@@ -733,10 +748,10 @@ static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsig
     /* a frame that missed its time (a dip): what it was made of */
     if (period > (ext_config.fps_mode ? 20000ull : 37000ull) && s_perf.slow < 8) {
         s_perf.slow++;
-        C1_Log("[perf] slow frame %.1f ms: game %.2f (worlds %.2f, fill %.2f, objects %.2f, waiting SPUs %.2f + %.2f), draw %.2f (waiting render thread %.2f), flip %.2f; render thread %.2f",
+        C1_Log("[perf] slow frame %.1f ms: game %.2f (worlds %.2f, fill %.2f, objects %.2f, waiting SPUs %.2f + %.2f; the objects' logic %.2f, %d objects; %u texture rows), draw %.2f (waiting render thread %.2f), flip %.2f; render thread %.2f",
                period / 1000.0, fr.game / 1000.0, fr.list / 1000.0, fr.fill / 1000.0, fr.obj / 1000.0,
-               fr.ww / 1000.0, fr.ow / 1000.0, fr.draw / 1000.0, fr.gw / 1000.0, fr.flip / 1000.0,
-               fr.rt / 1000.0);
+               fr.ww / 1000.0, fr.ow / 1000.0, fr.gool / 1000.0, (int)fr.live, (unsigned)fr.texrows,
+               fr.draw / 1000.0, fr.gw / 1000.0, fr.flip / 1000.0, fr.rt / 1000.0);
     }
     s_perf.out = t_out;
     if (++s_perf.n == 600) {
@@ -757,6 +772,8 @@ static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsig
                PS3_Spu_Enabled() ? "on" : "off",
                (double)s_perf.wj_spu / n, (double)s_perf.wj_ppu / n, (double)s_perf.oj_spu / n, (double)s_perf.oj_ppu / n,
                s_perf.sum.ww * k, s_perf.max.ww / 1000.0, s_perf.sum.ow * k, s_perf.max.ow / 1000.0, s_perf.slow);
+        C1_Log("[perf] the objects' logic and models %.2f (%.2f) ms, %.1f objects, %.1f texture rows a frame",
+               s_perf.sum.gool * k, s_perf.max.gool / 1000.0, (double)s_perf.sum.live / n, (double)s_perf.sum.texrows / n);
         { extern unsigned c1_rt_draws[2], c1_rt_verts[2];
           C1_Log("[perf] the last frame drawn: %u draws (%u vertices) for the list and the HUD, %u draws (%u vertices) for the 16:9 fill",
                  c1_rt_draws[0], c1_rt_verts[0], c1_rt_draws[1], c1_rt_verts[1]); }

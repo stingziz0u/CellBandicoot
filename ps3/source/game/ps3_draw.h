@@ -103,7 +103,8 @@ unsigned long long PS3_Rsx_RenderUs(void);
 enum { C1_DEPTH_OFF, C1_DEPTH_WRITE, C1_DEPTH_TEST, C1_DEPTH_TEST_NOWRITE,
        C1_DEPTH_WRITE_NEAR,     /* the HUD's: written at the nearest */
        C1_DEPTH_MARK,           /* no depth, only the stencil's mark (the list's see-through ones) */
-       C1_DEPTH_MARK_SKY };     /* the sky's mark (2): cleared at the sides, kept in the 4:3 */
+       C1_DEPTH_MARK_SKY,       /* the sky's mark (2): cleared at the sides, kept in the 4:3 */
+       C1_DEPTH_DECAL };        /* Crash's shadow and ring: on what is drawn, behind what is nearer */
 /* c1_dvert_t.z with the depth test: 1 - 2K/z (the PSX's z, clip space: the
  * depth 1 - K/z), -1 the nearest; c1_vp3.vcg's the same */
 #define C1_DEPTH_K 16.0f

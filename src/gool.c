@@ -1478,6 +1478,16 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
       else GoolObjectTransform(obj);
       obj->trans.x -= dx;
     }
+    else if (obj == c1_shadow_obj && frames_elapsed - c1_shadow_stamp <= 2) {
+      /* Crash's shadow: drawn after the list, on the surface it lies on
+         (c1_play.c's decal pass; soft.c marks its primitives) */
+      extern int c1_decal_on; extern void SwDeferFlush(void);
+      SwDeferFlush();
+      c1_decal_on = 1;
+      GoolObjectTransform(obj);
+      SwDeferFlush();
+      c1_decal_on = 0;
+    }
     else
 #endif
     GoolObjectTransform(obj);
