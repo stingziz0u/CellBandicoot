@@ -95,6 +95,8 @@ int PS3_Spu_Submit(c1_vslot_t *s)
     sim_q[sim_n++] = s;
     return 1;
 }
+int PS3_Spu_Prepare(c1_vslot_t *s) { return PS3_Spu_Submit(s); }
+void PS3_Spu_Kick(c1_vslot_t *slots, int n) { (void)slots; (void)n; }
 /* the PPU taking a job no SPU started: here every other one */
 int PS3_Spu_TrySteal(c1_vslot_t *s)
 {

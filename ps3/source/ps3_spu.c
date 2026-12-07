@@ -138,9 +138,52 @@ int PS3_Spu_Submit(c1_vslot_t *s)
     __asm__ volatile ("sync" ::: "memory");
     w = s_rr++ % WORKERS;
     s->raw[252] = (u8)w;                          /* (the log of a job not answered) */
-    if (sysSpuThreadWriteMb(s_thr[w], (u32)(uintptr_t)s) != 0) return 0;
+    if (sysSpuThreadWriteMb(s_thr[w], (u32)(uintptr_t)s) != 0) {
+        *C1V_CLAIM(s) = 0;                        /* not sent: no SPU takes it later (a batch's) */
+        return 0;
+    }
     s_jobs++;
     return 1;
+}
+
+/* A batch (patch 49): the frame's world jobs made ready (Prepare) and the
+ * slots' place sent once to every SPU (Kick, bit 0 set: spu/c1_spu.c goes
+ * through them all, taking what no one has). Before, a job to a mailbox:
+ * four deep, the rest of the frame's jobs went to the PPU (patch 48's log:
+ * 16 on the SPUs, 26 on the PPU). Two descriptors in turn: an SPU still
+ * reading the last frame's finds its slots taken or ready. */
+int PS3_Spu_Prepare(c1_vslot_t *s)
+{
+    c1_vjob_t *j = &s->j;
+
+    *C1V_CLAIM(s) = 0;
+    if (!s_on || j->n > MAXV || j->n == 0) return 0;
+    j->seq = ++s_seq;
+    if (!j->seq) j->seq = ++s_seq;
+    *C1V_DONE(s) = 0;
+    j->ea_done = (u32)(uintptr_t)C1V_DONE(s);
+    s->raw[252] = 0xFF;                           /* (the log: any SPU) */
+    __asm__ volatile ("sync" ::: "memory");
+    *C1V_CLAIM(s) = j->seq;
+    s_jobs++;
+    return 1;
+}
+
+static u32 s_batch[2][4] __attribute__((aligned(128)));
+static int s_batch_i = 0;
+
+void PS3_Spu_Kick(c1_vslot_t *slots, int n)
+{
+    u32 *b;
+    int w;
+
+    if (!s_on || n <= 0) return;
+    s_batch_i ^= 1;
+    b = s_batch[s_batch_i];
+    b[0] = (u32)(uintptr_t)slots; b[1] = (u32)n; b[2] = (u32)sizeof(c1_vslot_t); b[3] = 0;
+    __asm__ volatile ("sync" ::: "memory");
+    for (w = 0; w < WORKERS; w++)
+        sysSpuThreadWriteMb(s_thr[w], (u32)(uintptr_t)b | 1);   /* full: that one helps next time */
 }
 
 static int wait_done(c1_vslot_t *s, u32 seq)

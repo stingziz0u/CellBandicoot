@@ -41,11 +41,16 @@ static inline int32_t floor_div(int32_t c, int32_t z)   /* z >= 1 */
   if (f < -2147483648.0f) { f = -2147483648.0f; }
   q = (int32_t)f;
   /* the estimate is within a few units; past 64 steps (it never should be)
-     the exact division, slow on the SPU but bounded */
+     the exact division, slow on the SPU but bounded. The remainder in 32
+     bits (patch 49; before, two 64-bit products a step, which the SPU has
+     to build out of 16-bit ones): rtp asks only for quotients under 65536,
+     so the true remainder is small and its 32-bit wrap is exact (hosttest:
+     180 million divisions against the exact one, the same) */
   {
     int k = 0;
-    while ((int64_t)q * z > c && k < 64) { q--; k++; }
-    while (((int64_t)q + 1) * z <= c && k < 64) { q++; k++; }
+    int32_t r = (int32_t)((uint32_t)c - (uint32_t)q * (uint32_t)z);
+    while (r < 0 && k < 64) { q--; r += z; k++; }
+    while (r >= z && k < 64) { q++; r -= z; k++; }
     if (k >= 64) {
       int64_t qq = (int64_t)c / z;
       if ((int64_t)c % z != 0 && c < 0) { qq--; }

@@ -91,7 +91,10 @@ Crash's shadow falls on boxes and platforms too (before patch 41 it fell
 through them to the ground below), and on enemies and boxes it is drawn over
 their top (patch 45), as is the QoL ring.
 
-At 16:9 the wumpa and lives counters sit at the screen's sides.
+At 16:9 the wumpa and lives counters sit at the screen's sides. The 16:9 /
+60 fps fill draws the world past the 4:3 view's sides; with `logs.txt`,
+**Select+L2** also draws it inside the 4:3 view (as patches 39 to 48 did:
+two thirds of its polygons, the frame drops) or only the game's own lists.
 
 Options are kept in `USRDIR/options.cfg`.
 

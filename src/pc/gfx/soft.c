@@ -1180,7 +1180,12 @@ static void FillMap(int slots) {
 }
 static int fill_nb_n;
 #define FILL_EDGE 24                 /* frame pixels: the band at the 4:3 edges */
-int c1_fill_inband = 0;              /* the polygons inside the 4:3 view too (Select+L2, logs.txt) */
+/* the polygons inside the 4:3 view too (Select+L2, logs.txt). Patch 39 to
+   48 drew them (inside the 4:3 only where the list drew nothing): two
+   thirds of the fill's polygons, the 16:9's frame drops at 60 fps (patch
+   48's report). Off since patch 49: the fill is the sides' again. */
+int c1_fill_inband = 0;
+extern int c1_fill_noband;           /* the test (fill mode 5): everything, no 4:3 band */
 int c1_relax_cull = 1;               /* the GPU draws what the PSX culls near the camera (Select+Circle) */
 /* every world of every zone in memory that can be reached from this one,
    all their polygons, depth-tested (no lists' margin, no walls or fog
@@ -1314,7 +1319,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
       { c1_diag.drop_view++; return 0; }
     /* inside the 4:3 view: kept since patch 33, shown only where the list
        drew nothing opaque (the RSX's stencil, ps3_rsx.c): the holes */
-    if (!behind && !c1_fill_inband && !c1_fill_all && xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
+    if (!behind && !c1_fill_inband && !c1_fill_noband && xmin > -256+FILL_EDGE && xmax < 256-FILL_EDGE
       && ymin > -120+FILL_EDGE && ymax < 120-FILL_EDGE)
       { c1_diag.drop_view++; return 0; }
     /* facing away (or edge-on): the PSX's lists hold the polygons that face
@@ -1501,7 +1506,7 @@ static const c1_wv_t *SwWorldVerts(zone_world *world, sw_transform_struct *param
     j->ox = params->screen.x; j->oy = params->screen.y;
     j->proj = params->screen_proj;
     j->hw = c1_view_half_w; j->hh = c1_view_half_h;
-    if (s == &local || !PS3_Spu_Submit(s)) {
+    if (s == &local || !PS3_Spu_Prepare(s)) {   /* the SPUs take them at the Kick (SwWorldJobs) */
       C1V_Run(j, &world->vertices[k], 0, &out[k]);
       if (s != &local) { s->j.kind = 0; }   /* done here */
       c1_wjobs_ppu++;
@@ -1556,7 +1561,8 @@ static int WorldOut(zone_world *w, sw_transform_struct *params) {
   int64_t rx, ry, rz, proj = params->screen_proj;
   int64_t ox = params->screen.x, oy = params->screen.y;
   int64_t hw = c1_view_half_w + 2, hh = c1_view_half_h + 2;
-  int far = 1, near = 0, l = 1, r = 1, t = 1, b = 1, i;
+  int far = 1, near = 0, l = 1, r = 1, t = 1, b = 1, in = !c1_fill_inband && !c1_fill_noband, i;
+  int64_t iw = 256 - FILL_EDGE - 2, ih = 120 - FILL_EDGE - 2;
   const int16_t *m = &params->m_rot.m[0][0];
   if (!w->header->vert_count || w->header->vert_count > 4096) { return 0; }
   WorldBox(w, lo, hi);
@@ -1571,8 +1577,11 @@ static int WorldOut(zone_world *w, sw_transform_struct *params) {
     if (!(rx*proj + (ox-hw)*rz > 0)) { r = 0; }
     if (!(ry*proj + (oy+hh)*rz < 0)) { t = 0; }
     if (!(ry*proj + (oy-hh)*rz > 0)) { b = 0; }
+    /* inside the 4:3 view, its band left out (c1_fill_inband off) */
+    if (!(rx*proj + (ox+iw)*rz > 0 && rx*proj + (ox-iw)*rz < 0
+       && ry*proj + (oy+ih)*rz > 0 && ry*proj + (oy-ih)*rz < 0)) { in = 0; }
   }
-  return far || (!near && (l || r || t || b));
+  return far || (!near && (l || r || t || b || in));
 }
 
 /* All the frame's world vertices before any polygon (the list's worlds, and
@@ -1663,6 +1672,7 @@ static void SwWorldJobs(sw_transform_struct *params, sw_shader_t pre_shader, int
     }
     c1_diag.zones_in = qn - 1;
   }
+  PS3_Spu_Kick(wv_jobs, wv_njobs);
   /* the PPU helps: from the last job back, the ones no SPU has started yet
      (PS3_Spu_TrySteal); then it waits for the SPUs' */
   for (i=wv_njobs-1;i>=0;i--) {
@@ -1796,7 +1806,7 @@ static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx, 
                || (a & b & c & C1V_BEHIND)
              : ((a|b|c) & C1V_BAD) != 0;
   if (hard) { c1_diag.drop_cull++; return 1; }
-  if ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|(c1_fill_inband || c1_fill_all ? 0 : C1V_OC_IN))) { c1_diag.drop_view++; return 1; }
+  if ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|(c1_fill_inband || c1_fill_noband ? 0 : C1V_OC_IN))) { c1_diag.drop_view++; return 1; }
   /* facing away, all three corners on the screen: SwWorldPoly's own test
      on the same screen positions, before it decodes and shades the
      polygon (patch 44's logs: a thousand backs a frame went that far) */

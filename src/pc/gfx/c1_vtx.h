@@ -93,6 +93,10 @@ int  PS3_Spu_Submit(c1_vslot_t *s);
 void PS3_Spu_Wait(c1_vslot_t *s);
 int  PS3_Spu_Enabled(void);
 int  PS3_Spu_TrySteal(c1_vslot_t *s);   /* 1: the PPU has it now (not started by an SPU) */
+/* a batch (patch 49): Prepare each job (1: an SPU may take it, then Wait),
+   then Kick: every SPU goes through the slots taking what no one has */
+int  PS3_Spu_Prepare(c1_vslot_t *s);
+void PS3_Spu_Kick(c1_vslot_t *slots, int n);
 #endif
 
 #endif

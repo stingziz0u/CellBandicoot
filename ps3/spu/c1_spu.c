@@ -88,34 +88,53 @@ static uint32_t claim(uint32_t ea)
   }
 }
 
+/* one job: taken (claim), read, worked out, written back, done */
+static void run_slot(uint32_t ea)
+{
+  c1_vjob_t *j = &job.j;
+
+  if (!claim(ea)) return;              /* the PPU or another SPU has it */
+  dma_in(&job, ea, 256);
+  if (j->kind == C1V_WORLD) {
+    void *in = dma_in(in_buf, j->ea_in, j->n * 8);
+    C1V_Run(j, in, 0, out_buf);
+    dma_out(out_buf, j->ea_out, j->n * sizeof(c1_wv_t));
+  }
+  else if (j->kind == C1V_SVTX || j->kind == C1V_CVTX) {
+    void *in = dma_in(in_buf, j->ea_in, j->n * 6);
+    void *nx = j->has_next ? dma_in(next_buf, j->ea_next, j->n * 6) : 0;
+    C1V_Run(j, in, nx, out_buf);
+    dma_out(out_buf, j->ea_out, j->n * sizeof(c1_ov_t));
+  }
+  else if (j->kind == C1A_MIX) {
+    C1A_SpuRun((const c1_ajob_t *)j, in_buf, out_buf);
+  }
+  done[0] = j->seq; done[1] = done[2] = done[3] = 0;
+  mfc_putf(done, ea + 240, 16, TAG, 0, 0);   /* fenced: after the outputs */
+  dma_wait();
+}
+
+/* A batch (patch 49; ps3_spu.c's PS3_Spu_Kick): the address of its
+   descriptor with bit 0 set. Every SPU goes through all its slots, each
+   taking the ones no one has yet (claim): the frame's world jobs shared as
+   they come, not 4 to a mailbox (patch 48's log: 16 a frame on the SPUs,
+   the other 26 on the PPU). */
+static uint32_t batch[4] __attribute__((aligned(16)));   /* ea of the slots, count, stride */
+
 int main(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4)
 {
-  uint32_t ea;
-  c1_vjob_t *j = &job.j;
+  uint32_t ea, i;
 
   (void)a1; (void)a2; (void)a3; (void)a4;
   for (;;) {
     ea = spu_read_in_mbox();
     if (ea == 0) break;
-    if (!claim(ea)) continue;          /* the PPU did it */
-    dma_in(&job, ea, 256);
-    if (j->kind == C1V_WORLD) {
-      void *in = dma_in(in_buf, j->ea_in, j->n * 8);
-      C1V_Run(j, in, 0, out_buf);
-      dma_out(out_buf, j->ea_out, j->n * sizeof(c1_wv_t));
+    if (ea & 1) {
+      dma_in(batch, ea & ~1u, 16);
+      for (i = 0; i < batch[1] && i < 1024; i++) run_slot(batch[0] + i * batch[2]);
+      continue;
     }
-    else if (j->kind == C1V_SVTX || j->kind == C1V_CVTX) {
-      void *in = dma_in(in_buf, j->ea_in, j->n * 6);
-      void *nx = j->has_next ? dma_in(next_buf, j->ea_next, j->n * 6) : 0;
-      C1V_Run(j, in, nx, out_buf);
-      dma_out(out_buf, j->ea_out, j->n * sizeof(c1_ov_t));
-    }
-    else if (j->kind == C1A_MIX) {
-      C1A_SpuRun((const c1_ajob_t *)j, in_buf, out_buf);
-    }
-    done[0] = j->seq; done[1] = done[2] = done[3] = 0;
-    mfc_putf(done, ea + 240, 16, TAG, 0, 0);   /* fenced: after the outputs */
-    dma_wait();
+    run_slot(ea);
   }
   spu_writech(SPU_WrOutMbox, 0);
   spu_stop(0x102);                /* spu_thread_exit */
