@@ -131,6 +131,19 @@ held over a box: where his shadow falls) or `HUDBREAK`/`HUDDBG` (boxes
 opened, the HUD's objects). `WIDE=1 GPU=1 FPS60=1 FILLDIAG=1` prints the
 16:9 fill's counts each frame; `RESOLVEALL=1` (with `QOLTEST=1`) puts the
 whole level in memory, `NOWORLDOUT=1` turns off the fill's whole-world cut.
+`POSLOG=1` prints every object's position each 30 Hz frame (the 30/60 fps
+scan: the same object's way per frame at 30 and at 60; `NO30=1` turns off
+gool.c's list of objects run at 30 Hz).
+
+## Flying test
+
+With `USRDIR/flyingtest.txt` (it can be empty; `logs.txt` not needed), Crash
+flies as in ROTT's fly mode, to go through every level fast: **R1** up,
+**L1** down, neither keeps the height (walking and spinning as ever, the
+floor still holds him). Nothing hurts or kills him (hits, falls, water,
+explosions, squashes...). Remove the file to play normally. hosttest:
+`FLYTEST=1` (`FLYSIM=1` up and down by itself, `FLYHIT=1` hurts him,
+`FLYDBG=1` the heights).
 
 ## Audio recording
 

@@ -1305,7 +1305,20 @@ static int C1_InterpShown(gool_object *obj, entry *vtx, int *frame_idx) {
   if (getenv("INTERPDBG") && obj->global && ((gool_header*)obj->global->items[0])->type == atoi(getenv("INTERPDBG")))
     printf("IV f %u obj %d idx %d prev %d cur %d dt %.2f\n", frames_elapsed, i, idx, c1_iv[i].prev, c1_iv[i].cur, (double)(context.draw_stamp - c1_iv[i].stamp) / 34.0);
 #endif
-  if (c1_iv[i].en != vtx || context.draw_stamp - c1_iv[i].stamp > 34*4) {
+  /* patch 55 (patch 54 back to the XMB entering the map): the history is
+     only trusted for the same entry, with indices inside it, from a few
+     frames ago; a level's entry paged out and another paged in at the same
+     place (the map's), or the stamps starting over, left frame numbers
+     past the new entry's end: frames read from outside it */
+  if (idx < 0 || idx >= (int)vtx->item_count) { hq.interp = 0; return -1; }
+  if (c1_iv[i].en != vtx || context.draw_stamp - c1_iv[i].stamp > 34*4
+    || context.draw_stamp < c1_iv[i].stamp
+    || c1_iv[i].prev < 0 || c1_iv[i].prev >= (int)vtx->item_count
+    || c1_iv[i].cur < 0 || c1_iv[i].cur >= (int)vtx->item_count) {
+#ifdef C1_HOSTTEST
+    if (c1_iv[i].en == vtx && (c1_iv[i].prev >= (int)vtx->item_count || c1_iv[i].cur >= (int)vtx->item_count || context.draw_stamp < c1_iv[i].stamp))
+      printf("IVSTALE f %u obj %d prev %d cur %d count %d\n", frames_elapsed, i, c1_iv[i].prev, c1_iv[i].cur, (int)vtx->item_count);
+#endif
     c1_iv[i].en = vtx; c1_iv[i].prev = c1_iv[i].cur = (int16_t)idx; c1_iv[i].stamp = context.draw_stamp;
   }
   else if (idx != c1_iv[i].cur) {
@@ -1314,6 +1327,8 @@ static int C1_InterpShown(gool_object *obj, entry *vtx, int *frame_idx) {
   else if (c1_iv[i].prev == c1_iv[i].cur) { c1_iv[i].stamp = context.draw_stamp; }
   hq.interp = 0;
   if (abs(c1_iv[i].cur - c1_iv[i].prev) != 1) { return -1; }
+  /* both frames the same size (the same model's): else nothing to blend */
+  if (*(uint32_t*)vtx->items[c1_iv[i].prev] != *(uint32_t*)vtx->items[c1_iv[i].cur]) { return -1; }
   t = (double)(context.draw_stamp - c1_iv[i].stamp) / 34.0;
   if (t >= 1.0) { return -1; }
   if (t < 0.0) { t = 0.0; }
@@ -1360,8 +1375,77 @@ static inline int GoolObjectBoundCanUpdate(gool_object *obj) {
 
 #endif
 
-//----- (8001DA0C) --------------------------------------------------------
+#ifdef CFLAGS_EXTENSIONS
+/* CellBandicoot (patch 55): the objects found twice as fast at 60 fps (the
+   30/60 scan: the same object's way per 30 Hz frame, at 30 and at 60):
+   their logic runs at 30 Hz (GoolObjectUpdate). By type and subtype; -1:
+   every subtype. */
+static const struct { int16_t type, sub; } c1_run30[] = {
+  { 37, -1 },  /* RRooC: Ripper Roo (patch 54) */
+  { 18,  1 },  /* PinOC: Pinstripe's level, what goes round */
+  { 12,  1 },  /* MafiC */
+  { 27,  2 },  /* BeaOC: going round */
+  { 21,  1 },  /* CheOC: up and down */
+  { 23,  1 },  /* BridC: the bridge's boards */
+  { 61, 15 }, { 61, 16 }, { 61, 20 },  /* WinGC: what falls */
+  { 30,  2 },  /* KonOC: Koala Kong's */
+  { 32,  4 },  /* WarpC */
+  {  5,  5 },  /* DoctC */
+  {  4,  0 }, {  4,  1 }, {  4, 10 },  /* DispC: the counters coming in */
+};
+static int C1_Run30(gool_object *obj) {
+  gool_header *h = obj->global ? (gool_header*)obj->global->items[0] : 0;
+  int i;
+  if (!h || obj == crash) { return 0; }
+#ifdef C1_HOSTTEST
+  if (getenv("NO30")) { return 0; }
+#endif
+  for (i = 0; i < (int)(sizeof(c1_run30)/sizeof(c1_run30[0])); i++)
+    if (c1_run30[i].type == (int)h->type && (c1_run30[i].sub < 0 || c1_run30[i].sub == (int)obj->subtype)) { return 1; }
+  return 0;
+}
+/* where they were drawn between their updates: half the last update's
+   step further (the step under 8 units: a jump is not followed) */
+static struct { vec prev, cur; uint32_t f; } c1_tv[GOOL_OBJECT_COUNT];
+static void C1_Note30(gool_object *obj) {
+  int i = (int)(obj - objects);
+  if (obj < objects || i >= GOOL_OBJECT_COUNT) { return; }
+  c1_tv[i].prev = c1_tv[i].f + 1 == frames_elapsed ? c1_tv[i].cur : obj->trans;
+  c1_tv[i].cur = obj->trans; c1_tv[i].f = frames_elapsed;
+}
+static vec C1_Ahead30(gool_object *obj) {
+  vec d = { 0, 0, 0 };
+  int i = (int)(obj - objects);
+  if (obj < objects || i >= GOOL_OBJECT_COUNT || IsOrigTick()) { return d; }
+  if (c1_tv[i].f != frames_elapsed || !C1_Run30(obj)) { return d; }
+  if (obj->trans.x != c1_tv[i].cur.x || obj->trans.y != c1_tv[i].cur.y || obj->trans.z != c1_tv[i].cur.z) { return d; }
+  d.x = (c1_tv[i].cur.x - c1_tv[i].prev.x) / 2;
+  d.y = (c1_tv[i].cur.y - c1_tv[i].prev.y) / 2;
+  d.z = (c1_tv[i].cur.z - c1_tv[i].prev.z) / 2;
+  if (abs(d.x) > 0x80000 || abs(d.y) > 0x80000 || abs(d.z) > 0x80000) { d.x = d.y = d.z = 0; }
+  return d;
+}
+static int c1_tpf30_set;
+static ticks_t c1_tpf30;
+static int C1_GoolObjectUpdate(gool_object *obj, int flag);
+/* the 30 Hz objects' 34 ticks a frame back to the frame's when done */
 int GoolObjectUpdate(gool_object *obj, int flag) {
+  int r, set0 = c1_tpf30_set;
+  ticks_t tpf0 = c1_tpf30;
+  c1_tpf30_set = 0;
+  r = C1_GoolObjectUpdate(obj, flag);
+  if (c1_tpf30_set) { ticks_per_frame = c1_tpf30; }
+  c1_tpf30_set = set0; c1_tpf30 = tpf0;
+  return r;
+}
+#endif
+
+//----- (8001DA0C) --------------------------------------------------------
+#ifdef CFLAGS_EXTENSIONS
+static int C1_GoolObjectUpdate(gool_object *obj, int flag) {
+#else
+int GoolObjectUpdate(gool_object *obj, int flag) {
+#endif
   gool_header *header;
   gool_state_ref response;
   uint32_t status_b, category, flags;
@@ -1372,6 +1456,9 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
 #ifdef CFLAGS_EXTENSIONS
   gool_debug *dbg;
   int32_t prev_frame = 0;
+
+  int run30;
+  vec ahead;
 
   hq.interp = 0;
 #endif
@@ -1408,19 +1495,16 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
 #ifdef CFLAGS_EXTENSIONS
   /* CellBandicoot: objects whose script moves them a fixed step each update
      (not through the speed instructions the 60 fps scaling sees) run their
-     logic at the PSX's rate: Ripper Roo (RRooC: the intro's, subtype 1,
-     and the fight's, whose count of updates ends the intro) went along
-     the intro's path twice as fast at 60 fps, out of the camera's sight
-     (invisible until the fight) and shaking at the start. Drawn every
-     frame all the same. */
-  if (animate && flag && ext_config.fps_mode && !IsOrigTick() && obj->global) {
-    gool_header *h30 = (gool_header*)obj->global->items[0];
-#ifdef C1_HOSTTEST
-    if (h30->type == 37 && !getenv("NO30")) { animate = 0; }
-#else
-    if (h30->type == 37) { animate = 0; }
-#endif
-  }
+     logic at the PSX's rate, as on the PSX (34 ticks a frame for what is
+     scaled): Ripper Roo (RRooC: the intro's, subtype 1, and the fight's,
+     whose count of updates ends the intro) went along the intro's path
+     twice as fast at 60 fps, out of the camera's sight (invisible until the
+     fight) and shaking at the start. Patch 55: the rest found twice as fast
+     by the 30/60 scan (C1_Run30). Drawn every frame all the same, half a
+     step ahead between their updates (C1_Ahead30). */
+  run30 = animate && flag && ext_config.fps_mode && C1_Run30(obj);
+  if (run30 && !IsOrigTick()) { animate = 0; }
+  if (run30 && animate) { c1_tpf30 = ticks_per_frame; c1_tpf30_set = 1; ticks_per_frame = 34; }
 #endif
   if (animate && flag) {
 #ifdef CFLAGS_EXTENSIONS
@@ -1486,6 +1570,9 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
       GoolObjectColors(obj);
       GoolObjectPhysics(obj);
       obj->status_a &= ~GOOL_FLAG_FIRST_FRAME; /* clear first frame flag */
+#ifdef CFLAGS_EXTENSIONS
+      if (run30) { C1_Note30(obj); }
+#endif
     }
   }
 #ifdef C1_HOSTTEST
@@ -1526,6 +1613,8 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
   if (display) {
 #ifdef CFLAGS_EXTENSIONS
     extern gool_object *hover_obj;
+    ahead = C1_Ahead30(obj);
+    obj->trans.x += ahead.x; obj->trans.y += ahead.y; obj->trans.z += ahead.z;
     if (obj == hover_obj) GoolObjectHighlight(obj);
 #endif
 #ifndef PSX
@@ -1607,6 +1696,9 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
     else
 #endif
     GoolObjectTransform(obj);
+#ifdef CFLAGS_EXTENSIONS
+    obj->trans.x -= ahead.x; obj->trans.y -= ahead.y; obj->trans.z -= ahead.z;
+#endif
   }
   cur_obj = 0;
   return SUCCESS;
@@ -3953,6 +4045,14 @@ int GoolSendEvent(gool_object *sender, gool_object *recipient, uint32_t event, i
   if (sender)
     sender->misc_flag = !!recipient;
   if (!recipient) { return SUCCESS; }
+#ifndef PSX
+  /* CellBandicoot: the flying test (USRDIR/flyingtest.txt): nothing hurts
+     Crash (c1_qol.c) */
+  if (recipient == crash) {
+    extern int C1_FlyBlocks(uint32_t);
+    if (C1_FlyBlocks(event)) { if (sender) { sender->misc_flag = 0; } return SUCCESS; }
+  }
+#endif
   recipient->interrupter = sender;
   res = ERROR_INVALID_STATERETURN; /* set default (for when no ESR) */
   if (recipient->ep) { /* recipient has event service routine? */

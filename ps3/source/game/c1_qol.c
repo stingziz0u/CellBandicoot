@@ -31,6 +31,9 @@
 #include "pc/gfx/soft.h"
 #include "pc/gfx/tex.h"
 #include "ps3_game.h"
+#include "ext/ext.h"
+
+extern gl_context context;
 
 /* the box counter in the game's digits (gool.c, c1_play.c) */
 void *C1_HudDigitsFont(void);
@@ -48,6 +51,87 @@ extern ns_struct ns;
 extern entry *cur_zone;
 
 #define PSX_X 0x40                   /* the game's jump (rebinding maps to it) */
+#define PSX_R1 0x08
+#define PSX_L1 0x04
+
+/* ------------------------------------------------------------------ */
+/* the flying test (USRDIR/flyingtest.txt, read by main.c; FLYTEST=1 in the
+ * hosttest): as ROTT's, to go through every level fast. R1 up, L1 down,
+ * neither: the height kept (the fall taken away each update); walking
+ * and spinning as ever; the floor still holds him (pushed up: the new
+ * height). No deaths: the events that hurt or kill him are turned away
+ * (gool.c's GoolSendEvent, C1_FlyBlocks). */
+int c1_fly;
+static int32_t s_fly_y;
+static uint32_t s_fly_f;
+static lid_t s_fly_lid = (lid_t)-1;
+
+#ifdef C1_HOSTTEST
+#define FLY_ON() (c1_fly || getenv("FLYTEST"))
+#else
+#define FLY_ON() (c1_fly)
+#endif
+
+int C1_FlyBlocks(uint32_t event)
+{
+    if (!FLY_ON() || game_state != GAME_STATE_PLAYING) return 0;
+    switch (event) {
+    case 0x300:  /* hit */
+    case 0x700:  /* hit (Papu Papu, Cortex Power) */
+    case 0x900:  /* fell */
+    case 0x1800: /* squashed */
+    case 0x1900: /* squashed */
+    case 0x1E00: /* exploded */
+    case 0x1F00: /* burnt */
+    case 0x2100: /* drowned */
+    case 0x2300: /* shocked */
+    case 0x2500: /* a boulder */
+#ifdef C1_HOSTTEST
+        if (getenv("QOLTEST") || getenv("FLYDBG")) printf("FLY blocked %x f %u\n", event, frames_elapsed);
+#endif
+        return 1;
+    }
+    return 0;
+}
+
+static void C1_FlyPad(pad *pd)
+{
+    int32_t step, y = crash->trans.y;
+    int up = (pd->held & PSX_R1) != 0, down = (pd->held & PSX_L1) != 0;
+
+    if (!FLY_ON()) return;
+#ifdef C1_HOSTTEST
+    if (getenv("FLYSIM")) {   /* up for 2 s, then kept 6 s, down for 1 s, kept again */
+        uint32_t f = frames_elapsed % 600;
+        up = f >= 60 && f < 120; down = f >= 300 && f < 330;
+    }
+    if (getenv("FLYHIT") && frames_elapsed % 100 == 50) {   /* hurt him: still alive? */
+        static uint32_t lf; static const uint32_t ev[4] = { 0x300, 0x900, 0x2100, 0x1E00 };
+        if (lf != frames_elapsed) { lf = frames_elapsed;
+            GoolSendEvent(0, crash, ev[(frames_elapsed / 100) & 3], 0, 0);
+            printf("FLYHIT f %u st %d\n", frames_elapsed, (int)crash->state); }
+    }
+#endif
+    /* a new level, a death's restart (put back somewhere else), a long
+       pause: from where he is */
+    if (ns.ldat->lid != s_fly_lid || frames_elapsed - s_fly_f > 4
+        || y - s_fly_y > 0x100000 || s_fly_y - y > 0x100000) {
+        s_fly_lid = ns.ldat->lid;
+        s_fly_y = y;
+    }
+    s_fly_f = frames_elapsed;
+    if (y > s_fly_y) s_fly_y = y;          /* the floor, a jump: higher */
+    /* 6 units a second (a jump's height in about half a second) */
+    step = (int32_t)(0x3000 * (ext_config.fps_mode ? context.ticks_per_frame / 34.0 : 1.0));
+    if (up) s_fly_y += step;
+    if (down) s_fly_y -= step;
+    crash->trans.y = s_fly_y;
+    if (crash->velocity.y < 0 || up || down) crash->velocity.y = 0;
+#ifdef C1_HOSTTEST
+    if (getenv("FLYDBG") && frames_elapsed % 10 == 0)
+        printf("FLY f %u y %d keep %d ground %d st %d up %d down %d\n", frames_elapsed, y, s_fly_y, (int)(crash->status_a & 1), (int)crash->state, up, down);
+#endif
+}
 
 /* ------------------------------------------------------------------ */
 /* boxes                                                               */
@@ -239,6 +323,7 @@ static void qol_test_frame(void)
         c1_qol.gem_deaths = strchr(q, 'g') != 0;  c1_qol.boxes_stay = strchr(q, 'b') != 0;
         c1_qol.shadow_iat = strchr(q, 'r') != 0;  c1_qol.buffer_jump = strchr(q, 'j') != 0;
         c1_qol.coyote = strchr(q, 'c') != 0;      c1_qol.box_counter = strchr(q, 'n') != 0;
+        if (strchr(q, 'o')) c1_qol.ring_colour = 3;
     }
     if (!getenv("QOLTEST")) return;
     /* RESOLVEALL=1: every zone of the level translated (NSLookup) at the
@@ -318,6 +403,15 @@ static void qol_test_frame(void)
             }
         }
     }
+    /* POSLOG=1: every live object's position once per 30 Hz frame (acceleration scan) */
+    if (getenv("POSLOG")) {
+        extern gool_object *objects; extern gool_handle free_objects;
+        static uint32_t lastf = 0xffffffff; int i;
+        if (frames_elapsed != lastf) { lastf = frames_elapsed;
+            for (i = 0; i < 96; i++) { gool_object *o = &objects[i];
+                if (o->parent == (gool_object*)&free_objects || !o->global) continue;
+                printf("PL %u %d %d %d %d %d %d\n", frames_elapsed, i, (int)((gool_header*)o->global->items[0])->type, (int)o->subtype, o->trans.x, o->trans.y, o->trans.z); } }
+    }
     /* ENTLIST=type (ENTALL=1: every entity): the level's entities of that GOOL type, by subtype (once) */
     if (getenv("ENTLIST") && cur_zone) {
         extern char *NSEIDToString(eid_t);
@@ -361,7 +455,7 @@ static void qol_test_frame(void)
     if (getenv("CRASHDBG") && crash && frames_elapsed >= (uint32_t)atoi(getenv("CRASHDBG")))
         printf("CD f %u st %d trans %d %d %d vel %d %d %d status_a %x b %x c %x state %d zone %08x\n", frames_elapsed, game_state,
                crash->trans.x, crash->trans.y, crash->trans.z, crash->velocity.x, crash->velocity.y, crash->velocity.z,
-               crash->status_a, crash->status_b, crash->status_c, crash->state, cur_zone ? (unsigned)cur_zone->eid : 0), fflush(stdout);
+               crash->status_a, crash->status_b, crash->status_c, crash->state, cur_zone ? (unsigned)cur_zone->eid : 0), fflush(0);
     /* HUDDBG=n: every n frames, the HUD's objects (category 0x200) and the
        2D ones: where they are (the 16:9 shows past the PSX's 4:3) */
     if (getenv("HUDDBG") && frames_elapsed % (uint32_t)atoi(getenv("HUDDBG")) == 0) {
@@ -573,6 +667,7 @@ void C1_QolPad(void *p)
     if (getenv("COYTEST")) { pd->tapped &= ~PSX_X; pd->held &= ~PSX_X; if (getenv("COYON")) c1_qol.coyote = 1; }
 #endif
     if (!crash || game_state != GAME_STATE_PLAYING) { s_buf = 0; return; }
+    C1_FlyPad(pd);
     ground = (crash->status_a & 1) != 0;
 #ifdef C1_HOSTTEST
     if (getenv("BUFTEST")) {   /* X tapped once while falling close to the ground; jumped on landing? */

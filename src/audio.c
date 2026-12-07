@@ -658,7 +658,8 @@ void AudioUpdate() {
        new title screen silences the effects of the one before (not those
        of the last moment: the menu's choice that changes the screen) */
     static int last_title = -1;
-    if (ns.ldat->lid == LID_TITLE && title_state != last_title) {
+    if (!ns.ldat) { last_title = -1; }   /* between levels */
+    else if (ns.ldat->lid == LID_TITLE && title_state != last_title) {
       if (last_title != -1) {
         for (i=SFX_FIRST_VOICE;i<24;i++) {
           voice = &voices[i];

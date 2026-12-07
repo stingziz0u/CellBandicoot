@@ -384,6 +384,8 @@ static void play(void)
         ps3_log("[8] WARNING: no sound");
     s_rec_enabled = ps3_file_exists(PS3_USRDIR "/audiodump.txt");
     if (s_rec_enabled) ps3_log("[8] audiodump.txt: R3 records the sound");
+    c1_fly = ps3_file_exists(PS3_USRDIR "/flyingtest.txt");
+    if (c1_fly) ps3_log("[8] flyingtest.txt: flying (R1 up, L1 down), no deaths");
     stack = malloc(GAME_STACK);
     if (!stack) { ps3_log("[8] FATAL: no memory for the game stack"); return; }
     ps3_logf("[8] game stack %p, starting the game", stack);
