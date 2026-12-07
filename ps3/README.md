@@ -108,6 +108,13 @@ view's edges show that the current list leaves out). With `logs.txt`,
 (patches 39 to 48: two thirds of its polygons, the frame drops), the game's
 lists of 8 or 16 points, back to the default.
 
+Test toggles with `logs.txt` (a notice says the mode, the log too):
+**Select+Up** the 60 fps models' in-between frames (toward the next frame,
+off, between the frames shown), **Select+Down** each frame finished by the
+RSX before the next, **Select+Triangle** the fill, **Select+R2** its depth
+test, **Select+L3** the SPUs, **Select+R3** the render thread, **L3** the
+renderer (GPU / PSX).
+
 Options are kept in `USRDIR/options.cfg`.
 
 ## Host tests

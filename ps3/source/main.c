@@ -127,6 +127,23 @@ static void renderer_frame(void)
         notice(PS3_Rsx_ThreadOn() ? "Render thread: on" : "Render thread: off", 120);
         return;
     }
+    if (select_held() && PS3_Pad_Pressed(PAD_UP)) {           /* the 60 fps models' in-between frames */
+        extern int c1_interp_mode;
+        static const char *names[3] = { "Models at 60: toward the next frame (patch 52)",
+                                        "Models at 60: off (the PSX's frames)",
+                                        "Models at 60: between the frames shown" };
+        c1_interp_mode = (c1_interp_mode + 1) % 3;
+        notice(names[c1_interp_mode], 150);
+        ps3_logf("[test] %s", names[c1_interp_mode]);
+        return;
+    }
+    if (select_held() && PS3_Pad_Pressed(PAD_DOWN)) {         /* the RSX's frame done before the next */
+        extern int c1_rsx_sync;
+        c1_rsx_sync = !c1_rsx_sync;
+        notice(c1_rsx_sync ? "RSX: each frame finished before the next" : "RSX: overlapped (normal)", 150);
+        ps3_logf("[test] RSX sync %s", c1_rsx_sync ? "on" : "off");
+        return;
+    }
     if (select_held() && PS3_Pad_Pressed(PAD_TRIANGLE)) {     /* the 16:9 sides' fill */
         extern int c1_fill_mode;
         static const char *names[6] = { "Fill: as set", "Fill: off", "Fill: zone only",

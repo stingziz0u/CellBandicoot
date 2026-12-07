@@ -1282,6 +1282,45 @@ static double GoolAnimInterpFactor(ticks_t stamp, uint32_t frame, uint32_t elaps
   return t;
 }
 
+#ifndef PSX
+/* CellBandicoot (logs.txt, Select+Up): the 60 fps models' in-between frames.
+   0: as patch 52 (from the frame shown toward the one after it in the
+   entry); 1: none (the PSX's frames only); 2: from the frame shown before
+   toward the one shown now, only when they are next to each other in the
+   entry (an animation going backwards, skipping frames or jumping was
+   drawn toward a frame that never came: the jitter of the lab's doors,
+   Ripper Roo's and Crash's intros) */
+int c1_interp_mode = 0;
+#ifdef C1_HOSTTEST
+static int c1_interp_env = (0);
+#endif
+static struct { const void *en; int16_t prev, cur; ticks_t stamp; } c1_iv[GOOL_OBJECT_COUNT];
+static int C1_InterpShown(gool_object *obj, entry *vtx, int *frame_idx) {
+  int i = (int)(obj - objects), idx = *frame_idx;
+  double t;
+  if (obj < objects || i >= GOOL_OBJECT_COUNT) { hq.interp = 0; return -1; }
+#ifdef C1_HOSTTEST
+  if (getenv("INTERPDBG") && obj->global && ((gool_header*)obj->global->items[0])->type == atoi(getenv("INTERPDBG")))
+    printf("IV f %u obj %d idx %d prev %d cur %d dt %.2f\n", frames_elapsed, i, idx, c1_iv[i].prev, c1_iv[i].cur, (double)(context.draw_stamp - c1_iv[i].stamp) / 34.0);
+#endif
+  if (c1_iv[i].en != vtx || context.draw_stamp - c1_iv[i].stamp > 34*4) {
+    c1_iv[i].en = vtx; c1_iv[i].prev = c1_iv[i].cur = (int16_t)idx; c1_iv[i].stamp = context.draw_stamp;
+  }
+  else if (idx != c1_iv[i].cur) {
+    c1_iv[i].prev = c1_iv[i].cur; c1_iv[i].cur = (int16_t)idx; c1_iv[i].stamp = context.draw_stamp;
+  }
+  else if (c1_iv[i].prev == c1_iv[i].cur) { c1_iv[i].stamp = context.draw_stamp; }
+  hq.interp = 0;
+  if (abs(c1_iv[i].cur - c1_iv[i].prev) != 1) { return -1; }
+  t = (double)(context.draw_stamp - c1_iv[i].stamp) / 34.0;
+  if (t >= 1.0) { return -1; }
+  if (t < 0.0) { t = 0.0; }
+  hq.interp = t;
+  *frame_idx = c1_iv[i].prev;
+  return c1_iv[i].cur;
+}
+#endif
+
 static int GoolPrepareVertexInterp(entry *vtx, int *frame_idx) {
   int idx;
   
@@ -1602,7 +1641,11 @@ void GoolObjectTransform(gool_object *obj) {
     if (en->type != 20) {
       svtx = NSLookup(&anim->v.eid);
 #ifdef CFLAGS_EXTENSIONS
-      next_idx = GoolPrepareVertexInterp(svtx, &frame_idx);
+#ifdef C1_HOSTTEST
+      if (!c1_interp_env) { c1_interp_env = 1; if (getenv("INTERP")) c1_interp_mode = atoi(getenv("INTERP")); }
+#endif
+      next_idx = !ext_config.fps_mode || c1_interp_mode == 0 ? GoolPrepareVertexInterp(svtx, &frame_idx)
+               : c1_interp_mode == 1 ? -1 : C1_InterpShown(obj, svtx, &frame_idx);
       hq.next_frame = next_idx >= 0 ? (svtx_frame*)svtx->items[next_idx] : 0;
 #endif
       frame_svtx = (svtx_frame*)svtx->items[frame_idx];
@@ -1611,7 +1654,8 @@ void GoolObjectTransform(gool_object *obj) {
     else {
       cvtx = NSLookup(&anim->v.eid);
 #ifdef CFLAGS_EXTENSIONS
-      next_idx = GoolPrepareVertexInterp(cvtx, &frame_idx);
+      next_idx = !ext_config.fps_mode || c1_interp_mode == 0 ? GoolPrepareVertexInterp(cvtx, &frame_idx)
+               : c1_interp_mode == 1 ? -1 : C1_InterpShown(obj, cvtx, &frame_idx);
       hq.next_cvtx_frame = next_idx >= 0 ? (cvtx_frame*)cvtx->items[next_idx] : 0;
 #endif
       frame_cvtx = (cvtx_frame*)cvtx->items[frame_idx];

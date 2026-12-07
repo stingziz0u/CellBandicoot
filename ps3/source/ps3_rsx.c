@@ -236,6 +236,7 @@ static int tex_alloc(rtex_t *t, int w, int h)
  * first texture write after anything was drawn: the RSX done with it all. */
 #define TEX_LABEL 200
 static u32 s_lbl_seq = 0;
+int c1_rsx_sync = 0;                /* logs.txt, Select+Down: each frame drawn whole before the next starts */
 static int s_tex_idle = 0;          /* nothing drawn since the RSX was seen idle */
 unsigned long long c1_rsx_texwait_us = 0;
 
@@ -580,6 +581,7 @@ static void rx_EndFrame(void)
     if (!s_in_frame) rx_BeginFrame();     /* a frame with nothing drawn: black */
     if (s_off) present_offscreen();
     s_in_frame = 0;
+    if (c1_rsx_sync) rsx_idle();          /* the test: the RSX done before the flip */
     PS3_Video_EndFrame();
 }
 
