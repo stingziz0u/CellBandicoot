@@ -215,6 +215,11 @@ int PS3_Video_Init(void)
 
     gcmSetFlipHandler(flip_handler);
     gcmSetVBlankHandler(vblank_handler);
+    /* flips at the retrace only: without it (the system's own mode) a flip
+       went out while the screen was being sent, the frame torn: seen on
+       video, never in a screenshot (the buffer whole), worst in the
+       side-scrolling levels' tree trunks (patch 50's videos) */
+    gcmSetFlipMode(GCM_FLIP_VSYNC);
     set_render_target(s_cur_fb);
 
     s_ready = 1;

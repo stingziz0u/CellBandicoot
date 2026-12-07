@@ -349,6 +349,12 @@ void C1_MenuSeeFont(void *font)
     int w, key = screen_key();
 
     if (key != s_font_key) { s_font = NULL; s_font_w = 0; s_font_key = key; }
+#ifdef C1_HOSTTEST
+    if (getenv("FONTDBG")) { static void *seen[16]; int k, c, ww; texinfo ti;
+        for (k = 0; k < 16 && seen[k] && seen[k] != font; k++) ;
+        if (k < 16 && !seen[k]) { seen[k] = font; printf("FONT %p n %d:", font, ((unsigned char*)font)[2]);
+            for (c = 0x20; c < 0x20 + 63; c++) if (C1_FontGlyph(font, c, &ti, &ww)) printf(" %c%d", c, ww); printf("\n"); } }
+#endif
     if (((unsigned char *)font)[2] < 'Z' - 0x20 + 1) return;    /* no letters: a counter's digits */
     if (!C1_FontGlyph(font, 'A', &info, &w) || w <= 0) return;
     if (!s_font || w < s_font_w) { s_font = font; s_font_w = w; }

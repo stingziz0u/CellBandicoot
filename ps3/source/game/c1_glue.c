@@ -646,7 +646,15 @@ static void DiagFrame(void)
                        (o->status_b & GOOL_FLAG_2D) ? ", 2D" : "", (o->status_b & GOOL_FLAG_INVISIBLE) ? ", invisible" : "",
                        (int)o->trans.x, (int)o->trans.y, (int)o->trans.z, (int)(o->trans.x >> 8), (int)(o->trans.y >> 8),
                        (unsigned)o->status_a, (unsigned)o->status_b, (unsigned)o->status_c,
-                       o->parent && o->parent >= objects && o->parent < objects + 96 ? (int)(o->parent - objects) : -1); }
+                       o->parent && o->parent >= objects && o->parent < objects + 96 ? (int)(o->parent - objects) : -1);
+                    extern uint32_t frames_elapsed;
+                    if (gh->type == 3 && (o->status_b & GOOL_FLAG_2D))   /* a pickup flying to the HUD */
+                        C1_Log("[dump]   flying to %d %d (pixels %d %d), speed %d %d, for %u frames, anim type %d",
+                           (int)o->misc_c.x, (int)o->misc_c.y, (int)(o->misc_c.x >> 8), (int)(o->misc_c.y >> 8),
+                           (int)o->velocity.x, (int)o->velocity.y, (unsigned)(frames_elapsed - o->state_stamp),
+                           o->anim_seq ? (int)o->anim_seq->type : -1);
+                    else if (o->anim_seq && o->anim_seq->type == 2 && !(o->status_b & GOOL_FLAG_2D))
+                        C1_Log("[dump]   a sprite"); }
             }
             snprintf(path, sizeof(path), "%s/shot_%03d.bmp", C1_UsrDir(), shot++);
             PS3_Video_RequestShot(path);

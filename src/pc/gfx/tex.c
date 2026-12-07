@@ -522,3 +522,18 @@ int TextureLoad(texinfo *texinfo, fvec(*uvs)[4]) {
 #endif
   return texid;
 }
+#ifdef C1_HOSTTEST
+/* hosttest: how many texels of a texinfo's block in its atlas are not
+   transparent (alpha != 0), out of how many */
+int C1_TexOpaque(texinfo *ti, int *total) {
+  rect2 rect; pnt2 clut; tpage *tp; tex_atlas *atlas; int x, y, n = 0;
+  TextureBlock(ti, &rect, &clut);
+  tp = TexturePage((entry_ref*)&ti->tpage);
+  *total = rect.w * rect.h;
+  if (!tp) return -1;
+  atlas = TextureAtlas(tp, ti->color_mode, ti->semi_trans);
+  for (y = 0; y < rect.h; y++) for (x = 0; x < rect.w; x++)
+    if (atlas->data[((size_t)(rect.y + y) * atlas->rect.w + rect.x + x) * 4 + 3]) n++;
+  return n;
+}
+#endif

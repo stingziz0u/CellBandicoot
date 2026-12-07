@@ -29,7 +29,15 @@
 #include "formats/zdat.h"
 #include "pc/gfx/gl.h"
 #include "pc/gfx/soft.h"
+#include "pc/gfx/tex.h"
 #include "ps3_game.h"
+
+/* the box counter in the game's digits (gool.c, c1_play.c) */
+void *C1_HudDigitsFont(void);
+int  C1_FontGlyph(void *font, int c, texinfo *info, int *width);
+int  C1_FontGlyphHeight(void *font, int c);
+void C1P_DrawGlyph(float x0, float y0, float x1, float y1, int texid, const fvec *uv, int r, int g, int b);
+void C1P_DrawSlash(float cx, float cy, float h, int done);
 
 c1_qol_t c1_qol;
 extern uint32_t spawns[GOOL_SPAWN_COUNT];                     /* the Options' (C1_ApplyOptions) */
@@ -273,6 +281,12 @@ static void qol_test_frame(void)
             gh = (gool_header*)o->global->items[0];
             if (getenv("FRUITLIST")) { extern char *NSEIDToString(eid_t); printf("FL obj %d type %d sub %d cat %x status_b %x name %s\n", i, (int)gh->type, (int)o->subtype, (unsigned)gh->category, (unsigned)o->status_b, NSEIDToString(o->global->eid)); }
             if ((int)gh->type != (getenv("FRUITTYPE") ? atoi(getenv("FRUITTYPE")) : 34) || (o->status_b & GOOL_FLAG_2D) || (o->status_b & GOOL_FLAG_INVISIBLE)) continue;
+            if (getenv("FRUITSUB") && (int)o->subtype != atoi(getenv("FRUITSUB"))) continue;
+            if (getenv("FRUITNEAR")) {   /* the nearest to Crash instead */
+                int d = abs(o->trans.x - crash->trans.x) + abs(o->trans.y - crash->trans.y) + abs(o->trans.z - crash->trans.z);
+                if (d > 0x8000 && (bx < 0 || d < bx)) { bx = d; best = o; }
+                continue;
+            }
             GoolProject(&o->trans, &s);
             if (s.z <= 0) continue;
             if (abs(s.x >> 8) > bx && abs(s.x >> 8) < (getenv("FRUITMAX") ? atoi(getenv("FRUITMAX")) : 400)) { bx = abs(s.x >> 8); best = o; }
@@ -280,11 +294,33 @@ static void qol_test_frame(void)
         if (best) {
             printf("FT f %u crash on wumpa obj %d sub %d, screen x %d\n", frames_elapsed, (int)(best - objects), (int)best->subtype, bx);
             crash->trans = best->trans;
+            if (getenv("FRUITTPY")) crash->trans.y += (int)strtol(getenv("FRUITTPY"), 0, 0);
             crash->velocity.x = crash->velocity.y = crash->velocity.z = 0;
         }
     }
-    /* ENTLIST=type: the level's entities of that GOOL type, by subtype (once) */
+    /* OBJLOG=1: objects as they come and go (type, subtype, state, flags) */
+    if (getenv("OBJLOG")) {
+        extern gool_object *objects; extern gool_handle free_objects; extern char *NSEIDToString(eid_t);
+        static void *was[96]; static int wst[96];
+        int i;
+        for (i = 0; i < 96; i++) {
+            gool_object *o = &objects[i]; gool_header *gh;
+            void *now = (o->parent == (gool_object*)&free_objects || !o->global) ? 0 : (void*)o->global;
+            if (now != was[i]) {
+                if (now) { gh = (gool_header*)o->global->items[0];
+                    printf("OL f %u + obj %d %s type %d sub %d st %d sb %x trans %d %d %d anim %d\n", frames_elapsed, i, NSEIDToString(o->global->eid), (int)gh->type, (int)o->subtype, (int)o->state, (unsigned)o->status_b, o->trans.x, o->trans.y, o->trans.z, o->anim_seq ? (int)o->anim_seq->type : -1); }
+                else printf("OL f %u - obj %d\n", frames_elapsed, i);
+                was[i] = now; wst[i] = now ? (int)o->state : -1;
+            }
+            else if (now && wst[i] != (int)o->state) {
+                printf("OL f %u = obj %d st %d sb %x trans %d %d %d scale %d anim %d\n", frames_elapsed, i, (int)o->state, (unsigned)o->status_b, o->trans.x, o->trans.y, o->trans.z, o->scale.x, o->anim_seq ? (int)o->anim_seq->type : -1);
+                wst[i] = (int)o->state;
+            }
+        }
+    }
+    /* ENTLIST=type (ENTALL=1: every entity): the level's entities of that GOOL type, by subtype (once) */
     if (getenv("ENTLIST") && cur_zone) {
+        extern char *NSEIDToString(eid_t);
         static int done;
         if (!done) {
             static eid_t q[256];
@@ -302,6 +338,11 @@ static void qol_test_frame(void)
                     int k = (int)(h->paths_idx + h->path_count) + j;
                     zone_entity *e = k < items ? (zone_entity*)zone_item(zeid, k, 0) : 0;
                     if (e && e->type == want) hist[e->subtype]++;
+                    if (e && getenv("ENTALL")) {
+                        zone_rect *r = (zone_rect*)zone_item(zeid, 1, 0);
+                        if (r) printf("EA zone %s ent id %d type %d sub %d at %d %d %d\n", NSEIDToString(zeid), (int)e->id, (int)e->type, (int)e->subtype,
+                            (e->path_points[0].x << 2) + r->x, (e->path_points[0].y << 2) + r->y, (e->path_points[0].z << 2) + r->z);
+                    }
                 }
                 for (j = 0; j < (int)h->neighbor_count && j < 8; j++) {
                     entry_ref r; eid_t nb;
@@ -336,6 +377,7 @@ static void qol_test_frame(void)
             printf("HUD f %u obj %d cat %x type %d sub %d status_b %x anim %d trans %d %d %d scale %d%s\n", frames_elapsed, i,
                    gh->category, gh->type, o->subtype, o->status_b, o->anim_seq ? o->anim_seq->type : -1,
                    o->trans.x, o->trans.y, o->trans.z, o->scale.x, (o->status_b & GOOL_FLAG_INVISIBLE) ? " invisible" : "");
+            if (getenv("HUDVEC") && gh->type == 3) printf("HV f %u obj %d st %d vel %d %d %d b %d %d %d c %d %d %d sp %d sa %x ss %u\n", frames_elapsed, i, (int)o->state, o->velocity.x, o->velocity.y, o->velocity.z, o->misc_b.x, o->misc_b.y, o->misc_b.z, o->misc_c.x, o->misc_c.y, o->misc_c.z, o->speed, (unsigned)o->status_a, (unsigned)o->state_stamp);
         }
     }
     /* QOLCP=f: a checkpoint at frame f (a made-up one: entity 191);
@@ -368,7 +410,7 @@ static void qol_test_frame(void)
             for (j = 0; j < (int)h->entity_count && !done && h->path_count > 0; j++) {   /* a zone with a camera path */
                 zone_entity *e = (zone_entity*)zone->items[h->paths_idx + h->path_count + j];
                 zone_rect *r = (zone_rect*)zone->items[1];
-                if (e->type != 0x22 || e->subtype != (getenv("QOLSUB") ? atoi(getenv("QOLSUB")) : 4) || (spawns[e->id] & 2)) continue;
+                if (e->type != (getenv("QOLTYPE") ? atoi(getenv("QOLTYPE")) : 0x22) || e->subtype != (getenv("QOLSUB") ? atoi(getenv("QOLSUB")) : 4) || (spawns[e->id] & 2)) continue;
                 level_state st = savestate;
                 st.zone = zone->eid; st.path_idx = 0; st.progress = 0; st.flag = 0;
                 st.player_trans.x = ((e->path_points[0].x << 2) + r->x) << 8;
@@ -692,10 +734,50 @@ void C1_QolHud(void)
     total = C1_QolBoxTotal();
     if (total <= 0) return;                      /* a boss, the map */
     n = box_count > 0 ? box_count >> 8 : 0;
-    snprintf(buf, sizeof(buf), "BOXES %d/%d", n, total);
+    snprintf(buf, sizeof(buf), "%d/%d", n, total);
 #ifdef C1_HOSTTEST
     { static char last[32]; if (getenv("QOLTEST") && strcmp(last, buf)) { printf("QT hud %s\n", buf); strcpy(last, buf); } }
 #endif
+    /* the game's own digits, the wumpas' and lives' counters' (their font
+       has no '/': a slash of the digits' orange, outlined); our font until
+       the level has them */
+    {
+        static void *s_df; static int s_df_lid = -1;   /* the level's, once found */
+        void *font = C1_HudDigitsFont();
+        if (font) { s_df = font; s_df_lid = ns.ldat->lid; }
+        else if (s_df_lid == (int)ns.ldat->lid) font = s_df;
+        const float H = 17.0f;                   /* frame pixels high */
+        float adv[32], total_w = 0, cx;
+        int i, len = (int)strlen(buf), ok = font != 0;
+#ifdef C1_HOSTTEST
+        if (getenv("FONTDBG")) { static void *lf = (void*)1; if (lf != font) { printf("QT hud font %p\n", font); lf = font; } }
+#endif
+        texinfo info;
+        int gw, gh;
+        for (i = 0; ok && i < len; i++) {
+            if (buf[i] == '/') { adv[i] = H * 0.55f; }
+            else if (C1_FontGlyph(font, buf[i], &info, &gw) && gw > 0
+                  && (gh = C1_FontGlyphHeight(font, buf[i])) > 0) { adv[i] = H * gw / gh * 0.92f; }
+            else ok = 0;
+            if (ok) total_w += adv[i];
+        }
+        if (ok) {
+            cx = 256.0f - total_w / 2;
+            for (i = 0; i < len; i++) {
+                if (buf[i] == '/') C1P_DrawSlash(cx + adv[i] * 0.5f, 14.0f + H / 2, H * 0.8f, n >= total);
+                else if (C1_FontGlyph(font, buf[i], &info, &gw)) {
+                    fvec uv[4];
+                    int texid = TextureLoad(&info, &uv);
+                    gh = C1_FontGlyphHeight(font, buf[i]);
+                    if (texid > 0)
+                        C1P_DrawGlyph(cx, 14.0f, cx + H * gw / gh, 14.0f + H, texid, uv,
+                                      n >= total ? 90 : 128, 128, n >= total ? 90 : 128);
+                }
+                cx += adv[i];
+            }
+            return;
+        }
+    }
     w = (int)strlen(buf) * 8;
     x = 256.0f - w * px / 2;
     C1P_DrawTextScaled(x + 1, 17, buf, px, py, 0, 0, 0);          /* its shadow */

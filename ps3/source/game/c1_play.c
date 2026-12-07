@@ -458,6 +458,13 @@ static void ot_draw(void *arg)
                 s_dmode_next = C1_DEPTH_MARK_SKY;   /* the sky: the fill over it at the sides only */
             else if (!opaque || (pf & PRIM_FLAG_HIGHLIGHT))
                 s_dmode_next = C1_DEPTH_MARK;  /* as c1's gl.c: no depth written; marked */
+            /* the GPU renderer: an opaque primitive the game put on the
+               screen itself (a sprite: the bonus tokens, the "?" items)
+               comes with w 1 (c1_vp3.vcg): its depth would be 1 - 32,
+               clipped, nothing drawn (patch 49's report: the bonus item
+               invisible). Marked, as the see-through ones */
+            else if (s_3d && !(pf & PRIM_FLAG_GPU))
+                s_dmode_next = C1_DEPTH_MARK;
             else s_dmode_next = C1_DEPTH_WRITE;
             s_dz = !flat;
             s_dfill = pass >= 2;                /* 2% farther: the list wins on its surface */
@@ -734,6 +741,35 @@ void C1P_DrawShade(int x, int y, int w, int h, int r, int g, int b, int a)
  * TextureLoad, the quad x0,y0 - x1,y1 of the frame (y down: uv 0,1 at the
  * top, 2,3 at the bottom, as GfxTransformFontChar's quads come out), the
  * colour 128 = as the font is. */
+/* A slash for the box counter (c1_qol.c: the game's digits have none): a
+ * slanted bar h frame pixels high about cx, cy, dark outlined, the
+ * digits' orange (green when done). */
+static void slash_quad(float cx, float cy, float h, float t, int r, int g, int b)
+{
+    c1_dvert_t v[6];
+    float s = h * 0.28f, x[4], y[4];
+    const int corner[6] = { 0, 1, 3, 3, 2, 0 };
+    int i;
+
+    /* bottom-left to top-right: 0, 1 at the top, 2, 3 at the bottom */
+    x[0] = cx + s - t; y[0] = cy - h / 2;  x[1] = cx + s + t; y[1] = cy - h / 2;
+    x[2] = cx - s - t; y[2] = cy + h / 2;  x[3] = cx - s + t; y[3] = cy + h / 2;
+    for (i = 0; i < 6; i++) {
+        int c = corner[i];
+        v[i].x = x[c] - 256.0f; v[i].y = y[c] - 120.0f;
+        v[i].u = v[i].v = 0.0f;
+        v[i].r = (uint8_t)r; v[i].g = (uint8_t)g; v[i].b = (uint8_t)b; v[i].a = 255;
+    }
+    PS3_Rsx_Draw(v, 6, 0, C1_BLEND_NONE, C1_SHADE_COLOR);
+}
+
+void C1P_DrawSlash(float cx, float cy, float h, int done)
+{
+    slash_quad(cx, cy, h + 2.0f, 2.6f, 40, 16, 0);
+    if (done) slash_quad(cx, cy, h, 1.4f, 120, 230, 90);
+    else      slash_quad(cx, cy, h, 1.4f, 255, 150, 20);
+}
+
 void C1P_DrawGlyph(float x0, float y0, float x1, float y1, int texid, const fvec *uv, int r, int g, int b)
 {
     c1_dvert_t v[6];

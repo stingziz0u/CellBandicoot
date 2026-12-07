@@ -237,6 +237,41 @@ int C1_FontGlyph(void *font_p, int c, texinfo *info, int *width) {
   info->tpage = font->tpage;
   return 1;
 }
+/* its height (in the same units as the width), after C1_FontGlyph */
+int C1_FontGlyphHeight(void *font_p, int c) {
+  gool_font *font = (gool_font*)font_p;
+  if (!font || c < 0x20 || c >= 0x20 + 63 || c - 0x20 >= ((uint8_t*)font)[2]) { return 0; }
+  return font->glyphs[c - 0x20].height;
+}
+/* the HUD counters' font (the digits of the wumpas' and lives' counters):
+   from one of their digit objects (DispC, subtype 10), shown or not, as
+   GoolTextObjectTransform finds it; 0 when there is none (c1_qol.c's box
+   counter in the game's digits) */
+void *C1_HudDigitsFont(void) {
+  int i;
+  for (i=0;i<GOOL_OBJECT_COUNT;i++) {
+    gool_object *o = &objects[i];
+    gool_header *h;
+    gool_text *t;
+    gool_font *font;
+    uint8_t *anims;
+    uint32_t off;
+    texinfo ti;
+    int w;
+    if (o->parent == (gool_object*)&free_objects || !o->global || !o->anim_seq) { continue; }
+    h = (gool_header*)o->global->items[0];
+    if (h->type != 4 || o->subtype != 10) { continue; }
+    if (((gool_anim*)o->anim_seq)->type != GOOL_ANIM_TYPE_TEXT) { continue; }
+    GoolSwapAnim(o->anim_seq);
+    t = (gool_text*)o->anim_seq;
+    anims = o->global->items[5];
+    off = o->invincibility_state >> 8;
+    font = (gool_font*)&anims[(off ? off : t->glyphs_offset)*4];
+    GoolSwapFont(font);
+    if (C1_FontGlyph(font, '0', &ti, &w) && C1_FontGlyph(font, '9', &ti, &w)) { return font; }
+  }
+  return 0;
+}
 #endif
 
 //----- (8001AAD8) --------------------------------------------------------
@@ -1450,6 +1485,12 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
         && (obj->subtype == 0 || obj->subtype == 1 || obj->subtype == 10)
         && abs(obj->trans.x) >= (96 << 8))
         dx = obj->trans.x > 0 ? C1_HUD_WIDE_DX : -C1_HUD_WIDE_DX;
+      /* the rest of the HUD waiting past the 4:3's sides (the bonus
+         tokens' row, 300 pixels to the right until the token taken reaches
+         the middle): past the 16:9's too, out of sight as on the PSX (patch
+         49's report: two Tawnas, one at the right) */
+      else if (c1_hud_wide && header && header->type == 4 && abs(obj->trans.x) > (256 << 8))
+        dx = obj->trans.x > 0 ? C1_HUD_WIDE_DX : -C1_HUD_WIDE_DX;
       obj->trans.x += dx;
       C1P_KeepBegin();
       GoolObjectTransform(obj);
@@ -1464,10 +1505,26 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
          wumpas' (left) 200 pixels from the middle, the lives' 130 */
       extern int c1_hud_wide;
       int dx = 0;
-      if (c1_hud_wide && obj->trans.x && header && header->type == 3) {
+      /* where it flies (the GOOL keeps it in misc_c: x, y, its scale
+         there): a counter at the side (the wumpas' 200 pixels left, the
+         lives' 130 right), or the middle (a bonus token: no shift) */
+      int tgt = header && header->type == 3 && obj->misc_c.y > 0 && obj->misc_c.y < (120 << 8)
+             && abs(obj->misc_c.x) < (256 << 8);
+      if (c1_hud_wide && obj->trans.x && header && header->type == 3
+       && (!tgt || abs(obj->misc_c.x) >= (96 << 8))) {
         int64_t T = obj->trans.x < 0 ? (200 << 8) : (130 << 8), a = obj->trans.x < 0 ? -(int64_t)obj->trans.x : obj->trans.x;
         dx = (int)((int64_t)C1_HUD_WIDE_DX * (a < T ? a : T) / T);
         if (obj->trans.x < 0) dx = -dx;
+      }
+      /* one flying for over 3 seconds (it never takes 1) is stuck short of
+         it: put there, its script ends the flight (counts it) */
+      if (tgt && frames_elapsed - obj->state_stamp > 90
+       && (obj->trans.x != obj->misc_c.x || obj->trans.y != obj->misc_c.y)) {
+#ifdef C1_HOSTTEST
+        printf("STUCKFIX f %u sub %d st %d from %d %d to %d %d\n", frames_elapsed, (int)obj->subtype, (int)obj->state,
+               obj->trans.x, obj->trans.y, obj->misc_c.x, obj->misc_c.y);
+#endif
+        obj->trans.x = obj->misc_c.x; obj->trans.y = obj->misc_c.y;
       }
       obj->trans.x += dx;
       if (c1_ot_zoom != 1.0f) {
@@ -1624,6 +1681,9 @@ void GoolObjectTransform(gool_object *obj) {
 #else
     tpag = anim->s.tpage;
     prims_tail = GLGetPrimsTail();
+#ifdef C1_HOSTTEST
+    void *c1_sp_before = *prims_tail;
+#endif
     SwTransformSprite(
       ot,
       info2,
@@ -1633,6 +1693,23 @@ void GoolObjectTransform(gool_object *obj) {
       prims_tail,
       (rect28*)uv_map,
       &params);
+#ifdef C1_HOSTTEST
+    if (getenv("SPRDBG") && obj->global) {
+      extern char *NSEIDToString(eid_t);
+      gool_header *gh = (gool_header*)obj->global->items[0];
+      if (gh->type == atoi(getenv("SPRDBG"))) {
+        poly4i *p = (poly4i*)c1_sp_before;
+        if (*prims_tail == c1_sp_before) { printf("SP f %u sub %d st %d no prim (culled)\n", frames_elapsed, (int)obj->subtype, (int)obj->state); }
+        else {
+        extern int C1_TexOpaque(texinfo*, int*); texinfo ti; int tot, op;
+        ti.colinfo = info2->colinfo; ti.rgninfo = info2->rgninfo; ti.tpage = tpag;
+        op = C1_TexOpaque(&ti, &tot);
+        printf("SP opaque %d of %d cm %d st %d\n", op, tot, (int)ti.color_mode, (int)ti.semi_trans);
+        printf("SP f %u sub %d st %d sb %x 2d %d tpag %s rgn %x col %x size %d shrink %d v %d %d %d / %d %d %d tex %d fl %x c %08x uv %.3f %.3f\n", frames_elapsed, (int)obj->subtype, (int)obj->state, (unsigned)status_b, flag ? 1 : 0, NSEIDToString(tpag),
+          (unsigned)*(uint32_t*)&info2->rgninfo, (unsigned)*(uint32_t*)&info2->colinfo, 200 << shrink, shrink, p->verts[0].x, p->verts[0].y, p->verts[0].z, p->verts[3].x, p->verts[3].y, p->verts[3].z, p->texid, p->flags, *(uint32_t*)&p->colors[0], p->uvs[0].x, p->uvs[0].y); }
+      }
+    }
+#endif
 #endif
     break;
   case GOOL_ANIM_TYPE_FONT:
@@ -3440,6 +3517,9 @@ void GoolOpTransformVectors(gool_object *obj, uint32_t instruction) {
     ortho = &obj->vectors_v[ortho_idx];
     GoolProject(persp, ortho); /* transform persp to ortho */
     inout = (vec*)ptr;
+#ifdef C1_HOSTTEST
+    if (getenv("PROJDBG")) printf("PJ f %u obj %p sub %d in %d %d %d out %d %d %d io %d %d %d\n", frames_elapsed, (void*)obj, (int)obj->subtype, persp->x, persp->y, persp->z, ortho->x, ortho->y, ortho->z, inout ? inout->x : 0, inout ? inout->y : 0, inout ? inout->z : 0);
+#endif
     if (inout->x && (z=(ortho->z>>8))) {
       inout->x = (inout->x * 280) / z;
       inout->y = (inout->y * 280) / z;
@@ -4102,6 +4182,21 @@ int GoolProject(vec *in, vec *out) {
   offs.x=0;offs.y=0;
   SwRotTransPers(&v_in, &r_out, &mn_trans.t, &ms_cam_rot, &offs, screen_proj);
   sz2 = r_out.z;
+  /* CellBandicoot: as the GTE's RTPS, the screen position saturated to
+     -1024..1023 and the depth to 0..65535; at depth 0 or behind the camera
+     the division overflows: the side the point is on, at the limit. The
+     unbounded one sent a wumpa taken near the camera from thousands of
+     pixels away to its counter, with almost no vertical speed: it reached
+     the counter's x and stayed in the middle of the screen (lid 0e) */
+  if (sz2 <= 0) {
+    int32_t vx = sz2 < 0 ? -r_out.x : r_out.x, vy = sz2 < 0 ? -r_out.y : r_out.y;
+    r_out.x = vx > 0 ? 0x3FF : vx < 0 ? -0x400 : 0;
+    r_out.y = vy > 0 ? 0x3FF : vy < 0 ? -0x400 : 0;
+    sz2 = 0;
+  }
+  if (r_out.x < -0x400) { r_out.x = -0x400; } else if (r_out.x > 0x3FF) { r_out.x = 0x3FF; }
+  if (r_out.y < -0x400) { r_out.y = -0x400; } else if (r_out.y > 0x3FF) { r_out.y = 0x3FF; }
+  if (sz2 > 0xFFFF) { sz2 = 0xFFFF; }
 #endif
   out->x = (r_out.x) << 8;
   out->y = -(r_out.y) << 8;

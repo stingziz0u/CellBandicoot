@@ -84,14 +84,20 @@ The decompilation has no memory card, so CellBandicoot has its own saves:
     the gem is lost), an It's About Time style ring around
     Crash's shadow, better buffer jump, better coyote time (the original
     already allows some of each, not always), a box counter (top middle,
-    after a box breaks and with the HUD button);
+    after a box breaks and with the HUD button: broken / total, in the
+    game's own counter digits);
   - Save game (in a level or on the map): the progress into a slot.
 
 Crash's shadow falls on boxes and platforms too (before patch 41 it fell
 through them to the ground below), and on enemies and boxes it is drawn over
 their top (patch 45), as is the QoL ring.
 
-At 16:9 the wumpa and lives counters sit at the screen's sides. The 16:9 /
+Frames are shown at the screen's retrace only (no tearing; a frame that
+misses one waits for the next).
+
+At 16:9 the wumpa and lives counters sit at the screen's sides; the rest of
+the HUD that waits past the 4:3 view's sides (the bonus tokens' row) stays
+out of sight. The 16:9 /
 60 fps fill draws the world past the 4:3 view's sides; with `logs.txt`,
 inside the 4:3 view it draws only the polygons in the game's lists of the
 camera's nearby path points (4 each way: what the 60 fps camera and the
