@@ -798,8 +798,14 @@ void SwDeferFlush(void);          /* soft.c */
 int c1_trace_on;
 void C1_TraceRec(int tag, int a, int b, int c) { C1_TraceWrite(0, tag, a, b, c, (unsigned)frame); }
 
+#ifdef C1_HOSTTEST
+int c1_host_upd;                   /* soft.c's POLYLOG: the frame drawn */
+#endif
 void GLUpdate(void)
 {
+#ifdef C1_HOSTTEST
+    c1_host_upd++;
+#endif
     char line[160];
     int np = 0, no = 0, i, lid, step;
     uint32_t hp = 0, ho = 2166136261u;

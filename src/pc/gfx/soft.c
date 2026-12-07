@@ -1214,6 +1214,17 @@ int c1_fill_front = 1;               /* walls in front of Crash left out (Select
 static int32_t fill_crash_z;         /* Crash's depth this frame (0: none) */
 extern int C1_CrashTrans(vec *out);  /* c1_glue.c: the player's position, 0 when none */
 /* a vertex in the camera's space, in 64 bits (as SwRotTrans, unclamped) */
+/* patch 59 (the "tearing" at the 16:9 sides of the side-on levels, patch
+   58's video): the fill's polygons facing away were told by the cross
+   product of their corners in whole screen pixels; small ones (a tree's
+   bark at the sides, a few pixels) turned back and forth frame by frame
+   with the rounding, and dropped: holes coming and going, the sky through
+   them (hosttest POLYLOG: every hole at the sides of lid 05, and most
+   inside). Within the rounding's reach (a pixel along each edge) the
+   facing is the view space's own, exact (SwViewVert). */
+static inline int32_t C1_BackTol(int32_t ax, int32_t ay, int32_t bx, int32_t by) {
+  return abs(ax) + abs(ay) + abs(bx) + abs(by) + 1;
+}
 static void SwViewVert(vec *u, vec *t, mat16 *m, double out[3]) {
   int r;
   for (r=0;r<3;r++)
@@ -1273,6 +1284,10 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
 
   world = &params->worlds[world_idx];
   verts = world->vertices;
+#ifdef C1_HOSTTEST
+  { static int pl = -1; if (pl < 0) pl = getenv("POLYLOG") != 0;
+    if (pl) { extern int c1_host_upd; printf("PE %d %x %d %d\n", c1_host_upd, (unsigned)(uintptr_t)verts, poly_idx, extra); } }
+#endif
   texinfos = world->texinfos;
   tpags = world->header->tpags;
   poly = &world->polygons[poly_idx];
@@ -1344,12 +1359,15 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
        world, drawn among the list's by depth (FillMap), are the backs and
        insides of its walls and leaves: big wrong polygons in front of the
        camera, dark leaves */
+    int64_t cr = 0, tol = 0;
     if (!special) {
-      int64_t cr = (int64_t)(r_verts[1].x-r_verts[0].x)*(r_verts[2].y-r_verts[0].y)
-                 - (int64_t)(r_verts[1].y-r_verts[0].y)*(r_verts[2].x-r_verts[0].x);
-      if (cr <= 0) { c1_diag.drop_back++; return 0; }
+      cr = (int64_t)(r_verts[1].x-r_verts[0].x)*(r_verts[2].y-r_verts[0].y)
+         - (int64_t)(r_verts[1].y-r_verts[0].y)*(r_verts[2].x-r_verts[0].x);
+      tol = C1_BackTol(r_verts[1].x-r_verts[0].x, r_verts[1].y-r_verts[0].y,
+                       r_verts[2].x-r_verts[0].x, r_verts[2].y-r_verts[0].y);
+      if (cr < -tol) { c1_diag.drop_back++; return 0; }
     }
-    else {
+    if (special || cr <= tol) {   /* off the screen, or within the rounding's reach */
       /* a corner off the screen or behind the camera: the facing in the
          view's space (the screen's cross product is this determinant over
          the three depths, all positive when on the screen) */
@@ -1467,6 +1485,10 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
   }
 #ifdef C1_HOSTTEST
   if (c1_fillprims_n < 65536) { c1_fillprims[c1_fillprims_n++] = (char*)prim + (extra ? 1 : 0); }
+  { static int pl = -1; if (pl < 0) pl = getenv("POLYLOG") != 0;
+    if (pl) { extern uint32_t frames_elapsed; extern int c1_host_upd;
+      printf("PY %d %x %d %d %d %d %d\n", c1_host_upd, (unsigned)(uintptr_t)world->vertices, poly_idx, extra != 0,
+        wv ? wv[poly->a_idx].sx : 0, wv ? wv[poly->b_idx].sx : 0, wv ? wv[poly->c_idx].sx : 0); } }
 #endif
   if (extra) {
     int zz = (r_verts[0].z + r_verts[1].z + r_verts[2].z) / 3;
@@ -1808,6 +1830,12 @@ static void SwTransformAndShadeWorlds(
 /* 1: SwWorldPoly would drop it as a fill polygon (off the view, inside the
    4:3, a vertex the PSX culls): a few bit operations, not the whole
    SwWorldPoly (most of the fill's polygons are dropped) */
+#ifdef C1_HOSTTEST
+static int fd_why;                   /* POLYLOG: why FillDrops dropped it */
+#define FD_WHY(n) (fd_why = (n))
+#else
+#define FD_WHY(n) ((void)0)
+#endif
 static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx, int relax, int inok) {
   wgeo_polygon *poly;
   int a, b, c, hard;
@@ -1822,15 +1850,18 @@ static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx, 
                || ((c & C1V_BAD) && !(c & (C1V_WIDE|C1V_BEHIND)))
                || (a & b & c & C1V_BEHIND)
              : ((a|b|c) & C1V_BAD) != 0;
-  if (hard) { c1_diag.drop_cull++; return 1; }
-  if ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|(c1_fill_inband || c1_fill_noband || inok ? 0 : C1V_OC_IN))) { c1_diag.drop_view++; return 1; }
+  if (hard) { c1_diag.drop_cull++; FD_WHY(1 | ((a|b|c) << 8)); return 1; }
+  if ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|(c1_fill_inband || c1_fill_noband || inok ? 0 : C1V_OC_IN))) { c1_diag.drop_view++; FD_WHY(2 | ((a&b&c) << 8)); return 1; }
   /* facing away, all three corners on the screen: SwWorldPoly's own test
      on the same screen positions, before it decodes and shades the
      polygon (patch 44's logs: a thousand backs a frame went that far) */
   if (!((a|b|c) & C1V_BAD)) {
     const c1_wv_t *v0 = &wv[poly->a_idx], *v1 = &wv[poly->b_idx], *v2 = &wv[poly->c_idx];
     int32_t cr = (int32_t)(v1->sx-v0->sx)*(v2->sy-v0->sy) - (int32_t)(v1->sy-v0->sy)*(v2->sx-v0->sx);
-    if (cr <= 0) { c1_diag.drop_back++; return 1; }
+    /* patch 59: only the clearly facing away; a near edge-on one (the
+       screen's whole pixels can turn its winding) goes to SwWorldPoly's
+       exact test (C1_BACK_TOL) */
+    if (cr < -C1_BackTol(v1->sx-v0->sx, v1->sy-v0->sy, v2->sx-v0->sx, v2->sy-v0->sy)) { c1_diag.drop_back++; FD_WHY(3); return 1; }
   }
   return 0;
 }
@@ -1983,7 +2014,13 @@ static void SwFillWorlds(
       FillPrefetch(&params->worlds[world_idx], wv_zone[world_idx], poly_idx, n);
       if (fill_mark[world_idx][poly_idx] == fill_gen) { continue; }
       inok = mg_in && mg_mark[world_idx][poly_idx] == mg_gen;
-      if (FillDrops(&params->worlds[world_idx], wv_zone[world_idx], poly_idx, gm >= 0 && c1_relax_cull, inok)) { continue; }
+      if (FillDrops(&params->worlds[world_idx], wv_zone[world_idx], poly_idx, gm >= 0 && c1_relax_cull, inok)) {
+#ifdef C1_HOSTTEST
+        { static int pl = -1; if (pl < 0) pl = getenv("POLYLOG") != 0;
+          if (pl) { extern int c1_host_upd; printf("PD %d %x %d %x\n", c1_host_upd, (unsigned)(uintptr_t)params->worlds[world_idx].vertices, poly_idx, fd_why); } }
+#endif
+        continue;
+      }
       fill_inok = inok;
       drawn += SwWorldPoly(params, world_idx, poly_idx, ot, far, anim_counter,
         prims_tail, pre_shader, post_shader, &min_z_idx, 1, slots, gm, wv_zone[world_idx]);
@@ -2005,7 +2042,13 @@ static void SwFillWorlds(
       fill_zmin = 0x7FFFFFFF; fill_zmax = -0x7FFFFFFF;
       for (poly_idx=0;poly_idx<n;poly_idx++) {
         FillPrefetch(nw, fill_nb[k].wv, poly_idx, n);
-        if (FillDrops(nw, fill_nb[k].wv, poly_idx, gm >= 0 && c1_relax_cull, 0)) { continue; }
+        if (FillDrops(nw, fill_nb[k].wv, poly_idx, gm >= 0 && c1_relax_cull, 0)) {
+#ifdef C1_HOSTTEST
+          { static int pl = -1; if (pl < 0) pl = getenv("POLYLOG") != 0;
+            if (pl) { extern int c1_host_upd; printf("PD %d %x %d %x\n", c1_host_upd, (unsigned)(uintptr_t)nw->vertices, poly_idx, fd_why); } }
+#endif
+          continue;
+        }
         drawn += SwWorldPoly(&fill_params, 0, poly_idx, ot, far, anim_counter,
           prims_tail, pre_shader, post_shader, &min_z_idx, org, slots, gm, fill_nb[k].wv);
         if (drawn >= FILL_MAX_DRAWN) { c1_diag.max_hit = 1; break; }
