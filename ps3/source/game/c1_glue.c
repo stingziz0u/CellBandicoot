@@ -1023,7 +1023,8 @@ void GLUpdate(void)
         ++frame;
         if (C1_FrameHook(frame, 0)) done = 1;
         /* the crash trace for the next frame: the title's level */
-        c1_trace_on = C1_LogOn() && ns.ldat && ns.ldat->lid == LID_TITLE;
+        { static int tf = -1; if (tf < 0) tf = C1_LogOn() && C1_FlagFile("trace.txt");   /* logs.txt and trace.txt */
+          c1_trace_on = tf && ns.ldat && ns.ldat->lid == LID_TITLE; }
         C1_TraceRt(c1_trace_on, (unsigned)frame);
         return;
     }

@@ -494,13 +494,38 @@ static unsigned s_prev;           /* buttons last frame */
 static int s_quit;
 
 /* one frame of a modal menu: pad edges (and the console's housekeeping) */
+/* patch 57: a direction held repeats (after 300 ms, every 80 ms), as the
+   XMB's lists; the menus' frames timed for the log (logs.txt) */
+static unsigned long long s_rep_t0, s_mf_t, s_mf_sum, s_mf_max;
+static unsigned s_mf_n;
+
+static void menu_timing_log(const char *what)
+{
+    if (s_mf_n) C1_Log("[menu] %s: %u frames, %.1f ms a frame (slowest %.1f)", what, s_mf_n,
+                       (double)s_mf_sum / s_mf_n / 1000.0, (double)s_mf_max / 1000.0);
+    s_mf_n = 0; s_mf_sum = s_mf_max = 0; s_mf_t = 0;
+}
+
 static unsigned menu_frame(void)
 {
-    unsigned b, edge;
+    unsigned b, edge, dirs;
+    unsigned long long now;
 
     if (C1_FrameHook(0, 0)) s_quit = 1;
+    now = C1_TimeUs();
+    if (s_mf_t) {
+        unsigned long long d = now - s_mf_t;
+        s_mf_n++; s_mf_sum += d; if (d > s_mf_max) s_mf_max = d;
+    }
+    s_mf_t = now;
     b = C1_PadRead();
     edge = b & ~s_prev;
+    dirs = b & (B_UP | B_DOWN | B_LEFT | B_RIGHT);
+    if (edge & dirs) s_rep_t0 = now + 300000;          /* the first repeat */
+    else if (dirs && dirs == (s_prev & dirs) && now >= s_rep_t0) {
+        edge |= dirs;
+        s_rep_t0 = now + 80000;
+    }
     s_prev = b;
     return edge;
 }
@@ -911,12 +936,14 @@ int C1_TitleRequest(int req, int cur)
 
 static void modal_begin(void)
 {
+    s_mf_t = 0; s_mf_n = 0; s_mf_sum = s_mf_max = 0;
     s_prev = C1_PadRead();          /* the button that opened it is not a press */
     s_quit = 0;
 }
 
 static void modal_end(void)
 {
+    menu_timing_log("closed");
     C1P_DrawFrozen();               /* the frame GLUpdate goes on to show */
     C1P_DrawRect(0, 0, 512, 12, 0, 0, 0);
     C1P_DrawRect(0, 228, 512, 12, 0, 0, 0);

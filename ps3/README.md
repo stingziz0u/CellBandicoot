@@ -115,8 +115,8 @@ RSX before the next, **Select+Triangle** the fill, **Select+R2** its depth
 test, **Select+L3** the SPUs, **Select+R3** the render thread, **L3** the
 renderer (GPU / PSX).
 
-With `logs.txt`, on the title's level (the title screens, the main menu,
-the island map) each step of the frame goes to `USRDIR/cellbandicoot_trace0.txt`
+With `logs.txt` and `trace.txt`, on the title's level (the title screens,
+the main menu, the island map, the first frame of the level entered) each step of the frame goes to `USRDIR/cellbandicoot_trace0.txt`
 (the game's thread: the loop's steps, each object's update and drawing,
 the models' jobs, the pages opened) and `cellbandicoot_trace1.txt` (the
 render thread's commands and the list it draws): 64-byte lines in a ring of
@@ -141,6 +141,9 @@ held over a box: where his shadow falls) or `HUDBREAK`/`HUDDBG` (boxes
 opened, the HUD's objects). `WIDE=1 GPU=1 FPS60=1 FILLDIAG=1` prints the
 16:9 fill's counts each frame; `RESOLVEALL=1` (with `QOLTEST=1`) puts the
 whole level in memory, `NOWORLDOUT=1` turns off the fill's whole-world cut.
+`PLAYERHIGH=<bytes>` allocates the player after the objects' pool, as the
+console did entering a level from the map (patch 56's trace; with the PPU
+build the in-between frames wrote outside their array before patch 57).
 `POSLOG=1` prints every object's position each 30 Hz frame (the 30/60 fps
 scan: the same object's way per frame at 30 and at 60; `NO30=1` turns off
 gool.c's list of objects run at 30 Hz).

@@ -275,8 +275,18 @@ int GoolInitAllocTable() {
   int i; // $a0 MAPDST
 
   crash   = 0;
+#ifdef C1_HOSTTEST
+  if (getenv("PLAYERHIGH")) {   /* the console's order (patch 56's trace): the player past the objects */
+    objects = (gool_object*)malloc(sizeof(gool_object)*GOOL_OBJECT_COUNT);
+    { static char *pad; if (!pad) pad = malloc(atoi(getenv("PLAYERHIGH"))); }
+    player  = (gool_object*)malloc(sizeof(gool_object)+0x100);
+  } else {
+#endif
   player  = (gool_object*)malloc(sizeof(gool_object)+0x100);
   objects = (gool_object*)malloc(sizeof(gool_object)*GOOL_OBJECT_COUNT);
+#ifdef C1_HOSTTEST
+  }
+#endif
   if (!objects || !player) { return ERROR_MALLOC_FAILED; }
   cur_obj = 0;
   frames_elapsed = 0;
@@ -1298,11 +1308,24 @@ int c1_interp_mode = 2;               /* patch 54: 2 (patch 53's test: the doors
 #ifdef C1_HOSTTEST
 static int c1_interp_env = (0);
 #endif
-static struct { const void *en; int16_t prev, cur; ticks_t stamp; } c1_iv[GOOL_OBJECT_COUNT];
+/* patch 57 (patch 54/55/56 back to the XMB entering a level from the map,
+   patch 56's trace): an object's slot in the arrays below, by its place in
+   the pool; the player (Crash in the levels) is apart (malloc'd before the
+   pool, again for each level): the last slot. (obj - objects) for the
+   player is no index: past the pool it gave a negative number on the
+   console (the pool and the player 842 KB apart), and c1_iv[that] was
+   written miles before the array. */
+#define C1_SLOTS (GOOL_OBJECT_COUNT + 1)
+static int C1_ObjSlot(gool_object *obj) {
+  if (obj >= objects && obj < objects + GOOL_OBJECT_COUNT) { return (int)(obj - objects); }
+  if (obj && obj == player) { return GOOL_OBJECT_COUNT; }
+  return -1;
+}
+static struct { const void *en; int16_t prev, cur; ticks_t stamp; } c1_iv[C1_SLOTS];
 static int C1_InterpShown(gool_object *obj, entry *vtx, int *frame_idx) {
-  int i = (int)(obj - objects), idx = *frame_idx;
+  int i = C1_ObjSlot(obj), idx = *frame_idx;
   double t;
-  if (obj < objects || i >= GOOL_OBJECT_COUNT) { hq.interp = 0; return -1; }
+  if (i < 0) { hq.interp = 0; return -1; }
 #ifdef C1_HOSTTEST
   if (getenv("INTERPDBG") && obj->global && ((gool_header*)obj->global->items[0])->type == atoi(getenv("INTERPDBG")))
     printf("IV f %u obj %d idx %d prev %d cur %d dt %.2f\n", frames_elapsed, i, idx, c1_iv[i].prev, c1_iv[i].cur, (double)(context.draw_stamp - c1_iv[i].stamp) / 34.0);
@@ -1409,17 +1432,17 @@ static int C1_Run30(gool_object *obj) {
 }
 /* where they were drawn between their updates: half the last update's
    step further (the step under 8 units: a jump is not followed) */
-static struct { vec prev, cur; uint32_t f; } c1_tv[GOOL_OBJECT_COUNT];
+static struct { vec prev, cur; uint32_t f; } c1_tv[C1_SLOTS];
 static void C1_Note30(gool_object *obj) {
-  int i = (int)(obj - objects);
-  if (obj < objects || i >= GOOL_OBJECT_COUNT) { return; }
+  int i = C1_ObjSlot(obj);
+  if (i < 0) { return; }
   c1_tv[i].prev = c1_tv[i].f + 1 == frames_elapsed ? c1_tv[i].cur : obj->trans;
   c1_tv[i].cur = obj->trans; c1_tv[i].f = frames_elapsed;
 }
 static vec C1_Ahead30(gool_object *obj) {
   vec d = { 0, 0, 0 };
-  int i = (int)(obj - objects);
-  if (obj < objects || i >= GOOL_OBJECT_COUNT || IsOrigTick()) { return d; }
+  int i = C1_ObjSlot(obj);
+  if (i < 0 || IsOrigTick()) { return d; }
   if (c1_tv[i].f != frames_elapsed || !C1_Run30(obj)) { return d; }
   if (obj->trans.x != c1_tv[i].cur.x || obj->trans.y != c1_tv[i].cur.y || obj->trans.z != c1_tv[i].cur.z) { return d; }
   d.x = (c1_tv[i].cur.x - c1_tv[i].prev.x) / 2;
@@ -1466,7 +1489,7 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
   hq.interp = 0;
 #endif
   if (obj->handle.subtype != 3) { return SUCCESS; }
-  C1TR('U', obj - objects, obj->global ? ((gool_header*)obj->global->items[0])->type : -1, (obj->subtype << 16) | (obj->state & 0xFFFF));
+  C1TR('U', C1_ObjSlot(obj), obj->global ? ((gool_header*)obj->global->items[0])->type : -1, (obj->subtype << 16) | (obj->state & 0xFFFF));
   if (obj == crash)
     PadUpdate();
   cur_obj = obj;
@@ -1617,7 +1640,7 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
   if (display) {
 #ifdef CFLAGS_EXTENSIONS
     extern gool_object *hover_obj;
-    C1TR('D', obj - objects, obj->anim_seq ? ((gool_anim*)obj->anim_seq)->type : -1, obj->anim_frame >> 8);
+    C1TR('D', C1_ObjSlot(obj), obj->anim_seq ? ((gool_anim*)obj->anim_seq)->type : -1, obj->anim_frame >> 8);
     ahead = C1_Ahead30(obj);
     obj->trans.x += ahead.x; obj->trans.y += ahead.y; obj->trans.z += ahead.z;
     if (obj == hover_obj) GoolObjectHighlight(obj);
@@ -1703,7 +1726,7 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
     GoolObjectTransform(obj);
 #ifdef CFLAGS_EXTENSIONS
     obj->trans.x -= ahead.x; obj->trans.y -= ahead.y; obj->trans.z -= ahead.z;
-    C1TR('E', obj - objects, 0, 0);
+    C1TR('E', C1_ObjSlot(obj), 0, 0);
 #endif
   }
   cur_obj = 0;
