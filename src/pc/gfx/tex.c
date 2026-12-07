@@ -84,7 +84,7 @@ extern page_struct texture_pages[16];
    were a large part of the world's polygons. An answer stands while its
    page is in the same slot and the slot's table has not been cleared
    (tex_memo_gen, TexturesUpdate/TexturesInit). */
-#define TEX_MEMO 256
+#define TEX_MEMO 4096
 static struct { uint32_t k[3]; int idx; eid_t eid; uint32_t gen; int texid; fvec uvs[4]; } tex_memo[TEX_MEMO];
 static uint32_t tex_memo_gen = 1;
 #endif

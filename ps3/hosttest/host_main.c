@@ -122,6 +122,7 @@ void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
 { (void)v; (void)n; (void)tex; (void)blend; (void)shade; }
 void PS3_Rsx_Depth(int m) { (void)m; }
 void PS3_Rsx_FillBand(float z, int m) { (void)z; (void)m; }
+void PS3_Video_RequestShot(const char *path) { (void)path; }
 void PS3_Rsx_Image(int w, int h, const uint32_t *pix, int x, int y)
 { (void)w; (void)h; (void)pix; (void)x; (void)y; }
 

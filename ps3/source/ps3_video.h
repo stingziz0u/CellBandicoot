@@ -30,6 +30,7 @@ void PS3_Video_HostArea(void **base, u32 *size);   /* main memory the RSX reads 
  * elegir el segmento del ring de vertices que ya no esta en vuelo. */
 int  PS3_Video_FrameIndex(void);
 void PS3_Video_Capture565(unsigned short *dst);   /* 320x240, filas de 512 */
+void PS3_Video_RequestShot(const char *path);     /* the next frame shown, a BMP (Select+R1, logs.txt) */
 
 /* Pantalla de texto por CPU (antes de que arranque el motor): titulo,
  * lineas y, si percent >= 0, una barra de progreso. Hace el flip. */

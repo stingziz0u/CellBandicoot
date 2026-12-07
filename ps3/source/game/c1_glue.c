@@ -473,8 +473,12 @@ static void FrameRate(void)
         /* the island map (the title's level, title_state 15): the fill too,
            not the narrowing (patch 30 left it out with the title's logo) */
         int map = ns.ldat && ns.ldat->lid == LID_TITLE && title_state == 15;
+#ifdef C1_HOSTTEST
+        float z = wide && lvl ? 1.0f + (float)(s_play ? C1_MenuWideFov() : (getenv("WIDEFOV") ? atoi(getenv("WIDEFOV")) : 0)) / 30.0f : 1.0f;
+#else
         float z = wide && lvl ? 1.0f + (float)(s_play ? C1_MenuWideFov() : 0) / 30.0f : 1.0f;
-        { extern int c1_hud_wide; c1_hud_wide = wide; }   /* gool.c: the counters at the 16:9 sides */
+#endif
+        { extern int c1_hud_wide; c1_hud_wide = wide && lvl; }   /* gool.c: the counters at the 16:9 sides */
         c1_ot_zoom = z;
         /* the fill only in a level's play (the title, the map, the level's
            end are not: the title's logo was drawn twice) */
@@ -618,6 +622,30 @@ static void DiagFrame(void)
                    a, b, w->depth >= 2 ? "neighbours' neighbour" : "neighbour",
                    (int)w->tx, (int)w->ty, (int)w->tz, w->polys, w->drawn, w->nears, w->zmin, w->zmax);
         }
+        /* the 2D objects and the HUD's shown now (a pickup stuck on the
+           screen: which one, where), and the picture itself */
+        {
+            extern gool_object *objects; extern gool_handle free_objects;
+            extern const char *C1_UsrDir(void);
+            extern void PS3_Video_RequestShot(const char *path);
+            static int shot = 0;
+            char path[300];
+            for (i = 0; i < 96; i++) {
+                gool_object *o = &objects[i];
+                gool_header *gh;
+                if (o->parent == (gool_object *)&free_objects || !o->global) continue;
+                gh = (gool_header *)o->global->items[0];
+                if (!(o->status_b & GOOL_FLAG_2D) && gh->category != 0x200) continue;
+                if (o->status_b & GOOL_FLAG_INVISIBLE) continue;
+                C1_Log("[dump] 2D object %d: type %d subtype %d category %x state %d, at %d %d %d (pixels %d %d), status %x %x %x, parent %d",
+                       i, (int)gh->type, (int)o->subtype, (unsigned)gh->category, (int)o->state,
+                       (int)o->trans.x, (int)o->trans.y, (int)o->trans.z, (int)(o->trans.x >> 8), (int)(o->trans.y >> 8),
+                       (unsigned)o->status_a, (unsigned)o->status_b, (unsigned)o->status_c,
+                       o->parent && o->parent >= objects && o->parent < objects + 96 ? (int)(o->parent - objects) : -1);
+            }
+            snprintf(path, sizeof(path), "%s/shot_%03d.bmp", C1_UsrDir(), shot++);
+            PS3_Video_RequestShot(path);
+        }
     }
     if (c1_diag_view) {                              /* on the screen */
         eid_name(d->zone, zn, sizeof(zn));
@@ -729,6 +757,9 @@ static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsig
                PS3_Spu_Enabled() ? "on" : "off",
                (double)s_perf.wj_spu / n, (double)s_perf.wj_ppu / n, (double)s_perf.oj_spu / n, (double)s_perf.oj_ppu / n,
                s_perf.sum.ww * k, s_perf.max.ww / 1000.0, s_perf.sum.ow * k, s_perf.max.ow / 1000.0, s_perf.slow);
+        { extern unsigned c1_rt_draws[2], c1_rt_verts[2];
+          C1_Log("[perf] the last frame drawn: %u draws (%u vertices) for the list and the HUD, %u draws (%u vertices) for the 16:9 fill",
+                 c1_rt_draws[0], c1_rt_verts[0], c1_rt_draws[1], c1_rt_verts[1]); }
         if (s_stalls) C1_Log("[perf] %d stalls (> 4 frames): the game's clock held", s_stalls);
         s_stalls = 0;
         memset(&s_perf, 0, sizeof(s_perf));

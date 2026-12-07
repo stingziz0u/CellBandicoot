@@ -54,6 +54,10 @@ Both need `logs.txt` in `USRDIR` too (the files can be empty).
   (`USRDIR/testlevels_state.txt`). After the last one the game goes back to
   the XMB. Remove `testlevels.txt` to play normally.
 
+With `logs.txt`, **Select+R1** writes the frame's details to the log (the
+16:9 fill's counts, the 2D and HUD objects on screen) and the picture as
+`USRDIR/shot_NNN.bmp` (1280x720).
+
 ## Saves and Options
 
 The decompilation has no memory card, so CellBandicoot has its own saves:

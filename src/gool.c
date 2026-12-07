@@ -1409,6 +1409,7 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
     return SUCCESS; /* ...and don't render or display the object */
   }
   category = 0; /* CellBandicoot: read below (the HUD) */
+  header = 0;
   if (((status_b & GOOL_FLAG_FORCE_UPDATE) ||
       (obj->state_flags & GOOL_FLAG_MENUTEXT_STATE))
        && (cur_display_flags & GOOL_FLAG_FORCE_DISP_MENUS))
@@ -1457,10 +1458,25 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
     }
     /* a pickup flying to the HUD (2D, another category): from the narrowed
        view to the HUD's (c1_play.c) */
-    else if ((obj->status_b & GOOL_FLAG_2D) && c1_ot_zoom != 1.0f) {
-      C1P_KeepBeginZ(C1P_FlyZoom(obj));
-      GoolObjectTransform(obj);
-      C1P_KeepEnd();
+    else if (obj->status_b & GOOL_FLAG_2D) {
+      /* a pickup flying to the HUD (2D): at 16:9 it goes as far out as
+         the counter it flies to (above), more the nearer it gets: the
+         wumpas' (left) 200 pixels from the middle, the lives' 130 */
+      extern int c1_hud_wide;
+      int dx = 0;
+      if (c1_hud_wide && obj->trans.x && header && header->type == 3) {
+        int64_t T = obj->trans.x < 0 ? (200 << 8) : (130 << 8), a = obj->trans.x < 0 ? -(int64_t)obj->trans.x : obj->trans.x;
+        dx = (int)((int64_t)C1_HUD_WIDE_DX * (a < T ? a : T) / T);
+        if (obj->trans.x < 0) dx = -dx;
+      }
+      obj->trans.x += dx;
+      if (c1_ot_zoom != 1.0f) {
+        C1P_KeepBeginZ(C1P_FlyZoom(obj));
+        GoolObjectTransform(obj);
+        C1P_KeepEnd();
+      }
+      else GoolObjectTransform(obj);
+      obj->trans.x -= dx;
     }
     else
 #endif

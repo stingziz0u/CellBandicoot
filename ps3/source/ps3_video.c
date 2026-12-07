@@ -369,8 +369,57 @@ static void pace_flip(void)
     s_flip_target = target;
 }
 
+/* Select+R1 with logs.txt (c1_glue.c's [dump]): the frame as shown, a
+ * 24-bit BMP at the screen's size, written after this frame's drawing is
+ * finished (the render thread's own context). */
+static char s_shot_path[256];
+static volatile int s_shot_pending = 0;
+
+void PS3_Video_RequestShot(const char *path)
+{
+    if (s_shot_pending) return;
+    snprintf(s_shot_path, sizeof(s_shot_path), "%s", path);
+    __asm__ volatile ("sync" ::: "memory");
+    s_shot_pending = 1;
+}
+
+static void save_shot(int fb)
+{
+    static unsigned char row[1280 * 3 + 4];
+    unsigned char hdr[54];
+    u32 w = s_width, h = s_height, x, y, stride = (w * 3 + 3) & ~3u, size = 54 + stride * h;
+    const u32 *src = s_color_buffer[fb];
+    FILE *f;
+
+    if (!src || w > 1280) return;
+    f = fopen(s_shot_path, "wb");
+    if (!f) { ps3_logf("[dump] %s: not written", s_shot_path); return; }
+    memset(hdr, 0, sizeof(hdr));
+    hdr[0] = 'B'; hdr[1] = 'M';
+    hdr[2] = size; hdr[3] = size >> 8; hdr[4] = size >> 16; hdr[5] = size >> 24;
+    hdr[10] = 54; hdr[14] = 40;
+    hdr[18] = w; hdr[19] = w >> 8; hdr[22] = h; hdr[23] = h >> 8;
+    hdr[26] = 1; hdr[28] = 24;
+    fwrite(hdr, 1, 54, f);
+    memset(row, 0, sizeof(row));
+    for (y = 0; y < h; y++) {                       /* bottom-up */
+        const u32 *s = src + (h - 1 - y) * (s_pitch / 4);
+        for (x = 0; x < w; x++) {
+            u32 c = s[x];
+            row[x * 3 + 0] = (unsigned char)c;          /* B */
+            row[x * 3 + 1] = (unsigned char)(c >> 8);   /* G */
+            row[x * 3 + 2] = (unsigned char)(c >> 16);  /* R */
+        }
+        fwrite(row, 1, stride, f);
+    }
+    fclose(f);
+    ps3_logf("[dump] screenshot: %s (%ux%u)", s_shot_path, w, h);
+}
+
 void PS3_Video_EndFrame(void)
 {
+    int fb;
+
     if (!s_ready) return;
 
     pace_flip();
@@ -379,7 +428,13 @@ void PS3_Video_EndFrame(void)
     rsxFlushBuffer(s_ctx);
 
     s_flip_queued++;
+    fb = s_cur_fb;
     s_cur_fb = (s_cur_fb + 1) % RSX_FB_COUNT;
+    if (s_shot_pending) {
+        rsxFinish(s_ctx, 3);                 /* this frame drawn */
+        save_shot(fb);
+        s_shot_pending = 0;
+    }
 }
 
 /* Shows the last finished frame again. The XMB is drawn over the game at the

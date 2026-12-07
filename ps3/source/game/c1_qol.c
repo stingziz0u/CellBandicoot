@@ -259,6 +259,30 @@ static void qol_test_frame(void)
             }
         }
     }
+    /* FRUITTP=f: from frame f, every 50 frames Crash put on a wumpa (type 3)
+       not taken yet, the one farthest from the middle of the screen
+       (GoolProject): the 16:9 sides are past the PSX's screen */
+    if (getenv("FRUITTP") && crash && game_state == GAME_STATE_PLAYING
+        && frames_elapsed >= (uint32_t)atoi(getenv("FRUITTP")) && frames_elapsed % 50 == 0) {
+        extern gool_object *objects; extern gool_handle free_objects;
+        extern int GoolProject(vec*, vec*);
+        gool_object *best = 0; int bx = -1, i;
+        for (i = 0; i < 96; i++) {
+            gool_object *o = &objects[i]; gool_header *gh; vec s;
+            if (o->parent == (gool_object*)&free_objects || !o->global) continue;
+            gh = (gool_header*)o->global->items[0];
+            if (getenv("FRUITLIST")) printf("FL obj %d type %d sub %d cat %x status_b %x\n", i, (int)gh->type, (int)o->subtype, (unsigned)gh->category, (unsigned)o->status_b);
+            if ((int)gh->type != (getenv("FRUITTYPE") ? atoi(getenv("FRUITTYPE")) : 34) || (o->status_b & GOOL_FLAG_2D) || (o->status_b & GOOL_FLAG_INVISIBLE)) continue;
+            GoolProject(&o->trans, &s);
+            if (s.z <= 0) continue;
+            if (abs(s.x >> 8) > bx && abs(s.x >> 8) < (getenv("FRUITMAX") ? atoi(getenv("FRUITMAX")) : 400)) { bx = abs(s.x >> 8); best = o; }
+        }
+        if (best) {
+            printf("FT f %u crash on wumpa obj %d sub %d, screen x %d\n", frames_elapsed, (int)(best - objects), (int)best->subtype, bx);
+            crash->trans = best->trans;
+            crash->velocity.x = crash->velocity.y = crash->velocity.z = 0;
+        }
+    }
     /* CRASHDBG=f: from frame f, Crash's position and speed each frame */
     if (getenv("CRASHDBG") && crash && frames_elapsed >= (uint32_t)atoi(getenv("CRASHDBG")))
         printf("CD f %u st %d trans %d %d %d vel %d %d %d status_a %x b %x c %x state %d zone %08x\n", frames_elapsed, game_state,

@@ -82,9 +82,13 @@ static int s_rec_xf_n = 0;
  * the next primitive's, and whether its vertices carry their depth */
 static int s_dmode = -1, s_dmode_next = -1, s_dz = 0, s_dfill = 0;
 
+unsigned c1_rt_draws[2], c1_rt_verts[2];   /* the last frame's draws and vertices: the list, the fill ([perf]) */
+static int s_pass_fill = 0;
+
 static void flush(void)
 {
     if (s_n) {
+        c1_rt_draws[s_pass_fill]++; c1_rt_verts[s_pass_fill] += (unsigned)s_n;
         if (s_dmode >= 0) PS3_Rsx_Depth(s_dmode);
         if (s_3d) PS3_Rsx_Draw3(s_gbatch, s_n, s_tex, s_blend, s_shade);
         else      PS3_Rsx_Draw(s_batch, s_n, s_tex, s_blend, s_shade);
@@ -223,12 +227,14 @@ typedef struct {
     /* then: uint32_t prims[n]; float xf[xf_n][C1_XF_FLOATS]; float kz[xf_n] */
 } ot_job_t;
 static const ot_job_t *s_job;
+static uintptr_t s_keep_min, s_keep_max;     /* the job's keep ranges' span (ot_draw) */
 
 static float zoom_of(const void *prim)
 {
     uintptr_t a = (uintptr_t)prim;
     int i;
 
+    if (a < s_keep_min || a >= s_keep_max) { s_kept = 0; return s_job->zoom; }   /* most: none */
     s_kept = 1;
     for (i = 0; i < s_job->keep_n; i++)
         if (a >= s_job->keep_lo[i] && a < s_job->keep_hi[i]) {
@@ -347,6 +353,11 @@ static void ot_draw(void *arg)
     int k, i, pass;
 
     s_job = j;
+    s_keep_min = ~(uintptr_t)0; s_keep_max = 0;
+    for (k = 0; k < j->keep_n; k++) {
+        if (j->keep_lo[k] < s_keep_min) s_keep_min = j->keep_lo[k];
+        if (j->keep_hi[k] > s_keep_max) s_keep_max = j->keep_hi[k];
+    }
     s_dmode = s_dmode_next = -1;
     s_dz = 0;
     s_n = 0;
@@ -375,9 +386,18 @@ static void ot_draw(void *arg)
        had a slot in the PSX's order, which lags behind the depths: it
        covered nearer walls or went behind farther ones (pop-in at the
        sides). */
-    for (pass = 0; pass < (j->depth ? 2 : 1); pass++) {
-    if (pass) {                    /* the fill: in the 4:3 view only over the sky */
+    c1_rt_draws[0] = c1_rt_draws[1] = c1_rt_verts[0] = c1_rt_verts[1] = 0;
+    s_pass_fill = 0;
+    /* the fill in three passes (patch 48): its opaque textured polygons, its
+       opaque untextured ones, then the see-through ones in the PSX's order.
+       Depth-tested and only where the list drew nothing, the opaque ones
+       need no order between them, and in the PSX's order they changed the
+       texture, blend or shading every few polygons: a draw each (patch 47's
+       log: 877 draws a frame, the render thread 14 ms). */
+    for (pass = 0; pass < (j->depth ? 4 : 1); pass++) {
+    if (pass == 1) {               /* the fill: in the 4:3 view only over the sky */
         flush();
+        s_pass_fill = 1;
         /* the marks cleared: everywhere for the test (mode 6), at the sides
            for Select+Square (patch 39's way: there the depth alone decides);
            by default kept everywhere */
@@ -390,6 +410,12 @@ static void ot_draw(void *arg)
         /* the fill's sky stays in the PSX's order (behind, soft.c) */
         int late = (pf & PRIM_FLAG_FILL) && !(pf & PRIM_FLAG_SKY);
         if (j->depth && late != (pass >= 1)) continue;
+        if (pass >= 1) {
+            int opq = (pf & 3) == 3;
+            int txd = prim->type == 1 ? ((poly3i *)prim)->texid > 0
+                    : prim->type == 2 ? ((poly4i *)prim)->texid > 0 : 0;
+            if (pass != (opq ? (txd ? 1 : 2) : 3)) continue;
+        }
         const rgba *col = 0;                 /* the diagnostics' tint, or the prim's colours */
         if (j->diag && (pf & PRIM_FLAG_WORLD)) {
             static rgba tc[4];
@@ -456,6 +482,7 @@ static void ot_draw(void *arg)
     }
     }
     flush();
+    s_pass_fill = 0;
     if (j->depth) PS3_Rsx_Depth(C1_DEPTH_OFF);
     s_dmode = s_dmode_next = -1;
     s_dz = 0; s_dfill = 0;

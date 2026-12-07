@@ -194,7 +194,37 @@ extern float c1_keep_zoom;           /* its narrowing (1, or what flies to the H
 
 /* the rows of m_rot, trans and the projection; -1 when the frame has no
    more (that one then goes the PSX's way) */
+static int SwGpuXformF(mat16 *m_rot, const float *t, sw_transform_struct *p);
 static int SwGpuXform(mat16 *m_rot, vec *trans, sw_transform_struct *p) {
+  float t[3];
+  t[0] = (float)trans->x; t[1] = (float)trans->y; t[2] = (float)trans->z;
+  return SwGpuXformF(m_rot, t, p);
+}
+
+/* a world's GPU transform with its translation unrounded: the game rounds
+   each world's rotated translation down to a whole unit (GfxLoadWorlds,
+   >> 12), so the corners two worlds share met up to a unit apart: at 720p
+   thin lines between them showed what is behind (patch 47's video 33,
+   the vertical levels). Exact (doubles), the corners meet; the PSX's
+   integer one when the camera differs from the one world->trans had. */
+static int SwGpuXformWorld(mat16 *m_rot, zone_world *w, sw_transform_struct *p) {
+  const wgeo_header *wh = w->header;
+  float t[3];
+  int r;
+  if (!wh || wh->is_backdrop) { return SwGpuXform(m_rot, &w->trans, p); }
+  for (r=0;r<3;r++) {
+    double d0 = (double)(wh->trans_x - (p->trans.x >> 8));
+    double d1 = (double)(wh->trans_y - (p->trans.y >> 8));
+    double d2 = (double)(wh->trans_z - (p->trans.z >> 8));
+    double e = ((double)m_rot->m[r][0]*d0 + (double)m_rot->m[r][1]*d1 + (double)m_rot->m[r][2]*d2) / 4096.0;
+    int32_t ti = r == 0 ? w->trans.x : r == 1 ? w->trans.y : w->trans.z;
+    if (e < (double)ti - 2.0 || e > (double)ti + 2.0) { return SwGpuXform(m_rot, &w->trans, p); }
+    t[r] = (float)e;
+  }
+  return SwGpuXformF(m_rot, t, p);
+}
+
+static int SwGpuXformF(mat16 *m_rot, const float *trans, sw_transform_struct *p) {
   float *r, z, pr, ox, oy, inv = 1.0f/4096.0f;
   int k;
 
@@ -207,14 +237,14 @@ static int SwGpuXform(mat16 *m_rot, vec *trans, sw_transform_struct *p) {
   oy = (float)p->screen.y;
   for (k=0;k<3;k++)
     r[8+k] = (float)m_rot->m[2][k]*inv;
-  r[11] = (float)trans->z;
+  r[11] = trans[2];
   /* screen = offs + proj*view/z: homogeneous, x*z = proj*vx + offs*vz */
   for (k=0;k<3;k++) {
     r[k]   = z*(pr*(float)m_rot->m[0][k]*inv + ox*r[8+k]);
     r[4+k] = z*(pr*(float)m_rot->m[1][k]*inv + oy*r[8+k]);
   }
-  r[3] = z*(pr*(float)trans->x + ox*r[11]);
-  r[7] = z*(pr*(float)trans->y + oy*r[11]);
+  r[3] = z*(pr*trans[0] + ox*r[11]);
+  r[7] = z*(pr*trans[1] + oy*r[11]);
   return c1_xf_n++;
 }
 
@@ -1438,7 +1468,7 @@ static void SwDark2Shader(vert_id, vec*, rgb8*, sw_transform_struct*);
 static int SwWorldXform(int *wm, sw_transform_struct *params, int world_idx, sw_shader_t post_shader) {
   if (wm[world_idx] == -2)
     wm[world_idx] = c1_gpu && post_shader != SwDark2Shader
-      ? SwGpuXform(&params->m_rot, &params->worlds[world_idx].trans, params) : -1;
+      ? SwGpuXformWorld(&params->m_rot, &params->worlds[world_idx], params) : -1;
   return wm[world_idx];
 }
 
@@ -1932,7 +1962,7 @@ static void SwFillWorlds(
     n = (int)nw->header->poly_count;
     if (n > 4096) { n = 4096; }
     gm = c1_gpu && post_shader != SwDark2Shader
-      ? SwGpuXform(&fill_params.m_rot, &nw->trans, &fill_params) : -1;
+      ? SwGpuXformWorld(&fill_params.m_rot, nw, &fill_params) : -1;
     {
       int org = fill_nb[k].depth >= 2 ? 3 : 2, d0 = drawn, n0 = c1_diag.nears[org];
       c1_diag_nb_t *dn = c1_diag.nb_n < C1_DIAG_NB ? &c1_diag.nb[c1_diag.nb_n++] : 0;
