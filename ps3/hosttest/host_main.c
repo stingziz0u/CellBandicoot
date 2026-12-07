@@ -61,6 +61,9 @@ void C1_ApplyOptions(const c1_options *o) { (void)o; }
 const char *C1_SaveDir(void) { return "/tmp/c1saves"; }
 unsigned long long C1_LocalTime(void) { return (unsigned long long)time(NULL); }
 int C1_LogOn(void) { return getenv("VERBOSE") != 0; }
+void C1_TraceWrite(int ch, int tag, int a, int b, int c, unsigned frame)
+{ static int on = -1; if (on < 0) on = getenv("TRACE") != 0; if (on) printf("TR%d %u %c %d %d %d\n", ch, frame, tag, a, b, c); }
+void C1_TraceRt(int on, unsigned frame) { (void)on; (void)frame; }
 void C1_Log(const char *fmt, ...) { va_list ap; if (!getenv("VERBOSE")) return; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); printf("\n"); }
 int  PS3_Rsx_TexCreate(int w, int h, const uint32_t *pix) { (void)w; (void)h; (void)pix; return 0; }
 void PS3_Rsx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix)

@@ -115,6 +115,16 @@ RSX before the next, **Select+Triangle** the fill, **Select+R2** its depth
 test, **Select+L3** the SPUs, **Select+R3** the render thread, **L3** the
 renderer (GPU / PSX).
 
+With `logs.txt`, on the title's level (the title screens, the main menu,
+the island map) each step of the frame goes to `USRDIR/cellbandicoot_trace0.txt`
+(the game's thread: the loop's steps, each object's update and drawing,
+the models' jobs, the pages opened) and `cellbandicoot_trace1.txt` (the
+render thread's commands and the list it draws): 64-byte lines in a ring of
+16384 (about 7 seconds), the first number orders them. Written by lv2's own
+calls one at a time, they survive a crash back to the XMB: the last lines
+say where it stopped. The game's own exits (title.c, midi.c) leave a line
+too.
+
 Options are kept in `USRDIR/options.cfg`.
 
 ## Host tests
@@ -141,7 +151,8 @@ With `USRDIR/flyingtest.txt` (it can be empty; `logs.txt` not needed), Crash
 flies as in ROTT's fly mode, to go through every level fast: **R1** up,
 **L1** down, neither keeps the height (walking and spinning as ever, the
 floor still holds him). Nothing hurts or kills him (hits, falls, water,
-explosions, squashes...). Remove the file to play normally. hosttest:
+explosions, squashes...). Not on the island map. Remove the file to play
+normally. hosttest:
 `FLYTEST=1` (`FLYSIM=1` up and down by itself, `FLYHIT=1` hurts him,
 `FLYDBG=1` the heights).
 

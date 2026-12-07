@@ -54,8 +54,13 @@ extern gl_context context;
 int TitleInit() {
   if (cur_lid != LID_TITLE) { return 0; } /* main menu/map/title level only */
   title = calloc(1, sizeof(title_struct));
-  if (title == 0) /* alloc failed? */
+  if (title == 0) { /* alloc failed? */
+#ifndef PSX
+    extern void C1_Log(const char *fmt, ...);
+    C1_Log("[title] *** no memory for the title: the game's own exit ***");
+#endif
     exit(-1); /* abort */
+  }
   return 0;
 }
 
@@ -167,8 +172,13 @@ int TitleLoadState() {
   int i, type;
 
   title_pause_state = 0;
+  C1TR('B', title->state, title->next_state, title_state);
   switch (title->state) { /* get fov for this menu state */
   case 1: case 2: case 3: case 4:
+#ifndef PSX
+    { extern void C1_Log(const char *fmt, ...);   /* the game's own exit: to the XMB */
+      C1_Log("[title] state %d: the game's own exit (exit(0))", (int)title->state); }
+#endif
     exit(0);
   case 6: case 15:
     fov = 37;
@@ -387,6 +397,7 @@ transition states
 
 //----- (800326D8) --------------------------------------------------------
 int TitleUpdate(void *ot) {
+  C1TR('T', title->state, title->transition_state, title_state);
 #ifdef PSX
   SPRT_16 *sprite;
   DR_MODE *dr_mode;

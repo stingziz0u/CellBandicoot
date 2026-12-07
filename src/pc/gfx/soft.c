@@ -672,6 +672,7 @@ void SwDeferFlush(void) {
   t0 = C1_TimeUs();
   for (i=0;i<defer_n;i++) {
     sw_defer_t *d = &defer[i];
+    C1TR('K', i, d->kind, d->slot != 0);
     if (d->slot) {
       unsigned long long tw = C1_TimeUs();
       PS3_Spu_Wait(d->slot);
@@ -680,6 +681,7 @@ void SwDeferFlush(void) {
     if (d->kind == C1V_SVTX) { SwSvtxPolys(d); }
     else { SwCvtxPolys(d); }
   }
+  C1TR('k', defer_n, 0, 0);
   defer_n = 0;
   ov_used = 0;
   c1_obj_us += C1_TimeUs() - t0;
@@ -752,6 +754,7 @@ static void SwDefer(int kind, void *frame, void *next, void *ot, tgeo_polygon *p
   j->is_last = hq.is_last_frame;
 #endif
   d->slot = 0;
+  C1TR('J', kind, n, (int)(uintptr_t)f);
   if (n >= c1_spu_min_verts && PS3_Spu_Submit(s)) { d->slot = s; c1_ojobs_spu++; }
   else { C1V_Run(j, f->vertices, nf ? nf->vertices : 0, d->ov); c1_ojobs_ppu++; }
   c1_obj_us += C1_TimeUs() - t0;

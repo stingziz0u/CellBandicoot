@@ -609,6 +609,7 @@ page_struct *NSPageTranslate(page_struct *ps) {
 
 //----- (80013D48) --------------------------------------------------------
 int NSPageUpdate(page_struct *ps, pgid_t pgid) {
+  C1TR('p', pgid, ps->state, 0);
 
   while (1) {
     switch (ps->state) {
@@ -1038,6 +1039,7 @@ static page_struct *NSPageVirtual(int pgid, eid_t eid) {
 //----- (80014D00) --------------------------------------------------------
 int NSPageOpen(pgid_t pgid, int flag, int count, eid_t eid) {
   page_struct* ps;
+  C1TR('P', pgid, flag, count);
   ps = flag ? NSPagePhysical(pgid, eid)
             : NSPageVirtual(pgid, eid); /* inlined */
   if ((int)ps == SUCCESS)

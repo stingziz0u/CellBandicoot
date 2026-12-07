@@ -38,6 +38,7 @@ unsigned long long sysGetSystemTime(void) { return s_now; }
 int ps3_log_enabled(void) { return 1; }
 int ps3_file_exists(const char *p) { (void)p; return 0; }
 void ps3_log(const char *s) { (void)s; }
+void ps3_trace(int ch, int tag, int a, int b, int c, unsigned frame) { (void)ch; (void)tag; (void)a; (void)b; (void)c; (void)frame; }
 #define SYSUTIL_SYSTEMPARAM_ID_TIMEZONE 0
 #define SYSUTIL_SYSTEMPARAM_ID_SUMMERTIME 1
 void sysGetCurrentTime(u64 *s, u64 *n) { *s = 0; *n = 0; }

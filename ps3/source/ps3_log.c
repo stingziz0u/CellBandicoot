@@ -14,6 +14,8 @@
 #include <sys/stat.h>
 
 #include <sys/mutex.h>
+#include <sys/file.h>
+#include <lv2/sysfs.h>
 
 #include "ps3_log.h"
 
@@ -85,6 +87,45 @@ void ps3_logf(const char *fmt, ...)
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     ps3_log(buf);
+}
+
+/* ---- the crash trace (logs.txt; the game decides when: ps3_game.h's C1TR):
+ * each step of the frame as a 64-byte line into a ring of 16384 lines, one
+ * file per thread (0 the game's, 1 the render thread's), written by lv2's
+ * own calls one at a time: on a crash back to the XMB the console keeps
+ * every line written. The line's first number orders them (the ring
+ * wraps). ---- */
+#define TR_LEN  64
+#define TR_RECS 16384
+static s32 s_tr_fd[2] = { -1, -1 };
+static int s_tr_bad[2];
+static unsigned s_tr_seq[2];
+
+void ps3_trace(int ch, int tag, int a, int b, int c, unsigned frame)
+{
+    char rec[TR_LEN];
+    u64 pos, wr;
+    int n;
+
+    if (!s_enabled || ch < 0 || ch > 1 || s_tr_bad[ch]) return;
+    if (s_tr_fd[ch] < 0) {
+        char path[128];
+        snprintf(path, sizeof(path), PS3_USRDIR "/cellbandicoot_trace%d.txt", ch);
+        if (sysLv2FsOpen(path, SYS_O_WRONLY | SYS_O_CREAT | SYS_O_TRUNC, &s_tr_fd[ch], 0666, NULL, 0) != 0) {
+            s_tr_bad[ch] = 1; s_tr_fd[ch] = -1;
+            ps3_logf("[trace] *** %s: cannot open ***", path);
+            return;
+        }
+        ps3_logf("[trace] %s: each step of the frame on the title's level (a ring of %d lines)", path, TR_RECS);
+    }
+    n = snprintf(rec, TR_LEN, "%9u %7u %c %d %d %d", s_tr_seq[ch], frame, tag, a, b, c);
+    if (n < 0) n = 0;
+    if (n > TR_LEN - 1) n = TR_LEN - 1;
+    memset(rec + n, ' ', TR_LEN - n);
+    rec[TR_LEN - 1] = '\n';
+    sysLv2FsLSeek64(s_tr_fd[ch], (u64)(s_tr_seq[ch] % TR_RECS) * TR_LEN, 0, &pos);
+    sysLv2FsWrite(s_tr_fd[ch], rec, TR_LEN, &wr);
+    s_tr_seq[ch]++;
 }
 
 void ps3_log_shutdown(void)

@@ -1028,6 +1028,12 @@ static void rt_do(qh_t *h)
     }
 }
 
+/* the crash trace (logs.txt): the render thread's commands, but the draws,
+   from the title's level on (c1_glue.c, C1_TraceRt) */
+static volatile int s_tr_on;
+static volatile unsigned s_tr_frame;
+void C1_TraceRt(int on, unsigned frame) { s_tr_frame = frame; s_tr_on = on; }
+
 static void rt_main(void *arg)
 {
     qh_t *h;
@@ -1043,6 +1049,8 @@ static void rt_main(void *arg)
         __asm__ volatile ("lwsync" ::: "memory");
         h = (qh_t *)(s_q + s_qr % Q_BYTES);
         t0 = C1_TimeUs();
+        if (s_tr_on && h->type != Q_DRAW && h->type != Q_DRAW3)
+            ps3_trace(1, 'q', (int)h->type, (int)h->size, (int)(s_qr % Q_BYTES), s_tr_frame);
         if (h->type != Q_SKIP) rt_do(h);
         s_rt_us += C1_TimeUs() - t0;
         sysMutexLock(s_qm, 0);

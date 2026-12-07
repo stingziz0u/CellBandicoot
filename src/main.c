@@ -162,6 +162,7 @@ void CoreLoop(lid_t lid) {
   CoreObjectsCreate();
   do {
     lid = ns.ldat->lid;
+    C1TR('L', lid, title_state, game_state);
     is_pause_lid = lid != LID_TITLE && lid != LID_LEVELEND && lid != LID_INTRO;
     can_pause = (pbak_state == 0) && ((is_pause_lid && title_pause_state != -1) || title_pause_state > 0);
     if ((pads[0].tapped & 0x800) && can_pause) {
@@ -222,6 +223,7 @@ void CoreLoop(lid_t lid) {
         bonus_return2 = 0;
       }
       ns.draw_skip_counter = 2;
+      C1TR('N', lid, next_lid, 0);
       NSKill(&ns);
       paused = 0;
       if (lid == LID_TITLE) {
@@ -245,7 +247,9 @@ void CoreLoop(lid_t lid) {
 #ifdef PSX
     NSUpdate(-1);
 #endif
+    C1TR('S', 0, 0, 0);
     LevelSpawnObjects();
+    C1TR('s', 0, 0, 0);
     if (!paused) {
       header = (zone_header*)cur_zone->items[0];
       if (header->flags & (ZONE_FLAG_DARK2 | ZONE_FLAG_LIGHTNING))
@@ -254,6 +258,7 @@ void CoreLoop(lid_t lid) {
       if (header->flags & ZONE_FLAG_RIPPLE)
         ShaderParamsUpdateRipple(0);
       /* if (!globals->paused) ???*/
+      C1TR('C', 0, 0, 0);
       CamUpdate();
     }
 #ifdef CFLAGS_EXTENSIONS
@@ -262,8 +267,10 @@ void CoreLoop(lid_t lid) {
       LevelUpdate(cur_zone, cur_path, cur_progress, 0);
     prev_hwpersp = ext_config.enable_hwpersp;
 #endif
+    C1TR('M', 0, 0, 0);
     GfxUpdateMatrices();
     header = (zone_header*)cur_zone->items[0];
+    C1TR('W', header->world_count, 0, 0);
     if ((cur_display_flags & GOOL_FLAG_DISPLAY_WORLDS) && header->world_count && !wgeom_disabled) {
       if (header->flags & ZONE_FLAG_DARK2)
         GfxTransformWorldsDark2(ot);
@@ -282,7 +289,9 @@ void CoreLoop(lid_t lid) {
     { /* CellBandicoot: [perf]'s objects' logic (their GOOL, and their models) */
       extern unsigned long long C1_TimeUs(void), c1_gool_us;
       unsigned long long t0 = C1_TimeUs();
+      C1TR('O', paused, 0, 0);
       GoolUpdateObjects(!paused);
+      C1TR('o', 0, 0, 0);
       c1_gool_us += C1_TimeUs() - t0; }
 #else
     GoolUpdateObjects(!paused);
@@ -317,6 +326,7 @@ void CoreLoop(lid_t lid) {
 #ifdef PSX
     GpuUpdate();
 #else
+    C1TR('G', 0, 0, 0);
     GLUpdate();
 #endif
   } while (!done);

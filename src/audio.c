@@ -651,6 +651,7 @@ void AudioUpdate() {
   int i, flag;
 
   flag = 0;
+  C1TR('A', 0, 0, 0);
 #ifndef PSX
   { /* CellBandicoot: a screen of the title skipped (the Naughty Dog logo:
        its sound is one long sample, the barks 8.8 s in) left its sounds
@@ -664,6 +665,7 @@ void AudioUpdate() {
         for (i=SFX_FIRST_VOICE;i<24;i++) {
           voice = &voices[i];
           if (!(voice->flags & 8) || frames_elapsed - voice->c1_born < 20) { continue; }
+          C1TR('a', i, title_state, 0);
           SwNoteOff(i);
           voice->flags &= ~(8|0x10);
           voice->case7val = 0;

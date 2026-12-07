@@ -155,4 +155,15 @@ typedef int32_t ticks_t;
 typedef double ticks_t;
 #endif
 
+/* CellBandicoot: the crash trace (with logs.txt, on the title's level: the
+   title screens, the main menu, the island map): each step of the frame
+   into ps3/source/ps3_log.c's ring files, kept by the console on a crash */
+#ifndef PSX
+extern int c1_trace_on;
+void C1_TraceRec(int tag, int a, int b, int c);
+#define C1TR(t,a,b,c) do { if (c1_trace_on) C1_TraceRec((t),(int)(a),(int)(b),(int)(c)); } while (0)
+#else
+#define C1TR(t,a,b,c) do { } while (0)
+#endif
+
 #endif /* _COMMON_H_ */

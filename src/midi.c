@@ -192,10 +192,10 @@ static inline int MidiGetVab(entry *midi) {
   /* open new vab header (item2) for vab body at arg3, and allocate a new vab id */
   vab_id = SsVabFakeHead(vh, -1, (dword_8005CFB0 << 16) | 0x2000);
   if (vab_id == -1) /* failed to open header or allocate? */
-    exit(); /* abort */
+    { C1TR('Z', 1, 0, 0); exit(); } /* abort */
   vab_id = SsVabFakeBody(vab_id); /* assign allocated vab id to vab body */
   if (vab_id == -1) /* failed to assign id? */
-    exit(); /* abort */
+    { C1TR('Z', 1, 0, 0); exit(); } /* abort */
   SsStart(); /* start the sound system */
   return vab_id;
 }
@@ -305,7 +305,7 @@ int MidiOpenAndPlay(eid_t *eid) {
   sep = midi->items[2]; /* sep data */
   sep_access_num = SepOpen(sep, vab_id, seq_count); /* open sep data */
   if (sep_access_num == -1) /* failed to open sep data? */
-    exit(-1); /* abort */
+    { C1TR('Z', 2, 0, 0); exit(-1); } /* abort */
   for (ii=0;ii<seq_count;ii++) { /* init seqs */
     seq = &midi_seqs[ii];
     if (flag) { /* no other midi/vab was previously open? */

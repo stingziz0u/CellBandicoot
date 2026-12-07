@@ -20,5 +20,8 @@ int  ps3_file_exists(const char *path);   /* stat(): PSL1GHT has no access() */
 void ps3_log(const char *msg);
 void ps3_logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void ps3_log_shutdown(void);
+/* the crash trace: a step (tag, three numbers) of thread ch (0 the game, 1
+   the render thread) on game frame frame (only with logs.txt) */
+void ps3_trace(int ch, int tag, int a, int b, int c, unsigned frame);
 
 #endif /* PS3_LOG_H */

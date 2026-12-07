@@ -96,6 +96,9 @@ const char *C1_SaveDir(void);                /* USRDIR/saves */
 unsigned long long C1_LocalTime(void);       /* seconds since 1970, local time */
 void C1_Log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* logs.txt */
 int  C1_LogOn(void);                         /* logs.txt is there */
+/* the crash trace (common.h's C1TR): a line of thread ch (main.c) */
+void C1_TraceWrite(int ch, int tag, int a, int b, int c, unsigned frame);
+void C1_TraceRt(int on, unsigned frame);     /* the render thread's from now (ps3_rsx.c) */
 
 /* the Options' QoL changes (c1_qol.c; c1_menu.c sets them) */
 typedef struct {

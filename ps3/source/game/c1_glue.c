@@ -794,6 +794,10 @@ static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsig
 
 void SwDeferFlush(void);          /* soft.c */
 
+/* the crash trace (common.h's C1TR; logs.txt): on the title's level */
+int c1_trace_on;
+void C1_TraceRec(int tag, int a, int b, int c) { C1_TraceWrite(0, tag, a, b, c, (unsigned)frame); }
+
 void GLUpdate(void)
 {
     char line[160];
@@ -803,6 +807,10 @@ void GLUpdate(void)
     unsigned long long t_in = C1_TimeUs(), t_pace = 0;
 
     SwDeferFlush();                               /* the last models into the table */
+    C1TR('g', 1, 0, 0);
+#ifdef C1_HOSTTEST
+    if (!s_play) c1_trace_on = getenv("TRACE") && ns.ldat && ns.ldat->lid == LID_TITLE;
+#endif
     FrameRate();
     cur_display_flags = next_display_flags;
     sky_color = next_sky_color;
@@ -814,6 +822,7 @@ void GLUpdate(void)
     { extern void C1_MenuTestLoad(void); char *m = getenv("MAPTEST"); if (m && frame == atoi(m)) C1_MenuTestLoad(); }
 #endif
     SoundTick();
+    C1TR('g', 2, 0, 0);
     if (!s_play) ticks += WaitTime();             /* test: one frame of the fixed clock */
 #ifdef C1_HOSTTEST
     { /* TICKJIT=1: the console's uneven frames (+-15%); HITCH=f:n: n more
@@ -867,10 +876,13 @@ void GLUpdate(void)
     since = te - context.draw_stamp;
     context.draw_stamp = te;
     context.ticks_per_frame = RoundTicks(since);
+    C1TR('g', 3, 0, 0);
     TexturesUpdate();
     if (ns.draw_skip_counter > 0) ns.draw_skip_counter--;
     if (s_play) {
+        C1TR('R', ns.draw_skip_counter, 0, 0);
         if (ns.draw_skip_counter == 0) C1P_DrawOT();
+        C1TR('r', 0, 0, 0);
     }
     else {
 #ifdef C1_HOSTTEST
@@ -991,19 +1003,28 @@ void GLUpdate(void)
         C1P_DrawRect(0, 0, 512, 12, 0, 0, 0);
         C1P_DrawRect(0, 228, 512, 12, 0, 0, 0);
         { const char *n = C1_Notice(); if (n) C1P_DrawText(4, 1, n, 255, 230, 64); }
+        C1TR('q', 0, 0, 0);
         C1_QolFrame((pads[0].held & 0x10) != 0);  /* the QoL options (c1_qol.c): the HUD's button */
         C1_QolHud();                              /* the box counter */
+        C1TR('Q', 0, 0, 0);
         C1_TestLevelsFrame();                     /* unlocked.txt, testlevels.txt (c1_testlv.c) */
         DiagFrame();                              /* the fill's diagnostics (logs.txt) */
+        C1TR('h', 0, 0, 0);
         C1P_FrameDrawn();
+        C1TR('m', 0, 0, 0);
         C1_MenuFrame();                           /* Options, saves (c1_menu.c) */
         {
             unsigned long long t_drawn = C1_TimeUs();
+            C1TR('Y', 0, 0, 0);
             PS3_Rsx_EndFrame();
+            C1TR('y', 0, 0, 0);
             PerfFrame(t_in + t_pace, t_drawn, C1_TimeUs(), t_pace);
         }
         ++frame;
         if (C1_FrameHook(frame, 0)) done = 1;
+        /* the crash trace for the next frame: the title's level */
+        c1_trace_on = C1_LogOn() && ns.ldat && ns.ldat->lid == LID_TITLE;
+        C1_TraceRt(c1_trace_on, (unsigned)frame);
         return;
     }
     ++frame;

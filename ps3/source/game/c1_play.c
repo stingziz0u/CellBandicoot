@@ -224,9 +224,12 @@ typedef struct {
     int diag;                                /* c1_diag_view */
     int all;                                 /* c1_fill_noband: the fill everywhere (the test) */
     int over;                                /* c1_fill_over: over the list at the sides by depth */
+    int trace;                               /* c1_trace_on: the crash trace (logs.txt) */
+    unsigned frame;                          /* the game's frame (the trace's) */
     /* then: uint32_t prims[n]; float xf[xf_n][C1_XF_FLOATS]; float kz[xf_n] */
 } ot_job_t;
 static const ot_job_t *s_job;
+void C1_TraceWrite(int ch, int tag, int a, int b, int c, unsigned frame);   /* main.c */
 static uintptr_t s_keep_min, s_keep_max;     /* the job's keep ranges' span (ot_draw) */
 
 static float zoom_of(const void *prim)
@@ -398,7 +401,9 @@ static void ot_draw(void *arg)
        after the list, tested against its depth: on the box's top they lie
        on, behind what is nearer. In the PSX's order a box's nearer polygons
        came after them and covered them, depending on where Crash stood. */
+    if (j->trace) C1_TraceWrite(1, 'B', j->n, j->depth, j->xf_n, j->frame);
     for (pass = 0; pass < (j->depth ? 5 : 1); pass++) {
+    if (j->trace) C1_TraceWrite(1, 'p', pass, 0, 0, j->frame);
     if (pass == 1) flush();
     if (pass == 2) {               /* the fill: in the 4:3 view only over the sky */
         flush();
@@ -411,6 +416,7 @@ static void ot_draw(void *arg)
     }
     for (k = 0; k < j->n; k++) {
         prim_struct *prim = (prim_struct *)(uintptr_t)list[k];
+        if (j->trace && !(k & 127)) C1_TraceWrite(1, 'k', k, (int)list[k], prim->type, j->frame);
         int pf = prim->type == 1 ? ((poly3i *)prim)->flags : prim->type >= 2 ? ((poly4i *)prim)->flags : 0;
         /* the fill's sky stays in the PSX's order (behind, soft.c) */
         int late = (pf & PRIM_FLAG_FILL) && !(pf & PRIM_FLAG_SKY);
@@ -499,6 +505,7 @@ static void ot_draw(void *arg)
     }
     }
     flush();
+    if (j->trace) C1_TraceWrite(1, 'b', j->n, 0, 0, j->frame);
     s_pass_fill = 0;
     if (j->depth) PS3_Rsx_Depth(C1_DEPTH_OFF);
     s_dmode = s_dmode_next = -1;
@@ -547,6 +554,7 @@ void C1P_DrawOT(void)
     j->depth = c1_depth_on;
     j->diag = c1_diag_view;
     { extern int c1_fill_noband, c1_fill_over; j->all = c1_fill_noband; j->over = c1_fill_over; }
+    { extern int c1_trace_on; j->trace = c1_trace_on; j->frame = s_fly_frame; }
     list = (uint32_t *)(j + 1);
     memcpy(list, s_lin, (size_t)n * 4);
     xf = (float *)(list + ((n + 3) & ~3));

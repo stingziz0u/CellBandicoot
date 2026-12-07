@@ -832,6 +832,7 @@ gool_object *GoolObjectCreate(void *parent, int exec, int subtype, int argc, uin
   zone_header *header;
 
   _parent = (gool_object*)parent;
+  C1TR('c', exec, subtype, flag);
   if (!exec && !subtype) {
     crash = player;
     child = crash;
@@ -987,6 +988,7 @@ int GoolZoneObjectTerminate(gool_object *obj, entry *zone) {
 
 //----- (8001D1E0) --------------------------------------------------------
 int GoolObjectTerminate(gool_object *obj, int ignored) {
+  C1TR('k', obj - objects, 0, 0);
   return GoolObjectKill(obj, 1);
 }
 
@@ -1334,6 +1336,7 @@ static int C1_InterpShown(gool_object *obj, entry *vtx, int *frame_idx) {
   if (t < 0.0) { t = 0.0; }
   hq.interp = t;
   *frame_idx = c1_iv[i].prev;
+  C1TR('I', i, c1_iv[i].prev, (vtx->item_count << 16) | c1_iv[i].cur);
   return c1_iv[i].cur;
 }
 #endif
@@ -1463,6 +1466,7 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
   hq.interp = 0;
 #endif
   if (obj->handle.subtype != 3) { return SUCCESS; }
+  C1TR('U', obj - objects, obj->global ? ((gool_header*)obj->global->items[0])->type : -1, (obj->subtype << 16) | (obj->state & 0xFFFF));
   if (obj == crash)
     PadUpdate();
   cur_obj = obj;
@@ -1613,6 +1617,7 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
   if (display) {
 #ifdef CFLAGS_EXTENSIONS
     extern gool_object *hover_obj;
+    C1TR('D', obj - objects, obj->anim_seq ? ((gool_anim*)obj->anim_seq)->type : -1, obj->anim_frame >> 8);
     ahead = C1_Ahead30(obj);
     obj->trans.x += ahead.x; obj->trans.y += ahead.y; obj->trans.z += ahead.z;
     if (obj == hover_obj) GoolObjectHighlight(obj);
@@ -1698,6 +1703,7 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
     GoolObjectTransform(obj);
 #ifdef CFLAGS_EXTENSIONS
     obj->trans.x -= ahead.x; obj->trans.y -= ahead.y; obj->trans.z -= ahead.z;
+    C1TR('E', obj - objects, 0, 0);
 #endif
   }
   cur_obj = 0;

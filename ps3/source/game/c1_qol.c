@@ -74,7 +74,7 @@ static lid_t s_fly_lid = (lid_t)-1;
 
 int C1_FlyBlocks(uint32_t event)
 {
-    if (!FLY_ON() || game_state != GAME_STATE_PLAYING) return 0;
+    if (!FLY_ON() || game_state != GAME_STATE_PLAYING || !ns.ldat || ns.ldat->lid == LID_TITLE) return 0;
     switch (event) {
     case 0x300:  /* hit */
     case 0x700:  /* hit (Papu Papu, Cortex Power) */
@@ -99,7 +99,7 @@ static void C1_FlyPad(pad *pd)
     int32_t step, y = crash->trans.y;
     int up = (pd->held & PSX_R1) != 0, down = (pd->held & PSX_L1) != 0;
 
-    if (!FLY_ON()) return;
+    if (!FLY_ON() || !ns.ldat || ns.ldat->lid == LID_TITLE) return;   /* not the island map */
 #ifdef C1_HOSTTEST
     if (getenv("FLYSIM")) {   /* up for 2 s, then kept 6 s, down for 1 s, kept again */
         uint32_t f = frames_elapsed % 600;

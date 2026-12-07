@@ -278,6 +278,8 @@ int C1_FlagFile(const char *name)
 
 int C1_LogOn(void) { return ps3_log_enabled(); }
 
+void C1_TraceWrite(int ch, int tag, int a, int b, int c, unsigned frame) { ps3_trace(ch, tag, a, b, c, frame); }
+
 void C1_Log(const char *fmt, ...)
 {
     char buf[256];
