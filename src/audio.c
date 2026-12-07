@@ -41,7 +41,13 @@ typedef struct {
     audio_voice_params;
     audio_voice_params params;
   };
+#ifndef PSX
+  uint32_t c1_born;             /* CellBandicoot: frames_elapsed at its creation */
+#endif
 } audio_voice;
+#ifndef PSX
+extern uint32_t frames_elapsed;
+#endif
 
 /* .sbss */
 int voice_id_ctr;                /* 8005663C; gp[0x90] */
@@ -388,6 +394,9 @@ int AudioVoiceCreate(gool_object *obj, eid_t *eid, int vol) {
   SwLoadSample(idx, adio->items[0], size);
 #endif
   voice->params = voice_params;
+#ifndef PSX
+  voice->c1_born = frames_elapsed;
+#endif
   voice->amplitude = (vol*init_vol) >> 14;
   if (voice->flags & 0x40)
     voice->ramp_step = (voice->tgt_amplitude-voice->amplitude)/voice->ramp_counter;
@@ -642,6 +651,30 @@ void AudioUpdate() {
   int i, flag;
 
   flag = 0;
+#ifndef PSX
+  { /* CellBandicoot: a screen of the title skipped (the Naughty Dog logo:
+       its sound is one long sample, the barks 8.8 s in) left its sounds
+       playing on into the next one: the barks heard on the main menu. A
+       new title screen silences the effects of the one before (not those
+       of the last moment: the menu's choice that changes the screen) */
+    static int last_title = -1;
+    if (ns.ldat->lid == LID_TITLE && title_state != last_title) {
+      if (last_title != -1) {
+        for (i=SFX_FIRST_VOICE;i<24;i++) {
+          voice = &voices[i];
+          if (!(voice->flags & 8) || frames_elapsed - voice->c1_born < 20) { continue; }
+          SwNoteOff(i);
+          voice->flags &= ~(8|0x10);
+          voice->case7val = 0;
+          voice->obj = 0;
+          voice->sustain_counter = 0;
+        }
+      }
+      last_title = title_state;
+    }
+    else if (ns.ldat->lid != LID_TITLE) { last_title = -1; }
+  }
+#endif
   /* reset volumes if title */
   if (ns.ldat->lid == LID_TITLE) {
     init_vol = (0x3FFF * sfx_vol) >> 8;

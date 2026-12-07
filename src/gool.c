@@ -1290,7 +1290,9 @@ static double GoolAnimInterpFactor(ticks_t stamp, uint32_t frame, uint32_t elaps
    entry (an animation going backwards, skipping frames or jumping was
    drawn toward a frame that never came: the jitter of the lab's doors,
    Ripper Roo's and Crash's intros) */
-int c1_interp_mode = 0;
+/* patch 53's test on the console: 1 and 2 both took the lab doors' jitter
+   away; 2 is the default */
+int c1_interp_mode = 2;               /* patch 54: 2 (patch 53's test: the doors' jitter gone) */
 #ifdef C1_HOSTTEST
 static int c1_interp_env = (0);
 #endif
@@ -1403,6 +1405,23 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
       break;
     }
   }
+#ifdef CFLAGS_EXTENSIONS
+  /* CellBandicoot: objects whose script moves them a fixed step each update
+     (not through the speed instructions the 60 fps scaling sees) run their
+     logic at the PSX's rate: Ripper Roo (RRooC: the intro's, subtype 1,
+     and the fight's, whose count of updates ends the intro) went along
+     the intro's path twice as fast at 60 fps, out of the camera's sight
+     (invisible until the fight) and shaking at the start. Drawn every
+     frame all the same. */
+  if (animate && flag && ext_config.fps_mode && !IsOrigTick() && obj->global) {
+    gool_header *h30 = (gool_header*)obj->global->items[0];
+#ifdef C1_HOSTTEST
+    if (h30->type == 37 && !getenv("NO30")) { animate = 0; }
+#else
+    if (h30->type == 37) { animate = 0; }
+#endif
+  }
+#endif
   if (animate && flag) {
 #ifdef CFLAGS_EXTENSIONS
     dbg = GoolObjectDebug(obj);
@@ -1469,6 +1488,13 @@ int GoolObjectUpdate(gool_object *obj, int flag) {
       obj->status_a &= ~GOOL_FLAG_FIRST_FRAME; /* clear first frame flag */
     }
   }
+#ifdef C1_HOSTTEST
+  if (getenv("OBJVIS") && obj->global && ((gool_header*)obj->global->items[0])->type == atoi(getenv("OBJVIS"))) {
+    vec s; GoolProject(&obj->trans, &s);
+    printf("OV f %u ds %d obj %d sub %d st %d sb %x anim %d frame %d disp %x scale %d trans %d %d %d scr %d %d %d\n", frames_elapsed, (int)context.draw_stamp, (int)(obj - objects), (int)obj->subtype, (int)obj->state, (unsigned)obj->status_b,
+      obj->anim_seq ? (int)((gool_anim*)obj->anim_seq)->type : -1, (int)(obj->anim_frame >> 8), (unsigned)cur_display_flags, obj->scale.x, obj->trans.x, obj->trans.y, obj->trans.z, s.x >> 8, s.y >> 8, s.z >> 8);
+  }
+#endif
   /* if object has no anim sequence, is not displayable (visible?), or global display flag is clear */
   if (!obj->anim_seq ||
       (status_b & GOOL_FLAG_INVISIBLE) ||
@@ -3817,6 +3843,10 @@ static inline void GoolOpAudioVoiceCreate(gool_object *obj, uint32_t instruction
   vol = *(int*)GoolTranslateInGop(obj, G_OPA(instruction));
   adio = (eid_t*)GoolTranslateInGop(obj, G_OPB(instruction));
   obj->voice_id = AudioVoiceCreate(obj, adio, vol);
+#ifdef C1_HOSTTEST
+  if (getenv("AUDDBG")) { extern char *NSEIDToString(eid_t);
+    printf("AV f %u title %d obj %s st %d sound %s vol %d voice %d\n", frames_elapsed, title_state, obj->global ? NSEIDToString(obj->global->eid) : "-", (int)obj->state, adio ? NSEIDToString(*adio) : "-", vol, (int)obj->voice_id); }
+#endif
 }
 
 static inline void GoolOpAudioControl(gool_object *obj, uint32_t instruction) {

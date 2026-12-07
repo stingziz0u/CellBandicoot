@@ -82,7 +82,7 @@ The decompilation has no memory card, so CellBandicoot has its own saves:
     stay broken and counted after dying: the gem is still there), boxes
     through checkpoints (they stay broken, the count as the game's: alone
     the gem is lost), an It's About Time style ring around
-    Crash's shadow, better buffer jump, better coyote time (the original
+    Crash's shadow (dark, or one of eight colours), better buffer jump, better coyote time (the original
     already allows some of each, not always), a box counter (top middle,
     after a box breaks and with the HUD button: broken / total, in the
     game's own counter digits);
@@ -109,8 +109,8 @@ view's edges show that the current list leaves out). With `logs.txt`,
 lists of 8 or 16 points, back to the default.
 
 Test toggles with `logs.txt` (a notice says the mode, the log too):
-**Select+Up** the 60 fps models' in-between frames (toward the next frame,
-off, between the frames shown), **Select+Down** each frame finished by the
+**Select+Up** the 60 fps models' in-between frames (between the frames
+shown, the default; toward the next frame, as patches up to 53; off), **Select+Down** each frame finished by the
 RSX before the next, **Select+Triangle** the fill, **Select+R2** its depth
 test, **Select+L3** the SPUs, **Select+R3** the render thread, **L3** the
 renderer (GPU / PSX).

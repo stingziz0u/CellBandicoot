@@ -105,6 +105,7 @@ typedef struct {
     int buffer_jump;
     int coyote;
     int box_counter;
+    int ring_colour;    /* the It's About Time ring: 0 dark (subtracted), the rest colours */
 } c1_qol_t;
 extern c1_qol_t c1_qol;
 /* box subtypes the level's total leaves out (c1_qol.c) */

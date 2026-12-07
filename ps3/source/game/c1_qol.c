@@ -355,6 +355,8 @@ static void qol_test_frame(void)
             for (i = 0; i < 256; i++) if (hist[i]) printf("ENT lid %02x type %d subtype %d: %d\n", ns.ldat->lid, want, i, hist[i]);
         }
     }
+    if (getenv("AUDDBG")) { static int lt = -99; if (lt != title_state) { printf("TS f %u title %d -> %d\n", frames_elapsed, lt, title_state); lt = title_state; } }
+    if (getenv("PROGDBG")) { extern int32_t cur_progress; printf("PG f %u ds %d prog %d crash %d %d %d st %d\n", frames_elapsed, 0, (int)cur_progress, crash ? crash->trans.x : 0, crash ? crash->trans.y : 0, crash ? crash->trans.z : 0, crash ? (int)crash->state : -1); }
     /* CRASHDBG=f: from frame f, Crash's position and speed each frame */
     if (getenv("CRASHDBG") && crash && frames_elapsed >= (uint32_t)atoi(getenv("CRASHDBG")))
         printf("CD f %u st %d trans %d %d %d vel %d %d %d status_a %x b %x c %x state %d zone %08x\n", frames_elapsed, game_state,
@@ -673,7 +675,8 @@ void C1_QolDraw(void *ot)
     if (!c1_qol.shadow_iat || !s || !crash || game_state != GAME_STATE_PLAYING) return;
     if (!paused && c1_shadow_stamp != frames_elapsed) return;     /* none this frame */
     if ((s->status_b & GOOL_FLAG_INVISIBLE) || (crash->status_b & GOOL_FLAG_INVISIBLE)) return;
-    { extern int c1_shadow_on_obj;
+    { extern int c1_shadow_on_obj, c1_ring_colour;
+      c1_ring_colour = c1_qol.ring_colour;
       SwShadowRing(&s->trans, 150, 122, s->size, c1_shadow_on_obj ? 20 : 8, ot, GLGetPrimsTail()); }
 }
 

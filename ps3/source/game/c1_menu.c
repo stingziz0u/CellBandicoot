@@ -109,6 +109,7 @@ static const struct { const char *name; int *v; } s_cfg[] = {
     { "qol_gem_deaths", &c1_qol.gem_deaths },    { "qol_boxes_stay", &c1_qol.boxes_stay },
     { "qol_shadow_ring", &c1_qol.shadow_iat },   { "qol_buffer_jump", &c1_qol.buffer_jump },
     { "qol_coyote", &c1_qol.coyote },            { "qol_box_counter", &c1_qol.box_counter },
+    { "qol_ring_colour", &c1_qol.ring_colour },
 };
 #define NCFG (int)(sizeof(s_cfg) / sizeof(s_cfg[0]))
 
@@ -172,6 +173,7 @@ static void options_load(void)
     c1_qol.gem_deaths = c1_qol.gem_deaths != 0;   c1_qol.boxes_stay = c1_qol.boxes_stay != 0;
     c1_qol.shadow_iat = c1_qol.shadow_iat != 0;   c1_qol.buffer_jump = c1_qol.buffer_jump != 0;
     c1_qol.coyote = c1_qol.coyote != 0;           c1_qol.box_counter = c1_qol.box_counter != 0;
+    if (c1_qol.ring_colour < 0 || c1_qol.ring_colour > 8) c1_qol.ring_colour = 0;
 }
 
 int C1_MenuFps60(void) { return s_opt.fps60; }
@@ -473,6 +475,7 @@ enum { ACT_NONE, ACT_BACK, ACT_DISPLAY, ACT_AUDIO, ACT_CONTROLS, ACT_SAVE, ACT_L
        ACT_QOL, ACT_REBIND, ACT_STICK, ACT_RESTORE };
 
 static const char *const k_offon[] = { "Off", "On" };
+static const char *const k_ring[] = { "Dark", "White", "Yellow", "Orange", "Red", "Green", "Cyan", "Blue", "Purple" };
 static const char *const k_aspect[] = { "4:3", "16:9" };
 static const char *const k_fps[] = { "30", "60" };
 static const char *const k_renderer[] = { "GPU", "PSX (CPU)" };
@@ -820,6 +823,8 @@ static int run_options(int in_game, int *first)
                   "AFTER DYING THE BROKEN BOXES STAY BROKEN\n(ALONE THE GEM IS LOST, AS IN THE GAME)" },
                 { "It's About Time style shadow", &c1_qol.shadow_iat, 0, 1, k_offon, 0,
                   "A MARKED RING AROUND CRASH'S SHADOW\nTO JUDGE THE LANDINGS" },
+                { "Ring colour", &c1_qol.ring_colour, 0, 8, k_ring, 0,
+                  "THE COLOUR OF THE RING AROUND CRASH'S SHADOW\n(DARK: AS A SHADOW)" },
                 { "Better buffer jump", &c1_qol.buffer_jump, 0, 1, k_offon, 0,
                   "THE ORIGINAL SOMETIMES KEEPS A JUMP PRESSED\nJUST BEFORE LANDING: THIS ALWAYS DOES" },
                 { "Better coyote time", &c1_qol.coyote, 0, 1, k_offon, 0,
@@ -829,7 +834,7 @@ static int run_options(int in_game, int *first)
                 { "Back", NULL, 0, 0, NULL, ACT_BACK },
             };
             s_val_x = 410;
-            run_items("QOL CHANGES", it, 7, first);
+            run_items("QOL CHANGES", it, 8, first);
             s_val_x = 300;
         }
         else if (act == ACT_SAVE) {

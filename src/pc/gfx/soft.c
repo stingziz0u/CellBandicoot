@@ -2348,6 +2348,7 @@ void SwDrawWallMap(uint32_t *wall_bitmap, void *ot, void * P32 *prims_tail) {
 /* CellBandicoot (Options, QoL: It's About Time style shadow): a dark ring
    around Crash's shadow, flat on what the shadow lies on, in the table at
    the shadow's own depth. pos in the objects' units; radii >> 8. */
+int c1_ring_colour = 0;               /* c1_qol.c: 0 dark, 1.. the Options' colours */
 void SwShadowRing(vec *pos, int r_out, int r_in, int size, int bias, void *ot, void * P32 *prims_tail) {
   static const int16_t k_cs[17][2] = {
     {4096,0},{3784,1567},{2896,2896},{1567,3784},{0,4096},{-1567,3784},{-2896,2896},{-3784,1567},
@@ -2368,7 +2369,11 @@ void SwShadowRing(vec *pos, int r_out, int r_in, int size, int bias, void *ot, v
     u.z = (pos->z >> 8) + (k_cs[i][1] * r_in >> 12) - (cam_trans.z >> 8);
     ok[i] = ok[i] && SwRotTransPers(&u, &in[i], &zero, &ms_cam_rot, &params.screen, params.screen_proj);
   }
-  color.r = 120; color.g = 120; color.b = 120;   /* subtracted: a dark ring */
+  /* subtracted: a dark ring; or (Options, QoL) a colour over the ground */
+  static const uint8_t k_ring[9][3] = { {120,120,120}, {255,255,255}, {255,230,40}, {255,140,20},
+    {240,40,40}, {60,230,60}, {40,220,240}, {60,110,255}, {190,70,255} };
+  int rc = c1_ring_colour >= 0 && c1_ring_colour < 9 ? c1_ring_colour : 0;
+  color.r = k_ring[rc][0]; color.g = k_ring[rc][1]; color.b = k_ring[rc][2];
   far = size + 0x800 - params.screen_proj/2;
   /* one slot for the whole ring, from its centre, a few nearer than the
      shadow (a larger index is nearer): sloping floors cut it otherwise */
@@ -2385,7 +2390,7 @@ void SwShadowRing(vec *pos, int r_out, int r_in, int size, int bias, void *ot, v
     prim->verts[2] = in[i]; prim->verts[3] = in[i+1];
     prim->colors[0] = prim->colors[1] = prim->colors[2] = prim->colors[3] = Rgb8ToA32(color);
     prim->texid = -1;
-    prim->flags = 2 | PRIM_FLAG_DECAL;
+    prim->flags = (rc ? 3 : 2) | PRIM_FLAG_DECAL;   /* a colour: solid */
     prim->next = ((poly4i * P32 *)ot)[z_idx];
     prim->type = 3;
     ((poly4i * P32 *)ot)[z_idx] = prim;
