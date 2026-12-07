@@ -237,12 +237,6 @@ int C1_FontGlyph(void *font_p, int c, texinfo *info, int *width) {
   info->tpage = font->tpage;
   return 1;
 }
-/* its height (in the same units as the width), after C1_FontGlyph */
-int C1_FontGlyphHeight(void *font_p, int c) {
-  gool_font *font = (gool_font*)font_p;
-  if (!font || c < 0x20 || c >= 0x20 + 63 || c - 0x20 >= ((uint8_t*)font)[2]) { return 0; }
-  return font->glyphs[c - 0x20].height;
-}
 /* the HUD counters' font (the digits of the wumpas' and lives' counters):
    from one of their digit objects (DispC, subtype 10), shown or not, as
    GoolTextObjectTransform finds it; 0 when there is none (c1_qol.c's box

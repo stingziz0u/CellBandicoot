@@ -92,8 +92,10 @@ Crash's shadow falls on boxes and platforms too (before patch 41 it fell
 through them to the ground below), and on enemies and boxes it is drawn over
 their top (patch 45), as is the QoL ring.
 
-Frames are shown at the screen's retrace only (no tearing; a frame that
-misses one waits for the next).
+Frames are shown at the screen's retrace only (a frame that misses one
+waits for the next). Textures are written only once the RSX has drawn
+everything before (a texture page loaded while a level scrolls no longer
+changes under the frame being drawn).
 
 At 16:9 the wumpa and lives counters sit at the screen's sides; the rest of
 the HUD that waits past the 4:3 view's sides (the bonus tokens' row) stays

@@ -227,11 +227,40 @@ static int tex_alloc(rtex_t *t, int w, int h)
     return 0;
 }
 
+/* The RSX's progress: a backend label, written once everything before it
+ * in the commands is drawn. The textures are written by the CPU straight
+ * into the RSX's memory; the RSX draws the frame before while this thread
+ * makes the next one: a texture written then (a page loaded as a level
+ * scrolls: the atlas's place of the page it replaces) changed under the
+ * frame being drawn, its polygons with the new texels in rows. Before the
+ * first texture write after anything was drawn: the RSX done with it all. */
+#define TEX_LABEL 200
+static u32 s_lbl_seq = 0;
+static int s_tex_idle = 0;          /* nothing drawn since the RSX was seen idle */
+unsigned long long c1_rsx_texwait_us = 0;
+
+static void rsx_idle(void)
+{
+    gcmContextData *ctx = PS3_Video_Context();
+    volatile u32 *lbl = (volatile u32 *)gcmGetLabelAddress(TEX_LABEL);
+    u64 t0 = sysGetSystemTime();
+    int w = 0;
+
+    if (!ctx || !lbl) return;
+    s_lbl_seq++;
+    rsxSetWriteBackendLabel(ctx, TEX_LABEL, s_lbl_seq);
+    rsxFlushBuffer(ctx);
+    while (*lbl != s_lbl_seq && ++w < 20000) usleep(10);
+    if (w >= 20000) ps3_log("[rsx] WARNING: the RSX did not reach the texture label in time");
+    c1_rsx_texwait_us += sysGetSystemTime() - t0;
+}
+
 static void tex_write(rtex_t *t, int x, int y, int w, int h, const uint32_t *pix)
 {
     int i, j;
 
     if (!pix || x < 0 || y < 0 || x + w > t->w || y + h > t->h) return;
+    if (!s_tex_idle) { rsx_idle(); s_tex_idle = 1; }
     for (j = 0; j < h; j++) {
         u32 *dst = (u32 *)((uint8_t *)t->data + (u32)(y + j) * t->pitch) + x;
         const uint32_t *src = pix + (u32)j * (u32)w;
@@ -368,6 +397,7 @@ static void clear_black(gcmContextData *ctx, u32 w, u32 h)
     rsxSetColorMask(ctx, GCM_COLOR_MASK_R | GCM_COLOR_MASK_G |
                          GCM_COLOR_MASK_B | GCM_COLOR_MASK_A);
     rsxSetDepthWriteEnable(ctx, GCM_TRUE);
+    rsxSetStencilMask(ctx, 0xff);          /* every bit of the marks cleared */
     rsxSetClearColor(ctx, 0xff000000u);
     rsxSetClearDepthStencil(ctx, 0xffffff00u);
     rsxClearSurface(ctx, GCM_CLEAR_R | GCM_CLEAR_G | GCM_CLEAR_B |
@@ -413,6 +443,9 @@ static void rx_BeginFrame(void)
 
     PS3_Video_BeginFrame();
     s_in_frame = 1;
+    s_tex_idle = 0;                       /* the frames before may still be drawing */
+    { static int lbl_init = 0;            /* the label from a known value */
+      if (!lbl_init) { volatile u32 *l = (volatile u32 *)gcmGetLabelAddress(TEX_LABEL); if (l) *l = 0; lbl_init = 1; } }
     s_seg  = (u32)PS3_Video_FrameIndex() % RING_SEGMENTS;
     s_head = 0;
 
@@ -443,9 +476,12 @@ static void rx_BeginFrame(void)
 
     s_frames++;
     if ((s_frames % 600) == 1)
-        ps3_logf("[rsx] frame %u: last frame %u draws, %u vertices; %u KB of textures",
+    {
+        ps3_logf("[rsx] frame %u: last frame %u draws, %u vertices; %u KB of textures; waiting for the RSX before texture writes %.2f ms a frame",
                  (unsigned)s_frames, (unsigned)s_draws, (unsigned)s_verts,
-                 (unsigned)(s_tex_bytes / 1024));
+                 (unsigned)(s_tex_bytes / 1024), (double)c1_rsx_texwait_us / 1000.0 / 600.0);
+        c1_rsx_texwait_us = 0;
+    }
     s_draws = 0;
     s_verts = 0;
 }
@@ -605,6 +641,7 @@ static void draw_verts(const c1_dvert_t *v, int n, rtex_t *tex, int blend, int s
 
     if (!s_ready || !ctx || n < 3) return;
     if (!s_in_frame) rx_BeginFrame();
+    s_tex_idle = 0;
 
     bytes = (u32)n * (u32)sizeof(rvert_t);
     if (s_head + bytes > RING_SEG_SIZE) {
@@ -699,6 +736,7 @@ static void draw_verts3(const c1_gvert_t *v, int n, rtex_t *tex, int blend, int 
 
     if (!s_ready || !ctx || n < 3) return;
     if (!s_in_frame) rx_BeginFrame();
+    s_tex_idle = 0;
 
     bytes = (u32)n * (u32)sizeof(rvert3_t);
     if (s_head + bytes > RING_SEG_SIZE) {
@@ -722,7 +760,21 @@ static void draw_verts3(const c1_gvert_t *v, int n, rtex_t *tex, int blend, int 
         o->v = v[i].v;
         o->col[0] = v[i].r; o->col[1] = v[i].g; o->col[2] = v[i].b; o->col[3] = v[i].a;
         o->par[0] = p0; o->par[1] = p1; o->par[2] = p2; o->par[3] = p3;
-        memcpy(o->r, s_xf[m], sizeof(o->r));
+        if (m < 2 && p2 == 255 && v[i].z > 0.0f) {
+            /* a primitive the game put on the screen itself (a sprite, the
+               QoL ring, a world polygon done the PSX's way) where its depth
+               counts: the screen's rows have w 1, so c1_vp3's depth was
+               1 - 32 and the RSX clipped it all (the bonus token, the ring
+               never seen). Homogeneous at its own depth (the PSX's z, as
+               the worlds' w): the same place on the screen, its depth
+               right; 0.4% nearer in the decal pass, as soft.c's */
+            float zz = v[i].z * (s_depth == C1_DEPTH_DECAL ? 0.996f : 1.0f);
+            int k;
+            for (k = 0; k < 8; k++) o->r[k] = s_xf[m][k] * zz;
+            o->r[8] = o->r[9] = o->r[10] = 0.0f;
+            o->r[11] = zz;
+        }
+        else memcpy(o->r, s_xf[m], sizeof(o->r));
     }
     s_head = (s_head + bytes + 15u) & ~15u;
 

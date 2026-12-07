@@ -35,7 +35,7 @@
 /* the box counter in the game's digits (gool.c, c1_play.c) */
 void *C1_HudDigitsFont(void);
 int  C1_FontGlyph(void *font, int c, texinfo *info, int *width);
-int  C1_FontGlyphHeight(void *font, int c);
+
 void C1P_DrawGlyph(float x0, float y0, float x1, float y1, int texid, const fvec *uv, int r, int g, int b);
 void C1P_DrawSlash(float cx, float cy, float h, int done);
 
@@ -753,14 +753,16 @@ void C1_QolHud(void)
         if (getenv("FONTDBG")) { static void *lf = (void*)1; if (lf != font) { printf("QT hud font %p\n", font); lf = font; } }
 #endif
         texinfo info;
-        int gw, gh;
+        int gw;
         for (i = 0; ok && i < len; i++) {
             if (buf[i] == '/') { adv[i] = H * 0.55f; }
-            else if (C1_FontGlyph(font, buf[i], &info, &gw) && gw > 0
-                  && (gh = C1_FontGlyphHeight(font, buf[i])) > 0) { adv[i] = H * gw / gh * 0.92f; }
+            else if (C1_FontGlyph(font, buf[i], &info, &gw) && gw > 0) { adv[i] = H * gw / 400.0f; }
             else ok = 0;
             if (ok) total_w += adv[i];
         }
+#ifdef C1_HOSTTEST
+        if (getenv("FONTDBG")) { static int lo = -1; { texinfo t2; int w2 = -1, has = font ? C1_FontGlyph(font, 0x30, &t2, &w2) : -2; if (lo != ok * 100 + has) { printf("QT hud digits ok %d has %d w %d\n", ok, has, w2); lo = ok * 100 + has; } } }
+#endif
         if (ok) {
             cx = 256.0f - total_w / 2;
             for (i = 0; i < len; i++) {
@@ -768,9 +770,8 @@ void C1_QolHud(void)
                 else if (C1_FontGlyph(font, buf[i], &info, &gw)) {
                     fvec uv[4];
                     int texid = TextureLoad(&info, &uv);
-                    gh = C1_FontGlyphHeight(font, buf[i]);
-                    if (texid > 0)
-                        C1P_DrawGlyph(cx, 14.0f, cx + H * gw / gh, 14.0f + H, texid, uv,
+                    if (texid > 0)   /* square, as GoolTextStringTransform's 400 x 400 */
+                        C1P_DrawGlyph(cx, 14.0f, cx + H, 14.0f + H, texid, uv,
                                       n >= total ? 90 : 128, 128, n >= total ? 90 : 128);
                 }
                 cx += adv[i];
