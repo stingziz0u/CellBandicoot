@@ -1012,13 +1012,21 @@ void GLUpdate(void)
         C1TR('h', 0, 0, 0);
         C1P_FrameDrawn();
         C1TR('m', 0, 0, 0);
-        C1_MenuFrame();                           /* Options, saves (c1_menu.c) */
         {
-            unsigned long long t_drawn = C1_TimeUs();
+            unsigned long long t_menu = C1_TimeUs(), t_drawn;
+            C1_MenuFrame();                       /* Options, saves (c1_menu.c) */
+            t_drawn = C1_TimeUs();
             C1TR('Y', 0, 0, 0);
             PS3_Rsx_EndFrame();
             C1TR('y', 0, 0, 0);
-            PerfFrame(t_in + t_pace, t_drawn, C1_TimeUs(), t_pace);
+            /* patch 58: a menu was open (its frames are its own): not one
+               slow frame of the game's of seconds */
+            if (t_drawn - t_menu > 100000) {
+                unsigned long long a, b, c, d;
+                PS3_Rsx_Stats(&a, &b, &c, &d);
+                s_perf.out = 0;
+            }
+            else PerfFrame(t_in + t_pace, t_drawn, C1_TimeUs(), t_pace);
         }
         ++frame;
         if (C1_FrameHook(frame, 0)) done = 1;

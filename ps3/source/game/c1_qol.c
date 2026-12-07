@@ -65,6 +65,18 @@ int c1_fly;
 static int32_t s_fly_y;
 static uint32_t s_fly_f;
 static lid_t s_fly_lid = (lid_t)-1;
+static int s_fly_armed;      /* R1 or L1 pressed since the level's start or a restart */
+
+/* patch 58: not in the title's level (the map), the level's end (the boxes
+   left fall on Crash: their event was turned away, one stayed over his head
+   and he stood idle) or the intro */
+static int fly_lid_ok(void)
+{
+    lid_t l;
+    if (!ns.ldat) return 0;
+    l = ns.ldat->lid;
+    return l != LID_TITLE && l != LID_LEVELEND && l != LID_INTRO;
+}
 
 #ifdef C1_HOSTTEST
 #define FLY_ON() (c1_fly || getenv("FLYTEST"))
@@ -74,7 +86,7 @@ static lid_t s_fly_lid = (lid_t)-1;
 
 int C1_FlyBlocks(uint32_t event)
 {
-    if (!FLY_ON() || game_state != GAME_STATE_PLAYING || !ns.ldat || ns.ldat->lid == LID_TITLE) return 0;
+    if (!FLY_ON() || game_state != GAME_STATE_PLAYING || !fly_lid_ok()) return 0;
     switch (event) {
     case 0x300:  /* hit */
     case 0x700:  /* hit (Papu Papu, Cortex Power) */
@@ -99,7 +111,7 @@ static void C1_FlyPad(pad *pd)
     int32_t step, y = crash->trans.y;
     int up = (pd->held & PSX_R1) != 0, down = (pd->held & PSX_L1) != 0;
 
-    if (!FLY_ON() || !ns.ldat || ns.ldat->lid == LID_TITLE) return;   /* not the island map */
+    if (!FLY_ON() || !fly_lid_ok()) return;
 #ifdef C1_HOSTTEST
     if (getenv("FLYSIM")) {   /* up for 2 s, then kept 6 s, down for 1 s, kept again */
         uint32_t f = frames_elapsed % 600;
@@ -112,14 +124,18 @@ static void C1_FlyPad(pad *pd)
             printf("FLYHIT f %u st %d\n", frames_elapsed, (int)crash->state); }
     }
 #endif
-    /* a new level, a death's restart (put back somewhere else), a long
-       pause: from where he is */
-    if (ns.ldat->lid != s_fly_lid || frames_elapsed - s_fly_f > 4
-        || y - s_fly_y > 0x100000 || s_fly_y - y > 0x100000) {
+    /* a new level, a restart (put back somewhere else): on his own until R1
+       or L1 (patch 58: the levels that start with Crash coming down, as
+       Jungle Rollers, held him in the air: the start never ended, no
+       control); a long pause: from where he is */
+    if (ns.ldat->lid != s_fly_lid || y - s_fly_y > 0x100000 || s_fly_y - y > 0x100000) {
         s_fly_lid = ns.ldat->lid;
-        s_fly_y = y;
+        s_fly_armed = 0;
     }
+    if (!s_fly_armed || frames_elapsed - s_fly_f > 4) s_fly_y = y;
     s_fly_f = frames_elapsed;
+    if (up || down) s_fly_armed = 1;
+    if (!s_fly_armed) return;
     if (y > s_fly_y) s_fly_y = y;          /* the floor, a jump: higher */
     /* 6 units a second (a jump's height in about half a second) */
     step = (int32_t)(0x3000 * (ext_config.fps_mode ? context.ticks_per_frame / 34.0 : 1.0));

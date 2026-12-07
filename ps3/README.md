@@ -152,9 +152,12 @@ gool.c's list of objects run at 30 Hz).
 
 With `USRDIR/flyingtest.txt` (it can be empty; `logs.txt` not needed), Crash
 flies as in ROTT's fly mode, to go through every level fast: **R1** up,
-**L1** down, neither keeps the height (walking and spinning as ever, the
+**L1** down, neither keeps the height (from the first R1 or L1 of the
+level or after a restart: until then he falls as ever, so the levels that
+start with him coming down end their start) (walking and spinning as ever, the
 floor still holds him). Nothing hurts or kills him (hits, falls, water,
-explosions, squashes...). Not on the island map. Remove the file to play
+explosions, squashes...). Not on the island map, the level's end (the boxes left fall on him) or the
+intro. Remove the file to play
 normally. hosttest:
 `FLYTEST=1` (`FLYSIM=1` up and down by itself, `FLYHIT=1` hurts him,
 `FLYDBG=1` the heights).
