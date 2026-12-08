@@ -98,13 +98,25 @@ everything before (a texture page loaded while a level scrolls no longer
 changes under the frame being drawn).
 
 At 16:9 the world past the original's 4:3 picture is drawn by the game
-(the "fill"): at the sides by depth against the original's picture, and in
-the outer parts of the 4:3 picture too, its solid polygons only (patch 60:
-before, a far wall of the original's that reached the edge stood in front
-of a nearer tree of the fill's, blocks of wall through the trunks in the
-side-on levels and bonus rounds). See-through ones (plants, leaves) are
-never drawn over by the fill. **Select+Triangle** (logs.txt) cycles the
-fill's tests; its last one, every mark cleared, is the old test.
+(the "fill"): at the sides, and in a band along the 4:3 picture's own
+edges, by depth against the original's picture (patch 60: before, a far
+wall of the original's that reached the edge stood in front of a nearer
+tree of the fill's, blocks of wall through the trunks in the side-on levels
+and bonus rounds). Inside the rest of the 4:3 picture the fill only shows
+where the original drew nothing (patch 61: patch 60 drew it by depth there
+too: a plant over the planks, the drum under them lit otherwise, planks
+coming and going). See-through ones (plants, leaves) are never drawn over
+by the fill, nor are the fill's own see-through ones drawn over the
+original's solid ones at the sides; glows and shades (adding and
+subtracting ones) no longer keep the fill out (patch 61: under the bonus
+rounds' planks the shade showed the sky instead of the drum at the sides).
+
+4:3 keeps its own rules (patch 61): at 60 fps the fill only covers the
+band along the picture's edges, as at the 16:9 sides; none of 16:9's own
+(every zone in memory, the sides), and no sky of the fill's (blue blocks
+at the top corners of the bonus rounds, where the original has none).
+**Select+Triangle** (logs.txt) cycles the fill's tests; its last one,
+every mark cleared, is the old test.
 
 At 16:9 the wumpa and lives counters sit at the screen's sides; the rest of
 the HUD that waits past the 4:3 view's sides (the bonus tokens' row) stays
@@ -156,7 +168,13 @@ build the in-between frames wrote outside their array before patch 57).
 `RASTER=<dir>` (hosttest) draws the GPU renderer's frames as the RSX would
 (depth, stencil, textures) into PPM pictures (`RASTERFROM`, `RASTERTO`,
 `RASTEREVERY`; `DIAGVIEW`, `FILLMODE` as the Select toggles); `POLYLOG=1`
-every world polygon drawn and why one was left out.
+every world polygon drawn and why one was left out. `RASTEROVER=1` also
+writes `o*.ppm`, where the fill covered the original's own depth, coloured
+by how much nearer it was; `FILLBANDCLR=0`, `OLDFX=1`, `INOPQ=1`, `SKY43=1`
+bring back patch 60's fill (the band, the glows' mark, the 4:3 picture's
+outer parts, 4:3's sky); `CAMLOG=1` prints the camera's zone and place
+each frame (as Select+R1's `[dump]`); `FILLBIAS=<f>` the raster's fill depth
+margin (0.02, as c1_vp3.vcg's).
 `POSLOG=1` prints every object's position each 30 Hz frame (the 30/60 fps
 scan: the same object's way per frame at 30 and at 60; `NO30=1` turns off
 gool.c's list of objects run at 30 Hz).

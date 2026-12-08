@@ -81,6 +81,11 @@ static int s_rec_xf_n = 0;
 /* the 16:9 depth test (ot_draw): the batch's mode (-1: none, as before),
  * the next primitive's, and whether its vertices carry their depth */
 static int s_dmode = -1, s_dmode_next = -1, s_dz = 0, s_dfill = 0, s_ddecal = 0;
+#ifdef C1_HOSTTEST
+static int s_markfx = 1;                     /* OLDFX: patch 60's marks */
+#else
+#define s_markfx 1
+#endif
 
 unsigned c1_rt_draws[2], c1_rt_verts[2];   /* the last frame's draws and vertices: the list, the fill ([perf]) */
 static int s_pass_fill = 0;
@@ -225,6 +230,7 @@ typedef struct {
     int all;                                 /* c1_fill_noband: the fill everywhere (the test) */
     int over;                                /* c1_fill_over: over the list at the sides by depth */
     int testff;                              /* c1_fill_testff: the test, every mark cleared */
+    int band;                                /* c1_fill_band: the 4:3 edges' band, PSX pixels (patch 61) */
     int trace;                               /* c1_trace_on: the crash trace (logs.txt) */
     unsigned frame;                          /* the game's frame (the trace's) */
     /* then: uint32_t prims[n]; float xf[xf_n][C1_XF_FLOATS]; float kz[xf_n] */
@@ -357,6 +363,9 @@ static void ot_draw(void *arg)
     int k, i, pass;
 
     s_job = j;
+#ifdef C1_HOSTTEST
+    s_markfx = !getenv("OLDFX");
+#endif
     s_keep_min = ~(uintptr_t)0; s_keep_max = 0;
     for (k = 0; k < j->keep_n; k++) {
         if (j->keep_lo[k] < s_keep_min) s_keep_min = j->keep_lo[k];
@@ -412,11 +421,13 @@ static void ot_draw(void *arg)
         /* the marks cleared: everywhere for the test (mode 6), at the sides
            for Select+Square (patch 39's way: there the depth alone decides);
            by default kept everywhere */
-        /* patch 60: everywhere (16:9's default, c1_fill_inopq) the opaque
-           list's marks (4) and the sky's (2) cleared, the depth deciding;
-           the see-through ones' (1) kept: no fill over a plant of the
-           list's. The test (fill mode 5): every mark, as before */
-        if (j->all) PS3_Rsx_FillBand(0.0f, j->testff ? 0xff : 0x06);
+        /* the test (fill mode 5): every mark, everywhere. Patch 60 did it
+           for the opaque ones in 16:9's default too: inside the 4:3 view
+           the fill then stood in front of the list's own picture by depth
+           (patch 60's video 37: a plant over the planks, the drum under
+           them lit otherwise, planks coming and going); patch 61: only at
+           the sides and in the 4:3 edges' band (j->band) */
+        if (j->all) PS3_Rsx_FillBand(0.0f, j->testff ? 0xff : 0x0e, 0);
         /* patch 60: at the sides the opaque list's marks (4) cleared too,
            with the sky's (2): there the depth decides between the list and
            the fill. Kept, a far wall of the list's that reached past the
@@ -424,8 +435,12 @@ static void ot_draw(void *arg)
            levels and bonus rounds in 16:9: blocks of the wall through the
            trunks, coming and going as the list changed; patch 58's videos;
            the test mode, every mark cleared, had them right). The
-           see-through ones' (1) stay: plants. */
-        else PS3_Rsx_FillBand(j->zoom, j->over ? 0xff : 0x06);
+           see-through ones' (1) stay: plants. Patch 61: the adding and
+           subtracting ones' (8) too (the shade under the bonus rounds'
+           planks kept the drum out at the sides: the sky under it); and
+           the same in the band at the 4:3 view's own edges (4:3 too: the
+           list's edge there is the PSX's, the same blocks) */
+        else PS3_Rsx_FillBand(j->zoom, j->over ? 0xff : 0x0e, j->band);
     }
     for (k = 0; k < j->n; k++) {
         prim_struct *prim = (prim_struct *)(uintptr_t)list[k];
@@ -475,6 +490,11 @@ static void ot_draw(void *arg)
             else if (flat) s_dmode_next = opaque ? C1_DEPTH_WRITE_NEAR : C1_DEPTH_MARK;   /* the HUD: depth 0 */
             else if (pf & (PRIM_FLAG_SKY | PRIM_FLAG_BACKDROP))
                 s_dmode_next = C1_DEPTH_MARK_SKY;   /* the sky: the fill over it at the sides only */
+            /* patch 61: the adding and subtracting ones (glows, shades) their
+               own mark: at the sides they keep no fill out (the blending
+               ones, leaves and plants, do) */
+            else if (!opaque && ((pf & 3) == 1 || (pf & 3) == 2) && !(pf & PRIM_FLAG_HIGHLIGHT) && s_markfx)
+                s_dmode_next = C1_DEPTH_MARK_FX;
             else if (!opaque || (pf & PRIM_FLAG_HIGHLIGHT))
                 s_dmode_next = C1_DEPTH_MARK;  /* as c1's gl.c: no depth written; marked */
             /* the GPU renderer: an opaque primitive the game put on the
@@ -567,6 +587,7 @@ void C1P_DrawOT(void)
     j->depth = c1_depth_on;
     j->diag = c1_diag_view;
     { extern int c1_fill_noband, c1_fill_over, c1_fill_testff; j->all = c1_fill_noband; j->over = c1_fill_over; j->testff = c1_fill_testff; }
+    { extern int c1_fill_band; j->band = c1_fill_band; }
     { extern int c1_trace_on; j->trace = c1_trace_on; j->frame = s_fly_frame; }
     list = (uint32_t *)(j + 1);
     memcpy(list, s_lin, (size_t)n * 4);

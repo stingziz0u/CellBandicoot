@@ -129,7 +129,7 @@ void C1R_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade);
 void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
 { C1R_Draw3(v, n, tex, blend, shade); }
 void C1R_Depth(int mode); void PS3_Rsx_Depth(int m) { C1R_Depth(m); }
-void C1R_FillBand(float zoom, int marks); void PS3_Rsx_FillBand(float z, int m) { C1R_FillBand(z, m); }
+void C1R_FillBand(float zoom, int marks, int band); void PS3_Rsx_FillBand(float z, int m, int b) { C1R_FillBand(z, m, b); }
 void PS3_Video_RequestShot(const char *path) { (void)path; }
 void PS3_Rsx_Image(int w, int h, const uint32_t *pix, int x, int y)
 { (void)w; (void)h; (void)pix; (void)x; (void)y; }

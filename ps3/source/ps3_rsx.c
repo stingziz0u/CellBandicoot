@@ -515,7 +515,7 @@ void PS3_Rsx_Depth(int mode)
     }
     else {
         rsxSetDepthTestEnable(ctx, GCM_TRUE);
-        int mark = mode == C1_DEPTH_MARK || mode == C1_DEPTH_MARK_SKY;
+        int mark = mode == C1_DEPTH_MARK || mode == C1_DEPTH_MARK_SKY || mode == C1_DEPTH_MARK_FX;
         rsxSetDepthFunc(ctx, mode == C1_DEPTH_WRITE || mode == C1_DEPTH_WRITE_NEAR || mark ? GCM_ALWAYS : GCM_LESS);
         rsxSetDepthWriteEnable(ctx, mode == C1_DEPTH_TEST_NOWRITE || mark ? GCM_FALSE : GCM_TRUE);
         rsxSetAlphaFunc(ctx, GCM_GREATER, 0);
@@ -531,7 +531,15 @@ void PS3_Rsx_Depth(int mode)
                are cleared (PS3_Rsx_FillBand), there the depth decides
                against them; behind a see-through one (leaves, plants: no
                depth of theirs) the fill still does not draw */
-            rsxSetStencilFunc(ctx, GCM_ALWAYS, mode == C1_DEPTH_MARK ? 1 : 4, 0xff);
+            /* patch 61: the opaque ones 0x14: 4 (cleared at the sides and
+               the 4:3 edges' band, PS3_Rsx_FillBand) and 0x10 (kept: the
+               fill's see-through ones not over them there) */
+            rsxSetStencilFunc(ctx, GCM_ALWAYS, mode == C1_DEPTH_MARK ? 0x01 : 0x14, 0xff);
+            rsxSetStencilOp(ctx, GCM_KEEP, GCM_KEEP, GCM_REPLACE);
+        }
+        else if (mode == C1_DEPTH_MARK_FX) {     /* patch 61: bit 8 only, over what is there */
+            rsxSetStencilFunc(ctx, GCM_ALWAYS, 0x08, 0xff);
+            rsxSetStencilMask(ctx, 0x08);
             rsxSetStencilOp(ctx, GCM_KEEP, GCM_KEEP, GCM_REPLACE);
         }
         else if (mode == C1_DEPTH_MARK_SKY) {    /* bit 2 only: a list's mark over it stays */
@@ -540,7 +548,9 @@ void PS3_Rsx_Depth(int mode)
             rsxSetStencilOp(ctx, GCM_KEEP, GCM_KEEP, GCM_REPLACE);
         }
         else {
-            rsxSetStencilFunc(ctx, GCM_EQUAL, 0, 0xff);
+            /* the fill: no mark (0x10 apart for its opaque ones: where the
+               list's opaque mark was cleared, the depth decides) */
+            rsxSetStencilFunc(ctx, GCM_EQUAL, 0, mode == C1_DEPTH_TEST ? 0x0f : 0x1f);
             rsxSetStencilOp(ctx, GCM_KEEP, GCM_KEEP, GCM_KEEP);
         }
     }
@@ -553,17 +563,20 @@ void PS3_Rsx_Depth(int mode)
  * they showed in front, flickering as the list changed (patch 32's video
  * 24). The list's opaque polygons marked the stencil (PS3_Rsx_Depth); here
  * the marks at the sides are cleared: there the depth alone decides. */
-void PS3_Rsx_FillBand(float zoom, int marks)
+void PS3_Rsx_FillBand(float zoom, int marks, int band)
 {
     gcmContextData *ctx = PS3_Video_Context();
     u32 vx = s_off ? 0 : s_vx, vw = s_off ? s_rw : s_vw;
     u32 sw = s_off ? s_rw : PS3_Video_Width(), sh = s_off ? s_rh : PS3_Video_Height();
-    float half = 256.0f * zoom * s_xscale;           /* clip space */
+    /* patch 61: the 4:3 view less its edges' band (band PSX pixels each
+       side): in 4:3 the band alone, in 16:9 the sides and the band */
+    float half = (256.0f - (float)band) * zoom * s_xscale;   /* clip space */
     int a, b;
 
     if (!s_ready || !ctx) return;
     if (!s_in_frame) rx_BeginFrame();
-    if (half >= 1.0f) return;                        /* the 4:3 view is all */
+    if (half >= 1.0f) return;                        /* nothing outside it */
+    if (half < 0.0f) half = 0.0f;
     a = (int)((1.0f - half) * 0.5f * (float)vw);     /* the left side's end */
     b = (int)((1.0f + half) * 0.5f * (float)vw + 0.999f);   /* the right side's start */
     rsxSetStencilMask(ctx, (u32)marks);       /* only these bits cleared */
@@ -736,7 +749,7 @@ static void draw_verts3(const c1_gvert_t *v, int n, rtex_t *tex, int blend, int 
     rvert3_t *o;
     uint8_t p0 = shade == C1_SHADE_COLOR ? 0 : 255;
     uint8_t p1 = shade == C1_SHADE_TEX2X ? 255 : 0;
-    uint8_t p2 = s_depth == C1_DEPTH_OFF || s_depth == C1_DEPTH_MARK || s_depth == C1_DEPTH_MARK_SKY ? 0
+    uint8_t p2 = s_depth == C1_DEPTH_OFF || s_depth == C1_DEPTH_MARK || s_depth == C1_DEPTH_MARK_SKY || s_depth == C1_DEPTH_MARK_FX ? 0
                : s_depth == C1_DEPTH_WRITE_NEAR ? 128 : 255;   /* c1_vp3's z */
     uint8_t p3 = s_depth == C1_DEPTH_TEST || s_depth == C1_DEPTH_TEST_NOWRITE ? 255 : 0;  /* the fill's 2% */
     int i, m;

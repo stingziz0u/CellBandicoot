@@ -1194,6 +1194,16 @@ static int fill_nb_n;
    thirds of the fill's polygons, the 16:9's frame drops at 60 fps (patch
    48's report). Off since patch 49: the fill is the sides' again. */
 int c1_fill_inband = 0;
+/* patch 61: the band at the 4:3 view's edges (PSX pixels) where the list's
+   marks are cleared as at the 16:9 sides (c1_play.c): the depth decides
+   there between the list and the fill; 0 the fill only where the list drew
+   nothing, as before (c1_glue.c: the default fill mode's) */
+int c1_fill_band = FILL_EDGE;
+/* patch 61: 4:3's own rules (c1_glue.c): no sky of the fill's, and the
+   list's sky polygons the PSX culls (a corner far off the screen) not drawn:
+   in 4:3 at 60 fps they were blue blocks at the top corners where the PSX
+   has none (lid 12's bonus) */
+int c1_fill_43 = 0;
 extern int c1_fill_noband;           /* the test (fill mode 5): everything, no 4:3 band */
 /* patch 60 (16:9's default): inside the 4:3 view too, the opaque polygons
    only (c1_glue.c sets it with c1_fill_noband): the PSX's lists leave out
@@ -1296,7 +1306,8 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
      past its +-1024 screen or behind the camera is drawn (the RSX clips it):
      the ground near the camera at the 16:9 sides (patch 34's videos 26, 27:
      holes behind Crash, 1500 to 3500 polygons a frame) */
-  int relax = gm >= 0 && c1_relax_cull && (extra || fill_map_on);
+  int relax = gm >= 0 && c1_relax_cull && (extra || fill_map_on)
+    && !(c1_fill_43 && params->worlds[world_idx].header->is_backdrop);
   int special = 0, behind = 0, front = 0;
 
   world = &params->worlds[world_idx];
@@ -1860,6 +1871,9 @@ static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx, 
 
   fill_in43 = 0;
   if (!wv) { return 0; }
+  /* 4:3 (patch 61): no sky of the fill's (blue blocks at the top corners
+     of lid 12's bonus, where the PSX's own picture has none) */
+  if (c1_fill_43 && world->header->is_backdrop) { c1_diag.drop_view++; FD_WHY(2); return 1; }
   poly = &world->polygons[poly_idx];
   a = wv[poly->a_idx].flags; b = wv[poly->b_idx].flags; c = wv[poly->c_idx].flags;
   /* culled by the PSX: kept by the GPU renderer when only off the screen

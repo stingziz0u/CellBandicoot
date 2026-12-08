@@ -528,11 +528,27 @@ static void FrameRate(void)
                  4:3 band; Ren: the sides right with it), inside the 4:3
                  view the opaque polygons only, the list's see-through
                  marks kept (c1_play.c): the plants */
-              c1_fill_inopq = c1_fill_mode == 0 && wide;
+              /* patch 61: off again (the fill by depth over the list's own
+                 picture, inside the 4:3 view: patch 60's video 37); the
+                 sides and the 4:3 edges' band instead (c1_fill_band) */
+              c1_fill_inopq = 0;
 #ifdef C1_HOSTTEST
-              if (getenv("OLDFILL")) c1_fill_inopq = 0;
+              if (getenv("INOPQ") && c1_fill_mode == 0 && wide) c1_fill_inopq = 1;
 #endif
               c1_fill_noband = c1_fill_mode == 5 || c1_fill_inopq;
+              /* patch 61: 4:3 its own rules (Ren: 16:9's changes reached
+                 it): the edges' band as at the 16:9 sides, none of the
+                 16:9 fill's (all zones, the sides), the sky the PSX culls
+                 not drawn (soft.c) */
+              { extern int c1_fill_band, c1_fill_43; static int fb = -1;
+                if (fb < 0) fb = c1_fill_band;
+                c1_fill_band = c1_fill_mode == 0 ? fb : 0;
+                c1_fill_43 = !wide;
+#ifdef C1_HOSTTEST
+                if (getenv("FILLBANDCLR")) c1_fill_band = atoi(getenv("FILLBANDCLR"));
+                if (getenv("SKY43")) c1_fill_43 = 0;
+#endif
+              }
               c1_fill_testff = c1_fill_mode == 5;
               if ((c1_fill_mode == 0 && wide) || c1_fill_mode == 5) c1_fill_depth = 31; }
 #ifdef C1_HOSTTEST
@@ -915,6 +931,10 @@ void GLUpdate(void)
         { char *e = getenv("DUMP"), *ev = getenv("DUMPEVERY");
           dumping = (e && atoi(e) == frame) || (ev && atoi(ev) > 0 && frame % atoi(ev) == 0);
           if (dumping && ev) printf("D %d\n", frame); }
+        if (getenv("CAMLOG") && cur_zone) {   /* the [dump]'s camera, each frame */
+            char zn[16]; eid_name(cur_zone->eid, zn, sizeof(zn));
+            printf("CAM %d %s %d %d %d %d\n", frame, zn, (int)cur_progress,
+                   (int)cam_trans.x, (int)cam_trans.y, (int)cam_trans.z); }
         if (getenv("BOXHIST")) { static lid_t bl = (lid_t)-1; extern void C1_QolBoxHist(void);
           if (ns.ldat && cur_zone && ns.ldat->lid != bl) { bl = ns.ldat->lid; C1_QolBoxHist(); } }
         if (C1R_On() && ns.draw_skip_counter == 0) {   /* RASTER: the GPU renderer's picture */

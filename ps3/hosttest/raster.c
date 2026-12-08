@@ -16,6 +16,12 @@
 static uint32_t s_col[RW * RH];
 static float s_z[RW * RH];
 static uint8_t s_st[RW * RH];
+/* RASTEROVER: where the fill covered the list's own depth (the sides), by
+   how much nearer it was (the list's w over the fill's): 1-5%, 5-10%,
+   10-20%, 20-50%, more */
+static uint8_t s_own[RW * RH], s_ov[RW * RH];
+static long s_ovh[5];
+static float s_fbias = -1.0f;
 static int s_on = -1, s_vx0, s_vw;            /* the game area's columns */
 static float s_xs;                             /* the PSX's x to clip space */
 static int s_mode = C1_DEPTH_OFF;
@@ -55,6 +61,7 @@ void C1R_Begin(void)
     memset(s_col, 0, sizeof(s_col));
     for (i = 0; i < RW * RH; i++) s_z[i] = 1.0f;
     memset(s_st, 0, sizeof(s_st));
+    memset(s_own, 0, sizeof(s_own)); memset(s_ov, 0, sizeof(s_ov));
     s_mode = C1_DEPTH_OFF;
 }
 
@@ -80,6 +87,23 @@ void C1R_Write(int frame)
     if (!f) return;
     fprintf(f, "P6\n%d %d\n255\n", RW, RH);
     if (getenv("RASTERTIES")) printf("RT %d ties %ld blocked %ld\n", frame, c1r_ties, c1r_blocked);
+    if (getenv("RASTEROVER")) {
+        char q[256]; FILE *g; int n;
+        printf("RO %d over the list: %ld %ld %ld %ld %ld\n", frame, s_ovh[0], s_ovh[1], s_ovh[2], s_ovh[3], s_ovh[4]);
+        snprintf(q, sizeof(q), "%s/o%05d.ppm", getenv("RASTER"), frame);
+        if ((g = fopen(q, "wb"))) {
+            static const unsigned char pal[6][3] = { {0,0,0}, {255,0,0}, {255,160,0}, {255,255,0}, {0,255,0}, {0,160,255} };
+            fprintf(g, "P6\n%d %d\n255\n", RW, RH);
+            for (n = 0; n < RW * RH; n++) {
+                unsigned char b[3]; uint32_t c = s_col[n];
+                if (s_ov[n]) { b[0] = pal[s_ov[n]][0]; b[1] = pal[s_ov[n]][1]; b[2] = pal[s_ov[n]][2]; }
+                else { b[0] = (unsigned char)((c >> 16) / 3); b[1] = (unsigned char)((c >> 8 & 255) / 3); b[2] = (unsigned char)((c & 255) / 3); }
+                fwrite(b, 1, 3, g);
+            }
+            fclose(g);
+        }
+    }
+    s_ovh[0] = s_ovh[1] = s_ovh[2] = s_ovh[3] = s_ovh[4] = 0;
     c1r_ties = 0; c1r_blocked = 0;
     for (i = 0; i < RW * RH; i++) {
         uint32_t c = s_col[i];
@@ -105,11 +129,12 @@ void C1R_SetTransforms(const float *xf, int count)
 
 void C1R_Depth(int mode) { if (C1R_On()) s_mode = mode; }
 
-void C1R_FillBand(float zoom, int marks)
+void C1R_FillBand(float zoom, int marks, int band)
 {
-    float half = 256.0f * zoom * s_xs;
+    float half = (256.0f - (float)band) * zoom * s_xs;
     int a, b, x, y;
     if (!C1R_On() || half >= 1.0f) return;
+    if (half < 0.0f) half = 0.0f;
     a = (int)((1.0f - half) * 0.5f * s_vw);
     b = (int)((1.0f + half) * 0.5f * s_vw + 0.999f);
     for (y = 0; y < RH; y++)
@@ -133,13 +158,14 @@ static void raster_tri(const cv *p, int tex, int blend, int shade, int zon, int 
         alpha_test = 1;
         if (s_mode == C1_DEPTH_DECAL) { test = 1; write = 0; func_less = 0; }
         else {
-            int mark = s_mode == C1_DEPTH_MARK || s_mode == C1_DEPTH_MARK_SKY;
+            int mark = s_mode == C1_DEPTH_MARK || s_mode == C1_DEPTH_MARK_SKY || s_mode == C1_DEPTH_MARK_FX;
             test = !(s_mode == C1_DEPTH_WRITE || s_mode == C1_DEPTH_WRITE_NEAR || mark);
             write = !(s_mode == C1_DEPTH_TEST_NOWRITE || mark);
-            if (s_mode == C1_DEPTH_WRITE || s_mode == C1_DEPTH_WRITE_NEAR) st_mark = getenv("OLDMARKS") ? 1 : 4;
+            if (s_mode == C1_DEPTH_WRITE || s_mode == C1_DEPTH_WRITE_NEAR) st_mark = getenv("OLDMARKS") ? 1 : 0x14;
             else if (s_mode == C1_DEPTH_MARK) st_mark = 1;
             else if (s_mode == C1_DEPTH_MARK_SKY) st_mark = 2;
-            else st_need0 = 1;
+            else if (s_mode == C1_DEPTH_MARK_FX) st_mark = 8;
+            else st_need0 = s_mode == C1_DEPTH_TEST ? 0x0f : 0x1f;   /* the stencil mask */
         }
     }
     for (i = 0; i < 3; i++) {
@@ -166,7 +192,7 @@ static void raster_tri(const cv *p, int tex, int blend, int shade, int zon, int 
             if (l0 < 0 || l1 < 0 || l2 < 0) continue;
             z = l0 * sz[0] + l1 * sz[1] + l2 * sz[2];
             if (zon && (z < -1.0f || z > 1.0f)) continue;
-            if (st_need0 && s_st[k]) {
+            if (st_need0 && (s_st[k] & st_need0)) {
                 if (zon && z < s_z[k] && (x < s_vx0 + s_vw / 8 || x >= s_vx0 + s_vw * 7 / 8)) c1r_blocked++;
                 continue;
             }
@@ -190,8 +216,13 @@ static void raster_tri(const cv *p, int tex, int blend, int shade, int zon, int 
                 float m = shade == C1_SHADE_TEX2X ? 2.0f : 1.0f, orr, og, ob, oa;
                 orr = fminf(1, tr * rr * m); og = fminf(1, tg * gg * m); ob = fminf(1, tb * bb * m); oa = ta * aa;
                 if (alpha_test && !(oa > 0)) continue;
-                if (st_mark >= 0) { if (st_mark == 2) s_st[k] |= 2; else s_st[k] = (uint8_t)st_mark; }
-                if (write && zon) s_z[k] = z;
+                if (st_mark >= 0) { if (st_mark == 2 || st_mark == 8) s_st[k] |= (uint8_t)st_mark; else s_st[k] = (uint8_t)st_mark; }
+                if (fillz && zon && s_own[k] == 1 && s_z[k] < 1.0f) {
+                    float r = (1.0f + s_fbias) * (1.0f - z) / (1.0f - s_z[k]);
+                    int bk = r < 1.05f ? 0 : r < 1.10f ? 1 : r < 1.20f ? 2 : r < 1.50f ? 3 : 4;
+                    s_ovh[bk]++; s_ov[k] = (uint8_t)(bk + 1);
+                }
+                if (write && zon) { s_z[k] = z; s_own[k] = fillz ? 2 : 1; }
                 {
                     uint32_t d = s_col[k];
                     float dr = ((d >> 16) & 255) / 255.0f, dg = ((d >> 8) & 255) / 255.0f, db = (d & 255) / 255.0f;
@@ -238,7 +269,7 @@ static void clip_draw(cv *v, int tex, int blend, int shade, int zon, int fillz)
 void C1R_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
 {
     int i, j;
-    int p2 = s_mode == C1_DEPTH_OFF || s_mode == C1_DEPTH_MARK || s_mode == C1_DEPTH_MARK_SKY ? 0
+    int p2 = s_mode == C1_DEPTH_OFF || s_mode == C1_DEPTH_MARK || s_mode == C1_DEPTH_MARK_SKY || s_mode == C1_DEPTH_MARK_FX ? 0
            : s_mode == C1_DEPTH_WRITE_NEAR ? 128 : 255;
     int p3 = s_mode == C1_DEPTH_TEST || s_mode == C1_DEPTH_TEST_NOWRITE;
     if (!C1R_On()) return;
@@ -259,7 +290,8 @@ void C1R_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
             c[j].y = r[4] * g->x + r[5] * g->y + r[6] * g->z + r[7];
             w = r[8] * g->x + r[9] * g->y + r[10] * g->z + r[11];
             c[j].w = w;
-            c[j].z = p2 == 255 ? w - 32.0f / (1.0f + 0.02f * (p3 ? 1 : 0)) : p2 == 128 ? -0.98f * w : 0.0f;
+            if (s_fbias < 0) s_fbias = getenv("FILLBIAS") ? (float)atof(getenv("FILLBIAS")) : 0.02f;
+            c[j].z = p2 == 255 ? w - 32.0f / (1.0f + s_fbias * (p3 ? 1 : 0)) : p2 == 128 ? -0.98f * w : 0.0f;
             c[j].u = g->u; c[j].v = g->v;
             c[j].r = g->r / 255.0f; c[j].g = g->g / 255.0f; c[j].b = g->b / 255.0f; c[j].a = g->a / 255.0f;
         }

@@ -104,14 +104,15 @@ enum { C1_DEPTH_OFF, C1_DEPTH_WRITE, C1_DEPTH_TEST, C1_DEPTH_TEST_NOWRITE,
        C1_DEPTH_WRITE_NEAR,     /* the HUD's: written at the nearest */
        C1_DEPTH_MARK,           /* no depth, only the stencil's mark (the list's see-through ones) */
        C1_DEPTH_MARK_SKY,       /* the sky's mark (2): cleared at the sides, kept in the 4:3 */
-       C1_DEPTH_DECAL };        /* Crash's shadow and ring: on what is drawn, behind what is nearer */
+       C1_DEPTH_DECAL,          /* Crash's shadow and ring: on what is drawn, behind what is nearer */
+       C1_DEPTH_MARK_FX };      /* patch 61: the list's adding and subtracting ones (glows, shades): their own mark (8) */
 /* c1_dvert_t.z with the depth test: 1 - 2K/z (the PSX's z, clip space: the
  * depth 1 - K/z), -1 the nearest; c1_vp3.vcg's the same */
 #define C1_DEPTH_K 16.0f
 void PS3_Rsx_Depth(int mode);
 /* before the 16:9 fill: inside the 4:3 view (narrowed by zoom) it shows
  * only where the list drew nothing opaque */
-void PS3_Rsx_FillBand(float zoom, int marks);   /* marks: the stencil bits cleared */
+void PS3_Rsx_FillBand(float zoom, int marks, int band);   /* marks: the stencil bits cleared; band: PSX pixels in from the 4:3 edges too */
 void PS3_Rsx_Stats(unsigned long long *work, unsigned long long *flipwait,
                    unsigned long long *gpu, unsigned long long *gamewait);   /* [perf] */  /* the render thread's work since the last call */
 /* fn(arg) on the render thread, in order: arg is the returned buffer (size
