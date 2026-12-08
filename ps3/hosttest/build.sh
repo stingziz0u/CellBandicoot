@@ -44,5 +44,6 @@ $CC -std=gnu11 -O2 -g -w -ffp-contract=off -c "$ROOT/ps3/source/game/c1_synth.c"
 $HOSTCC -O1 -g -I"$ROOT/ps3/source/game" -c "$ROOT/ps3/source/game/c1_support.c" -o "$O/c1_support.o"
 $HOSTCC -O1 -g -I"$ROOT/ps3/source/game" -c "$HT/host_main.c" -o "$O/host_main.o"
 $HOSTCC -O1 -g -c "$HT/shim.c" -o "$O/shim.o"
+$HOSTCC -O2 -g -I"$ROOT/ps3/source/game" -c "$HT/raster.c" -o "$O/raster.o"
 $HOSTCC -static -no-pie -Wl,--wrap=NSInit "$O"/*.o -o "$HT/c1_$A" -lm
 echo "built $HT/c1_$A"

@@ -52,7 +52,7 @@ void C1_AudioLock(void) { }
 void C1_AudioUnlock(void) { }
 int  PS3_Rsx_Init(void) { return 0; }
 void PS3_Rsx_Shutdown(void) { }
-void PS3_Rsx_BeginFrame(void) { }
+void C1R_Begin(void); void PS3_Rsx_BeginFrame(void) { C1R_Begin(); }
 void PS3_Rsx_EndFrame(void) { }
 void PS3_Rsx_SetFrameRate(int fps) { (void)fps; }
 void PS3_Rsx_SetDisplay(int filter, int wide, int res) { (void)filter; (void)wide; (void)res; }
@@ -69,9 +69,11 @@ int  PS3_Rsx_TexCreate(int w, int h, const uint32_t *pix) { (void)w; (void)h; (v
 void PS3_Rsx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix)
 { (void)id; (void)x; (void)y; (void)w; (void)h; (void)pix; }
 void PS3_Rsx_TexDelete(int id) { (void)id; }
+void C1R_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade);
 void PS3_Rsx_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade)
-{ (void)v; (void)n; (void)tex; (void)blend; (void)shade; }
-void PS3_Rsx_SetTransforms(const float *xf, int count) { (void)xf; (void)count; }
+{ C1R_Draw(v, n, tex, blend, shade); }
+void C1R_SetTransforms(const float *xf, int count);
+void PS3_Rsx_SetTransforms(const float *xf, int count) { C1R_SetTransforms(xf, count); }
 int PS3_Rsx_Filtering(void) { return 0; }
 void *PS3_Rsx_CallBegin(void (*fn)(void *), unsigned size) { (void)fn; (void)size; return 0; }
 void PS3_Rsx_CallEnd(void) { }
@@ -123,10 +125,11 @@ void PS3_Spu_Wait(c1_vslot_t *s)
 int PS3_Spu_Enabled(void) { return sim_on(); }
 unsigned long long c1_spu_wait_us = 0;
 void PS3_Rsx_TexDims(int id, int *w, int *h) { (void)id; *w = *h = 0; }
+void C1R_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade);
 void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
-{ (void)v; (void)n; (void)tex; (void)blend; (void)shade; }
-void PS3_Rsx_Depth(int m) { (void)m; }
-void PS3_Rsx_FillBand(float z, int m) { (void)z; (void)m; }
+{ C1R_Draw3(v, n, tex, blend, shade); }
+void C1R_Depth(int mode); void PS3_Rsx_Depth(int m) { C1R_Depth(m); }
+void C1R_FillBand(float zoom, int marks); void PS3_Rsx_FillBand(float z, int m) { C1R_FillBand(z, m); }
 void PS3_Video_RequestShot(const char *path) { (void)path; }
 void PS3_Rsx_Image(int w, int h, const uint32_t *pix, int x, int y)
 { (void)w; (void)h; (void)pix; (void)x; (void)y; }

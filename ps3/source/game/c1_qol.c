@@ -522,7 +522,8 @@ static void qol_test_frame(void)
             for (j = 0; j < (int)h->entity_count && !done && h->path_count > 0; j++) {   /* a zone with a camera path */
                 zone_entity *e = (zone_entity*)zone->items[h->paths_idx + h->path_count + j];
                 zone_rect *r = (zone_rect*)zone->items[1];
-                if (e->type != (getenv("QOLTYPE") ? atoi(getenv("QOLTYPE")) : 0x22) || e->subtype != (getenv("QOLSUB") ? atoi(getenv("QOLSUB")) : 4) || (spawns[e->id] & 2)) continue;
+                if (getenv("QOLTPID") ? e->id != atoi(getenv("QOLTPID")) :
+                    (e->type != (getenv("QOLTYPE") ? atoi(getenv("QOLTYPE")) : 0x22) || e->subtype != (getenv("QOLSUB") ? atoi(getenv("QOLSUB")) : 4) || (spawns[e->id] & 2))) continue;
                 level_state st = savestate;
                 st.zone = zone->eid; st.path_idx = 0; st.progress = 0; st.flag = 0;
                 st.player_trans.x = ((e->path_points[0].x << 2) + r->x) << 8;

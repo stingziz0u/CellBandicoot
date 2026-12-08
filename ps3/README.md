@@ -97,6 +97,15 @@ waits for the next). Textures are written only once the RSX has drawn
 everything before (a texture page loaded while a level scrolls no longer
 changes under the frame being drawn).
 
+At 16:9 the world past the original's 4:3 picture is drawn by the game
+(the "fill"): at the sides by depth against the original's picture, and in
+the outer parts of the 4:3 picture too, its solid polygons only (patch 60:
+before, a far wall of the original's that reached the edge stood in front
+of a nearer tree of the fill's, blocks of wall through the trunks in the
+side-on levels and bonus rounds). See-through ones (plants, leaves) are
+never drawn over by the fill. **Select+Triangle** (logs.txt) cycles the
+fill's tests; its last one, every mark cleared, is the old test.
+
 At 16:9 the wumpa and lives counters sit at the screen's sides; the rest of
 the HUD that waits past the 4:3 view's sides (the bonus tokens' row) stays
 out of sight. The 16:9 /
@@ -144,6 +153,10 @@ whole level in memory, `NOWORLDOUT=1` turns off the fill's whole-world cut.
 `PLAYERHIGH=<bytes>` allocates the player after the objects' pool, as the
 console did entering a level from the map (patch 56's trace; with the PPU
 build the in-between frames wrote outside their array before patch 57).
+`RASTER=<dir>` (hosttest) draws the GPU renderer's frames as the RSX would
+(depth, stencil, textures) into PPM pictures (`RASTERFROM`, `RASTERTO`,
+`RASTEREVERY`; `DIAGVIEW`, `FILLMODE` as the Select toggles); `POLYLOG=1`
+every world polygon drawn and why one was left out.
 `POSLOG=1` prints every object's position each 30 Hz frame (the 30/60 fps
 scan: the same object's way per frame at 30 and at 60; `NO30=1` turns off
 gool.c's list of objects run at 30 Hz).

@@ -121,9 +121,16 @@ static void HashWords(int id, int x, int y, int w, int h, uint8_t *b)
     if (p && w > 0 && h > 0 && w <= 2048 && h <= 2048)
         for (i = 0; i < w * h; i++) tex_hash = H(tex_hash, p[i]);
 }
+#ifdef C1_HOSTTEST
+void C1R_Tex(int id, int x, int y, int w, int h, const uint32_t *pix, int create);   /* raster.c */
+int C1R_On(void); void C1R_Write(int frame);
+#endif
 static int TexCreate(dim2 d, uint8_t *b)
 {
     if (s_play) return PS3_Rsx_TexCreate(d.w, d.h, (const uint32_t *)b);
+#ifdef C1_HOSTTEST
+    C1R_Tex(next_tex, 0, 0, d.w, d.h, (const uint32_t *)b, 1);
+#endif
     HashWords(next_tex, 0, 0, d.w, d.h, b);
     return next_tex++;
 }
@@ -135,6 +142,9 @@ static void TexSub(int id, rect2 r, uint8_t *b)
 {
     if (s_play) PS3_Rsx_TexSub(id, r.x, r.y, r.w, r.h, (const uint32_t *)b);
     else HashWords(id, r.x, r.y, r.w, r.h, b);
+#ifdef C1_HOSTTEST
+    if (!s_play) C1R_Tex(id, r.x, r.y, r.w, r.h, (const uint32_t *)b, 0);
+#endif
 }
 
 /* ---- pc/init.c, pc/time.c ---- */
@@ -506,14 +516,24 @@ static void FrameRate(void)
             if (c1_fill_mode >= 2) c1_fill_depth = c1_fill_mode - 2;
 #ifdef C1_HOSTTEST
             { static int fm = -1; if (fm < 0) fm = getenv("FILLMODE") ? atoi(getenv("FILLMODE")) : 0;
-              if (fm) c1_fill_mode = fm; }
+              if (fm) c1_fill_mode = fm;
+              { extern int c1_diag_view; if (getenv("DIAGVIEW")) c1_diag_view = atoi(getenv("DIAGVIEW")); } }
 #endif
-            { extern int c1_fill_all, c1_fill_noband, c1_fill_lists;
+            { extern int c1_fill_all, c1_fill_noband, c1_fill_lists, c1_fill_inopq, c1_fill_testff;
               /* patch 39: every zone reachable in memory (patch 38's test),
                  unless Select+L2 asks for the lists' margin; the test (5)
                  also without the 4:3 band */
               c1_fill_all = c1_fill_lists == 0;
-              c1_fill_noband = c1_fill_mode == 5;
+              /* patch 60: 16:9's default as the test's (everything, no
+                 4:3 band; Ren: the sides right with it), inside the 4:3
+                 view the opaque polygons only, the list's see-through
+                 marks kept (c1_play.c): the plants */
+              c1_fill_inopq = c1_fill_mode == 0 && wide;
+#ifdef C1_HOSTTEST
+              if (getenv("OLDFILL")) c1_fill_inopq = 0;
+#endif
+              c1_fill_noband = c1_fill_mode == 5 || c1_fill_inopq;
+              c1_fill_testff = c1_fill_mode == 5;
               if ((c1_fill_mode == 0 && wide) || c1_fill_mode == 5) c1_fill_depth = 31; }
 #ifdef C1_HOSTTEST
             { extern int c1_fill_inmargin; static int im = -1;
@@ -897,6 +917,13 @@ void GLUpdate(void)
           if (dumping && ev) printf("D %d\n", frame); }
         if (getenv("BOXHIST")) { static lid_t bl = (lid_t)-1; extern void C1_QolBoxHist(void);
           if (ns.ldat && cur_zone && ns.ldat->lid != bl) { bl = ns.ldat->lid; C1_QolBoxHist(); } }
+        if (C1R_On() && ns.draw_skip_counter == 0) {   /* RASTER: the GPU renderer's picture */
+            int rf = getenv("RASTERFROM") ? atoi(getenv("RASTERFROM")) : 0;
+            if (frame >= rf && (!getenv("RASTERTO") || frame <= atoi(getenv("RASTERTO")))
+                && (!getenv("RASTEREVERY") || frame % atoi(getenv("RASTEREVERY")) == 0)) {
+                C1P_Clear(); C1P_DrawOT(); C1R_Write(frame);
+            }
+        }
 #endif
         HashPrims(&np, &hp);
     }

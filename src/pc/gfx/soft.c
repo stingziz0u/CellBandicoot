@@ -1195,6 +1195,20 @@ static int fill_nb_n;
    48's report). Off since patch 49: the fill is the sides' again. */
 int c1_fill_inband = 0;
 extern int c1_fill_noband;           /* the test (fill mode 5): everything, no 4:3 band */
+/* patch 60 (16:9's default): inside the 4:3 view too, the opaque polygons
+   only (c1_glue.c sets it with c1_fill_noband): the PSX's lists leave out
+   at the 4:3 edges trees nearer than the wall they draw (the bonus rounds,
+   the side-on levels: blocks of wall through the trunks); the see-through
+   ones it leaves out on purpose (leaves before the camera) stay out */
+int c1_fill_inopq = 0;
+int c1_fill_testff = 0;              /* the test (fill mode 5): every list mark cleared (c1_play.c) */
+static int fill_in43;                /* FillDrops: the polygon's three corners inside the 4:3 view */
+static int fill_maxsx;               /* FillDrops: its corners' farthest from the middle (PSX x) */
+/* inside the 4:3 view only the outer parts (a corner past this, PSX x of
+   256 at the 4:3 edge): there the list's edge leaves trees out; in the
+   middle all the list's hidden geometry for nothing (lid 11: 1100 -> 4600
+   polygons a frame, patch 48's frame drops) */
+#define FILL_INOPQ_X 128
 /* inside the 4:3 view (patch 50): the zone's polygons in the game's lists of
    the camera's path points around this one (c1_fill_inmargin each way,
    MarginBuild): what the 60 fps camera, between two points, and the edges
@@ -1223,6 +1237,9 @@ extern int C1_CrashTrans(vec *out);  /* c1_glue.c: the player's position, 0 when
    inside). Within the rounding's reach (a pixel along each edge) the
    facing is the view space's own, exact (SwViewVert). */
 static inline int32_t C1_BackTol(int32_t ax, int32_t ay, int32_t bx, int32_t by) {
+#ifdef C1_HOSTTEST
+  { static int nb = -1; if (nb < 0) nb = getenv("NOBACKFIX") != 0; if (nb) return 0; }
+#endif
   return abs(ax) + abs(ay) + abs(bx) + abs(by) + 1;
 }
 static void SwViewVert(vec *u, vec *t, mat16 *m, double out[3]) {
@@ -1419,6 +1436,7 @@ static int SwWorldPoly(sw_transform_struct *params, int world_idx, int poly_idx,
      if (extra && texid <= 0) { c1_diag.drop_tex++; return 0; } /* its texture page is not in */
   }
   else { texid = -1; }
+  if (extra && c1_fill_inopq && fill_in43 && info.semi_trans != 3) { c1_diag.drop_view++; return 0; }
   prim = (poly3i*)*prims_tail;
   for (ii=0;ii<3;ii++) {
     prim->verts[ii] = gm >= 0 ? u_verts[ii] : r_verts[ii];
@@ -1840,6 +1858,7 @@ static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx, 
   wgeo_polygon *poly;
   int a, b, c, hard;
 
+  fill_in43 = 0;
   if (!wv) { return 0; }
   poly = &world->polygons[poly_idx];
   a = wv[poly->a_idx].flags; b = wv[poly->b_idx].flags; c = wv[poly->c_idx].flags;
@@ -1852,6 +1871,13 @@ static inline int FillDrops(zone_world *world, const c1_wv_t *wv, int poly_idx, 
              : ((a|b|c) & C1V_BAD) != 0;
   if (hard) { c1_diag.drop_cull++; FD_WHY(1 | ((a|b|c) << 8)); return 1; }
   if ((a&b&c) & (C1V_OC_L|C1V_OC_R|C1V_OC_T|C1V_OC_B|(c1_fill_inband || c1_fill_noband || inok ? 0 : C1V_OC_IN))) { c1_diag.drop_view++; FD_WHY(2 | ((a&b&c) << 8)); return 1; }
+  fill_in43 = ((a&b&c) & C1V_OC_IN) != 0;
+  if (fill_in43) {
+    int s0 = abs(wv[poly->a_idx].sx), s1 = abs(wv[poly->b_idx].sx), s2 = abs(wv[poly->c_idx].sx);
+    fill_maxsx = s0 > s1 ? (s0 > s2 ? s0 : s2) : (s1 > s2 ? s1 : s2);
+    /* the middle of the 4:3 view: the list's own (before decoding it) */
+    if (c1_fill_inopq && !c1_fill_testff && !inok && fill_maxsx < FILL_INOPQ_X) { c1_diag.drop_view++; FD_WHY(2); return 1; }
+  }
   /* facing away, all three corners on the screen: SwWorldPoly's own test
      on the same screen positions, before it decodes and shades the
      polygon (patch 44's logs: a thousand backs a frame went that far) */
@@ -2078,6 +2104,17 @@ static void SwFogShader(vert_id vert_id, vec *vert, rgb8 *color, sw_transform_st
   if (vert->z > far) { /* transformed z is greater than far value in world tag? */
     /* compute t value for interpolation as distance from far, shifted left by shamt */
     t = (vert->z - far) << shamt; /* 12 bit fractional fixed point */
+#ifndef PSX
+    /* CellBandicoot (patch 60): the GTE's IR0 holds t at 0..1.0 (0x1000):
+       past it the far colour stays. Unclamped, far away (the bonus
+       rounds' walls behind the trees, the 16:9 fill's distance) t*cd
+       went past 32 bits and wrapped: bands of every colour, by depth
+       (patch 58's video and shots, lid 12's bonus) */
+#ifdef C1_HOSTTEST
+    if (!getenv("NOFOGCLAMP"))
+#endif
+    if (t > 0x1000 || t < 0) { t = 0x1000; }
+#endif
     /* convert integer-valued color components
        to normalized 12 bit fractional fixed point */
     c1.r = ((int32_t)color->r)<<4;

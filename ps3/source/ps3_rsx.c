@@ -526,7 +526,12 @@ void PS3_Rsx_Depth(int mode)
         rsxSetTwoSidedStencilTestEnable(ctx, GCM_FALSE);
         rsxSetStencilMask(ctx, 0xff);
         if (mode == C1_DEPTH_WRITE || mode == C1_DEPTH_WRITE_NEAR || mode == C1_DEPTH_MARK) {
-            rsxSetStencilFunc(ctx, GCM_ALWAYS, 1, 0xff);
+            /* patch 60: the opaque ones (their depth written) bit 4, the
+               see-through ones bit 1: at the sides only the opaque ones'
+               are cleared (PS3_Rsx_FillBand), there the depth decides
+               against them; behind a see-through one (leaves, plants: no
+               depth of theirs) the fill still does not draw */
+            rsxSetStencilFunc(ctx, GCM_ALWAYS, mode == C1_DEPTH_MARK ? 1 : 4, 0xff);
             rsxSetStencilOp(ctx, GCM_KEEP, GCM_KEEP, GCM_REPLACE);
         }
         else if (mode == C1_DEPTH_MARK_SKY) {    /* bit 2 only: a list's mark over it stays */

@@ -162,6 +162,9 @@ void TexturesUpdate() {
 
   for (i=0;i<TEX_TPAGE_COUNT;i++) {
     /* clear cache entries for any texture pages that are replaced */
+#ifdef C1_HOSTTEST
+    if (getenv("TEXFLUSH")) { cache.eids[i] = -1; }
+#endif
     if (texture_pages[i].eid == cache.eids[i]) { continue; }
     memset(cache.table[i], 0, sizeof(cache.table[i]));
 #ifndef PSX
@@ -372,6 +375,19 @@ static int TextureData(tpage *tpage, rect2 rect, pnt2 clut,
 
   atlas = TextureAtlas(tpage, color_mode, semi_trans);
   data = atlas->data;
+#ifdef C1_HOSTTEST
+  if (getenv("CLUTDBG")) {
+    static uint16_t own[TEX_TPAGE_COUNT*6][128/4][1024/4];
+    int ai = (int)(atlas - cache.atlases), cx, cy, ck = (clut.y << 6 | clut.x) + 1, bad = 0;
+    for (cy = rect.y / 4; cy < (rect.y + rect.h + 3) / 4 && cy < 32; cy++)
+      for (cx = rect.x / 4; cx < (rect.x + rect.w + 3) / 4 && cx < 256; cx++) {
+        if (own[ai][cy][cx] && own[ai][cy][cx] != ck) bad = own[ai][cy][cx];
+        own[ai][cy][cx] = ck;
+      }
+    if (bad) printf("CLUT collide atlas %d mode %d rect %d %d %d %d clut %d,%d was %d,%d\n", ai, color_mode, rect.x, rect.y, rect.w, rect.h,
+                    clut.x, clut.y, (bad - 1) & 63, (bad - 1) >> 6);
+  }
+#endif
   TextureCopy((uint8_t*)tpage, data, 0, 0, &rect, &rect.loc,
     &clut, 1, color_mode, semi_trans);
 #ifndef PSX

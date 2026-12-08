@@ -224,6 +224,7 @@ typedef struct {
     int diag;                                /* c1_diag_view */
     int all;                                 /* c1_fill_noband: the fill everywhere (the test) */
     int over;                                /* c1_fill_over: over the list at the sides by depth */
+    int testff;                              /* c1_fill_testff: the test, every mark cleared */
     int trace;                               /* c1_trace_on: the crash trace (logs.txt) */
     unsigned frame;                          /* the game's frame (the trace's) */
     /* then: uint32_t prims[n]; float xf[xf_n][C1_XF_FLOATS]; float kz[xf_n] */
@@ -411,8 +412,20 @@ static void ot_draw(void *arg)
         /* the marks cleared: everywhere for the test (mode 6), at the sides
            for Select+Square (patch 39's way: there the depth alone decides);
            by default kept everywhere */
-        if (j->all) PS3_Rsx_FillBand(0.0f, 0xff);
-        else PS3_Rsx_FillBand(j->zoom, j->over ? 0xff : 0x02);
+        /* patch 60: everywhere (16:9's default, c1_fill_inopq) the opaque
+           list's marks (4) and the sky's (2) cleared, the depth deciding;
+           the see-through ones' (1) kept: no fill over a plant of the
+           list's. The test (fill mode 5): every mark, as before */
+        if (j->all) PS3_Rsx_FillBand(0.0f, j->testff ? 0xff : 0x06);
+        /* patch 60: at the sides the opaque list's marks (4) cleared too,
+           with the sky's (2): there the depth decides between the list and
+           the fill. Kept, a far wall of the list's that reached past the
+           4:3 edge stood in front of a nearer tree of the fill's (the side-on
+           levels and bonus rounds in 16:9: blocks of the wall through the
+           trunks, coming and going as the list changed; patch 58's videos;
+           the test mode, every mark cleared, had them right). The
+           see-through ones' (1) stay: plants. */
+        else PS3_Rsx_FillBand(j->zoom, j->over ? 0xff : 0x06);
     }
     for (k = 0; k < j->n; k++) {
         prim_struct *prim = (prim_struct *)(uintptr_t)list[k];
@@ -553,7 +566,7 @@ void C1P_DrawOT(void)
     j->xf_n = xn;
     j->depth = c1_depth_on;
     j->diag = c1_diag_view;
-    { extern int c1_fill_noband, c1_fill_over; j->all = c1_fill_noband; j->over = c1_fill_over; }
+    { extern int c1_fill_noband, c1_fill_over, c1_fill_testff; j->all = c1_fill_noband; j->over = c1_fill_over; j->testff = c1_fill_testff; }
     { extern int c1_trace_on; j->trace = c1_trace_on; j->frame = s_fly_frame; }
     list = (uint32_t *)(j + 1);
     memcpy(list, s_lin, (size_t)n * 4);
