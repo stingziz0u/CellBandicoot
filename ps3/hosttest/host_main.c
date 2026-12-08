@@ -66,8 +66,8 @@ void C1_TraceWrite(int ch, int tag, int a, int b, int c, unsigned frame)
 void C1_TraceRt(int on, unsigned frame) { (void)on; (void)frame; }
 void C1_Log(const char *fmt, ...) { va_list ap; if (!getenv("VERBOSE")) return; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); printf("\n"); }
 int  PS3_Rsx_TexCreate(int w, int h, const uint32_t *pix) { (void)w; (void)h; (void)pix; return 0; }
-void PS3_Rsx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix)
-{ (void)id; (void)x; (void)y; (void)w; (void)h; (void)pix; }
+void PS3_Rsx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix, int sync)
+{ (void)id; (void)x; (void)y; (void)w; (void)h; (void)pix; (void)sync; }
 void PS3_Rsx_TexDelete(int id) { (void)id; }
 void C1R_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade);
 void PS3_Rsx_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade)
@@ -131,6 +131,7 @@ void PS3_Rsx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
 void C1R_Depth(int mode); void PS3_Rsx_Depth(int m) { C1R_Depth(m); }
 void C1R_FillBand(float zoom, int marks, int band); void PS3_Rsx_FillBand(float z, int m, int b) { C1R_FillBand(z, m, b); }
 void PS3_Video_RequestShot(const char *path) { (void)path; }
+double PS3_Video_VblankUs(void) { return 0.0; }   /* the 60 fps clock on the vblanks: the console's only */
 void PS3_Rsx_Image(int w, int h, const uint32_t *pix, int x, int y)
 { (void)w; (void)h; (void)pix; (void)x; (void)y; }
 

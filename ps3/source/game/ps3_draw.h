@@ -73,7 +73,9 @@ void PS3_Rsx_SetOverscan(int percent);
 /* Textures. Pixels are the game's: one uint32 per pixel, value
  * (a << 24) | (b << 16) | (g << 8) | r. Ids start at 1; 0 = failed. */
 int  PS3_Rsx_TexCreate(int w, int h, const uint32_t *pix);   /* pix may be NULL */
-void PS3_Rsx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix);
+/* sync: wait for the RSX to finish the frames before (texels they may read
+   change: a texture page's slot just replaced, tex.c's c1_tex_sync) */
+void PS3_Rsx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix, int sync);
 void PS3_Rsx_TexDelete(int id);
 
 /* n vertices (a multiple of 3), loose triangles, one texture/blend/shade.

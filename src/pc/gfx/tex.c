@@ -155,6 +155,23 @@ void TexturesKill() {
   }
 }
 
+#ifndef PSX
+/* CellBandicoot (patch 63): the frames a page's slot has had its new page
+   for. The RSX draws the frames before while the next ones' textures are
+   written into its memory: a texture written where the RSX may still read
+   other texels (the slot's old page, in the frames before it was replaced)
+   waits for the RSX to finish them (c1_tex_sync, ps3_rsx.c). Any other
+   write is a texture new in its place (the atlas's spot of a texture is
+   fixed: no frame in flight reads it) or rewrites texels as they are (the
+   rows between the changed ones): before patch 63 every write waited, the
+   render thread stopped until the RSX was done with the frame before each
+   time a new texture showed up (a dropped frame at 60, more of them in
+   16:9, whose fill shows more of the level). */
+#define TEX_FRESH_FRAMES 4
+static int tex_fresh[TEX_TPAGE_COUNT];
+int c1_tex_sync = 1;                 /* this write's (the subimage callback's, c1_glue.c) */
+#endif
+
 void TexturesUpdate() {
   tex_atlas *atlas;
   rect2 rect;
@@ -169,6 +186,7 @@ void TexturesUpdate() {
     memset(cache.table[i], 0, sizeof(cache.table[i]));
 #ifndef PSX
     tex_memo_gen++;
+    tex_fresh[i] = TEX_FRESH_FRAMES;
 #endif
     cache.eids[i] = texture_pages[i].eid;
   }
@@ -182,6 +200,7 @@ void TexturesUpdate() {
       int y;
       if (atlas->dx1 > atlas->dx0 && atlas->dy1 > atlas->dy0) {
         { extern unsigned c1_tex_rows; c1_tex_rows += (unsigned)(atlas->dy1 - atlas->dy0); }
+        c1_tex_sync = tex_fresh[i / 6] > 0;
         for (y=atlas->dy0;y<atlas->dy1;y++) {
           rect.x = atlas->offset.x + atlas->dx0; rect.y = atlas->offset.y + y;
           rect.w = atlas->dx1 - atlas->dx0; rect.h = 1;
@@ -197,6 +216,11 @@ void TexturesUpdate() {
       atlas->invalid = 0;
     }
   }
+#ifndef PSX
+  c1_tex_sync = 1;
+  for (i=0;i<TEX_TPAGE_COUNT;i++)
+    if (tex_fresh[i] > 0) { tex_fresh[i]--; }
+#endif
 }
 
 

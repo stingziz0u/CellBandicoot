@@ -57,10 +57,30 @@ static volatile u32 s_vblank_count = 0;
 static u32 s_flip_target = 0;
 static int s_frame_rate = 30;
 
+/* the vblanks' period, measured (59.94 Hz: 16683 us; 50 on a 50 Hz
+ * output), as EDuke32-PS3's: the 60 fps game clock steps by it (c1_glue.c) */
+static u64 s_vb_ref_us = 0;
+static u32 s_vb_ref_count = 0;
+static volatile u32 s_vb_period_x256 = 0;   /* microseconds * 256; 0 until measured */
+
 static void vblank_handler(const u32 head)
 {
+    u64 now = sysGetSystemTime();
+
     (void)head;
     s_vblank_count++;
+    if (!s_vb_ref_us) {
+        s_vb_ref_us = now;
+        s_vb_ref_count = s_vblank_count;
+    }
+    else if (s_vblank_count - s_vb_ref_count >= 30)
+        s_vb_period_x256 = (u32)(((now - s_vb_ref_us) << 8) / (s_vblank_count - s_vb_ref_count));
+}
+
+/* the vblanks' period in microseconds, 0 while not measured yet */
+double PS3_Video_VblankUs(void)
+{
+    return (double)s_vb_period_x256 / 256.0;
 }
 
 static void flip_handler(const u32 head)

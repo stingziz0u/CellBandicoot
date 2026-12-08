@@ -353,6 +353,27 @@ static int blend_of(int flags)
 #define OT_MAX 65536
 static uint32_t s_lin[OT_MAX];
 
+/* the passes of ot_draw with the 16:9 depth test (patch 63: worked out once
+ * a frame, s_order): 0 the list in the PSX's order (writing its depth), 1
+ * Crash's shadow and the QoL ring (PRIM_FLAG_DECAL), then the fill (the
+ * PSX's sky of the fill stays in pass 0): 2 its opaque textured polygons,
+ * 3 its opaque untextured ones, 4 its see-through ones */
+static uint8_t  s_kpass[OT_MAX];
+static uint16_t s_order[OT_MAX];
+static int s_pfrom[5], s_pto[5];
+
+static int prim_pass(const prim_struct *prim)
+{
+    int pf = prim->type == 1 ? ((const poly3i *)prim)->flags : prim->type >= 2 ? ((const poly4i *)prim)->flags : 0;
+    /* the fill's sky stays in the PSX's order (behind, soft.c) */
+    if ((pf & PRIM_FLAG_FILL) && !(pf & PRIM_FLAG_SKY)) {
+        int txd = prim->type == 1 ? ((const poly3i *)prim)->texid > 0
+                : prim->type == 2 ? ((const poly4i *)prim)->texid > 0 : 0;
+        return (pf & 3) == 3 ? (txd ? 2 : 3) : 4;
+    }
+    return (pf & PRIM_FLAG_DECAL) ? 1 : 0;
+}
+
 static void ot_draw(void *arg)
 {
     static const int quad[6] = { 0, 1, 3, 3, 2, 0 };
@@ -412,6 +433,24 @@ static void ot_draw(void *arg)
        on, behind what is nearer. In the PSX's order a box's nearer polygons
        came after them and covered them, depending on where Crash stood. */
     if (j->trace) C1_TraceWrite(1, 'B', j->n, j->depth, j->xf_n, j->frame);
+    /* patch 63: with the depth test each primitive's pass worked out once,
+       the primitives in the passes' order (s_order: each pass's in the
+       table's order); before, the five passes went through the whole table
+       each (every primitive's header read five times, scattered in memory) */
+    if (j->depth) {
+        int cnt[5] = { 0, 0, 0, 0, 0 }, at[5], p;
+        for (k = 0; k < j->n; k++) {
+            const prim_struct *prim = (const prim_struct *)(uintptr_t)list[k];
+            p = prim_pass(prim);
+            s_kpass[k] = (uint8_t)p;
+            cnt[p]++;
+        }
+        at[0] = 0;
+        for (p = 1; p < 5; p++) at[p] = at[p - 1] + cnt[p - 1];
+        for (p = 0; p < 5; p++) { s_pfrom[p] = at[p]; s_pto[p] = at[p] + cnt[p]; }
+        for (k = 0; k < j->n; k++) s_order[at[s_kpass[k]]++] = (uint16_t)k;
+    }
+    else { s_pfrom[0] = 0; s_pto[0] = j->n; }
     for (pass = 0; pass < (j->depth ? 5 : 1); pass++) {
     if (j->trace) C1_TraceWrite(1, 'p', pass, 0, 0, j->frame);
     if (pass == 1) flush();
@@ -442,22 +481,12 @@ static void ot_draw(void *arg)
            list's edge there is the PSX's, the same blocks) */
         else PS3_Rsx_FillBand(j->zoom, j->over ? 0xff : 0x0e, j->band);
     }
-    for (k = 0; k < j->n; k++) {
+    int ko;
+    for (ko = s_pfrom[pass]; ko < s_pto[pass]; ko++) {
+        k = j->depth ? s_order[ko] : ko;
         prim_struct *prim = (prim_struct *)(uintptr_t)list[k];
         if (j->trace && !(k & 127)) C1_TraceWrite(1, 'k', k, (int)list[k], prim->type, j->frame);
         int pf = prim->type == 1 ? ((poly3i *)prim)->flags : prim->type >= 2 ? ((poly4i *)prim)->flags : 0;
-        /* the fill's sky stays in the PSX's order (behind, soft.c) */
-        int late = (pf & PRIM_FLAG_FILL) && !(pf & PRIM_FLAG_SKY);
-        if (j->depth) {
-            int want = late ? 2 : (pf & PRIM_FLAG_DECAL) ? 1 : 0;
-            if (pass >= 2 ? want != 2 : want != pass) continue;
-        }
-        if (pass >= 2) {
-            int opq = (pf & 3) == 3;
-            int txd = prim->type == 1 ? ((poly3i *)prim)->texid > 0
-                    : prim->type == 2 ? ((poly4i *)prim)->texid > 0 : 0;
-            if (pass != (opq ? (txd ? 2 : 3) : 4)) continue;
-        }
         const rgba *col = 0;                 /* the diagnostics' tint, or the prim's colours */
         if (j->diag && (pf & PRIM_FLAG_WORLD)) {
             static rgba tc[4];

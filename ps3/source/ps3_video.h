@@ -17,6 +17,7 @@ void PS3_Video_UseSurface(u32 offset, u32 pitch, u32 w, u32 h);   /* draw elsewh
 void PS3_Video_UseScreen(void);                                   /* back to this frame's buffer */
 void PS3_Video_SetFrameRate(int fps);   /* 30 (default) or 60: EndFrame paces the flips */
 void PS3_Video_Reflip(void);        /* the last frame again (one flip per retrace) */
+double PS3_Video_VblankUs(void);    /* the vblanks' period (us), 0 until measured */
 
 /* Pinta el framebuffer entero. color = 0xAARRGGBB */
 void PS3_Video_Clear(u32 color);

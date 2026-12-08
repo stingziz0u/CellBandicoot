@@ -140,7 +140,8 @@ static void TexDelete(int id)
 }
 static void TexSub(int id, rect2 r, uint8_t *b)
 {
-    if (s_play) PS3_Rsx_TexSub(id, r.x, r.y, r.w, r.h, (const uint32_t *)b);
+    extern int c1_tex_sync;              /* tex.c (patch 63) */
+    if (s_play) PS3_Rsx_TexSub(id, r.x, r.y, r.w, r.h, (const uint32_t *)b, c1_tex_sync);
     else HashWords(id, r.x, r.y, r.w, r.h, b);
 #ifdef C1_HOSTTEST
     if (!s_play) C1R_Tex(id, r.x, r.y, r.w, r.h, (const uint32_t *)b, 0);
@@ -446,6 +447,49 @@ static int Fps60(void) { return 0; }
 
 /* 60 fps: the Options (play), FPS60=1 (hosttest); not in the demos */
 static int s_fps60_test, s_wide_test, s_gpu_test;
+
+/* Patch 63: at 60 fps the game's clock steps on the screen's vblanks, 17
+ * ticks a vblank (34 every two, the PSX's 30 fps step), not by the real
+ * clock. A tick is a whole number (C1_PSX_EXACT) and a vblank is 17.31 of
+ * them: by the real clock each frame was 16, 17, 18 or 19 ticks as the
+ * frame happened to start (the sleep, the render thread), so the objects
+ * and the camera moved unevenly at a steady 60 (the steps scaled by
+ * ticks_per_frame), the models' in-between frames came at uneven points
+ * and the 30 Hz objects (C1_Run30: "just crossed a multiple of 34") now
+ * and then updated twice in a row or skipped one. Now: 17 a frame shown for
+ * one vblank, 34 after a frame the screen missed (two vblanks), the time
+ * the frames really took counted in vblanks with what is left over carried
+ * (a frame that starts late and one that starts early are one each). The
+ * same speed as 30 fps (before, 60 ran 1.8% faster: the real clock). Only
+ * with a measured 60 Hz output (ps3_video.c); 50 Hz as before. */
+extern double PS3_Video_VblankUs(void);
+static unsigned long long s_vb_last = 0;
+static double s_vb_owed = 0.0;
+static int s_grid = 0;                    /* the last frame's clock was the vblanks' */
+
+static int GridOk(void)
+{
+    double per = PS3_Video_VblankUs();
+    return per > 15500.0 && per < 17800.0;
+}
+
+/* the vblanks since the last frame's start (1..4); 0: a stall (more) */
+static int VblankSteps(void)
+{
+    unsigned long long now = C1_TimeUs();
+    double per = PS3_Video_VblankUs();
+    int n;
+
+    if (!s_vb_last || now < s_vb_last) { s_vb_last = now; s_vb_owed = 0.0; return 1; }
+    s_vb_owed += (double)(now - s_vb_last) / per;
+    s_vb_last = now;
+    n = (int)(s_vb_owed + 0.5);
+    if (n > 4) { s_vb_owed = 0.0; return 0; }
+    if (n < 1) n = 1;
+    s_vb_owed -= n;
+    if (s_vb_owed < -0.5) s_vb_owed = -0.5;
+    return n;
+}
 
 static void FrameRate(void)
 {
@@ -900,6 +944,31 @@ void GLUpdate(void)
     if (pbak_state == 2)
         SetTicksElapsed(cur_pbak_frame->ticks_elapsed);
     te = GetTicksElapsed();
+    if (s_play && Fps60() && pbak_state == 0 && GridOk()) {
+        /* patch 63: 60 fps on the vblanks (VblankSteps); a stall: one frame */
+        int n = VblankSteps();
+        if (!n) {
+            static int logged = 0;
+            if (logged < 12) {
+                logged++;
+                C1_Log("[perf] stall (lid %02x), the game's clock held", ns.ldat ? (unsigned)ns.ldat->lid : 0);
+            }
+            s_stalls++;
+            n = 1;
+        }
+        since = 17 * n;
+        te = context.draw_stamp + since;
+        s_grid = 1;
+    }
+    else {
+        if (s_grid) {
+            /* off the vblanks (30 fps, a demo, a 50 Hz output): the real clock
+               from the game's time, not a stall */
+            s_grid = 0;
+            s_vb_last = 0;
+            SetTicksElapsed(context.draw_stamp + WaitTime());
+            te = GetTicksElapsed();
+        }
     /* a stall (a level's pages read, a texture upload): the game's clock goes
      * on by one frame, not by the stall. By the real clock the level's
      * intro (Crash waking up on the beach) lost its end: its states count
@@ -916,6 +985,7 @@ void GLUpdate(void)
         s_stalls++;
     }
     since = te - context.draw_stamp;
+    }
     context.draw_stamp = te;
     context.ticks_per_frame = RoundTicks(since);
     C1TR('g', 3, 0, 0);

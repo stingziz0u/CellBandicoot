@@ -239,6 +239,7 @@ static u32 s_lbl_seq = 0;
 int c1_rsx_sync = 0;                /* logs.txt, Select+Down: each frame drawn whole before the next starts */
 static int s_tex_idle = 0;          /* nothing drawn since the RSX was seen idle */
 unsigned long long c1_rsx_texwait_us = 0;
+static unsigned s_tex_syncs = 0, s_tex_nosync = 0;   /* [rsx]: texture writes that waited, that did not */
 
 static void rsx_idle(void)
 {
@@ -256,12 +257,16 @@ static void rsx_idle(void)
     c1_rsx_texwait_us += sysGetSystemTime() - t0;
 }
 
-static void tex_write(rtex_t *t, int x, int y, int w, int h, const uint32_t *pix)
+/* sync (patch 63): only when texels a frame in flight may read change (a
+ * texture page's slot just replaced: tex.c's c1_tex_sync); a texture new
+ * in its place, or the title's images (IMG_COPIES), need no wait */
+static void tex_write(rtex_t *t, int x, int y, int w, int h, const uint32_t *pix, int sync)
 {
     int i, j;
 
     if (!pix || x < 0 || y < 0 || x + w > t->w || y + h > t->h) return;
-    if (!s_tex_idle) { rsx_idle(); s_tex_idle = 1; }
+    if (sync && !s_tex_idle) { rsx_idle(); s_tex_idle = 1; s_tex_syncs++; }
+    else if (!sync) s_tex_nosync++;
     for (j = 0; j < h; j++) {
         u32 *dst = (u32 *)((uint8_t *)t->data + (u32)(y + j) * t->pitch) + x;
         const uint32_t *src = pix + (u32)j * (u32)w;
@@ -345,7 +350,7 @@ int PS3_Rsx_Init(void)
     /* bound when a draw has no texture (the shader ignores it then) */
     for (i = 0; i < 16 * 16; i++) white[i] = 0xFFFFFFFFu;
     if (tex_alloc(&s_tex[0], 16, 16) < 0) return -1;
-    tex_write(&s_tex[0], 0, 0, 16, 16, white);
+    tex_write(&s_tex[0], 0, 0, 16, 16, white, 1);
 
     for (i = 0; i < IMG_COPIES; i++)
         if (tex_alloc(&s_img[i], IMG_W, IMG_H) < 0) return -1;
@@ -478,10 +483,12 @@ static void rx_BeginFrame(void)
     s_frames++;
     if ((s_frames % 600) == 1)
     {
-        ps3_logf("[rsx] frame %u: last frame %u draws, %u vertices; %u KB of textures; waiting for the RSX before texture writes %.2f ms a frame",
+        ps3_logf("[rsx] frame %u: last frame %u draws, %u vertices; %u KB of textures; waiting for the RSX before texture writes %.2f ms a frame (%u waits, %u writes without)",
                  (unsigned)s_frames, (unsigned)s_draws, (unsigned)s_verts,
-                 (unsigned)(s_tex_bytes / 1024), (double)c1_rsx_texwait_us / 1000.0 / 600.0);
+                 (unsigned)(s_tex_bytes / 1024), (double)c1_rsx_texwait_us / 1000.0 / 600.0,
+                 s_tex_syncs, s_tex_nosync);
         c1_rsx_texwait_us = 0;
+        s_tex_syncs = s_tex_nosync = 0;
     }
     s_draws = 0;
     s_verts = 0;
@@ -589,7 +596,11 @@ void PS3_Rsx_FillBand(float zoom, int marks, int band)
         rsxSetScissor(ctx, vx + b, 0, sw - (vx + b), sh);
         rsxClearSurface(ctx, GCM_CLEAR_S);
     }
-    rsxSetScissor(ctx, 0, 0, sw, sh);
+    /* patch 63: back to the game area's (set_viewport), not the whole
+       screen: the fill's passes after this went unclipped outside it (the
+       4:3 bars, the overscan's border) */
+    if (s_off) rsxSetScissor(ctx, 0, 0, (u16)s_rw, (u16)s_rh);
+    else       rsxSetScissor(ctx, (u16)s_vx, (u16)s_vy, (u16)s_vw, (u16)s_vh);
     rsxSetStencilMask(ctx, 0xff);
 }
 
@@ -650,6 +661,23 @@ static void apply_state(gcmContextData *ctx, rtex_t *tex, int blend)
     s_cur_valid = 1;
 }
 
+/* Patch 63: the ring's cache lines that a batch fills whole are zeroed in
+ * the cache (dcbz, 128 bytes on the Cell's PPU) instead of read from memory
+ * first: the ring (18 MB, each segment written once every three frames) is
+ * never in the cache, and every vertex written cost a line read from main
+ * memory before the write (the render thread's vertices, 80 bytes each with
+ * the GPU renderer). Only lines wholly inside [p, p + bytes): the partial
+ * ones at the ends may hold the batch before's (still for the RSX to read). */
+static inline void ring_claim(uint8_t *p, u32 bytes)
+{
+    uintptr_t a = ((uintptr_t)p + 127) & ~(uintptr_t)127;
+    uintptr_t e = ((uintptr_t)p + bytes) & ~(uintptr_t)127;
+
+    if (s_ring_loc != GCM_LOCATION_CELL) return;     /* RSX memory: not cached */
+    for (; a < e; a += 128)
+        __asm__ volatile ("dcbz 0,%0" : : "r"(a) : "memory");
+}
+
 static void draw_verts(const c1_dvert_t *v, int n, rtex_t *tex, int blend, int shade)
 {
     gcmContextData *ctx = PS3_Video_Context();
@@ -675,6 +703,7 @@ static void draw_verts(const c1_dvert_t *v, int n, rtex_t *tex, int blend, int s
     }
     o = (rvert_t *)(s_ring + s_seg * RING_SEG_SIZE + s_head);
     off = s_ring_off + s_seg * RING_SEG_SIZE + s_head;
+    ring_claim((uint8_t *)o, bytes);
     for (i = 0; i < n; i++, o++) {
         o->x = v[i].x * s_xscale;
         o->y = v[i].y * (-1.0f / 120.0f);      /* the PSX's y goes down */
@@ -769,6 +798,7 @@ static void draw_verts3(const c1_gvert_t *v, int n, rtex_t *tex, int blend, int 
     }
     o = (rvert3_t *)(s_ring + s_seg * RING_SEG_SIZE + s_head);
     off = s_ring_off + s_seg * RING_SEG_SIZE + s_head;
+    ring_claim((uint8_t *)o, bytes);
     for (i = 0; i < n; i++, o++) {
         m = v[i].m;
         if (m < 0 || m >= s_xf_n) m = 0;
@@ -830,14 +860,16 @@ static void rx_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
 
 static void rx_Image(int w, int h, const uint32_t *pix, int x, int y)
 {
-    rtex_t *t = &s_img[s_frames % IMG_COPIES];   /* not one the RSX may still read */
+    rtex_t *t;
     c1_dvert_t v[6];
     float x0 = (float)x, y0 = (float)y, x1 = x0 + w, y1 = y0 + h;
     float u1 = (float)w / IMG_W, v1 = (float)h / IMG_H;
     int i;
 
     if (!s_ready || w <= 0 || h <= 0 || w > IMG_W || h > IMG_H) return;
-    tex_write(t, 0, 0, w, h, pix);
+    if (!s_in_frame) rx_BeginFrame();            /* s_frames is this frame's */
+    t = &s_img[s_frames % IMG_COPIES];           /* not one the RSX may still read */
+    tex_write(t, 0, 0, w, h, pix, 0);   /* not a copy the RSX may still read */
     for (i = 0; i < 6; i++) { v[i].r = v[i].g = v[i].b = v[i].a = 255; }
     v[0].x = x0; v[0].y = y0; v[0].u = 0;  v[0].v = 0;
     v[1].x = x1; v[1].y = y0; v[1].u = u1; v[1].v = 0;
@@ -924,15 +956,15 @@ int PS3_Rsx_TexCreate(int w, int h, const uint32_t *pix)
         return 0;
     }
     if (tex_alloc(&s_tex[id], w, h) < 0) return 0;
-    if (pix) tex_write(&s_tex[id], 0, 0, w, h, pix);
+    if (pix) tex_write(&s_tex[id], 0, 0, w, h, pix, 1);
     ps3_logf("[rsx] texture %d: %dx%d (%u KB of textures)", id, w, h, (unsigned)(s_tex_bytes / 1024));
     return id;
 }
 
-static void rx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix)
+static void rx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix, int sync)
 {
     if (id <= 0 || id > MAX_TEX || !s_tex[id].used) return;
-    tex_write(&s_tex[id], x, y, w, h, pix);
+    tex_write(&s_tex[id], x, y, w, h, pix, sync);
 }
 
 void PS3_Rsx_TexDelete(int id)
@@ -1040,7 +1072,7 @@ static void rt_do(qh_t *h)
     case Q_DISPLAY: { int *v = (int *)p; rx_SetDisplay(v[0], v[1], v[2]); break; }
     case Q_OVERSCAN: rx_SetOverscan((int)h->a); break;
     case Q_RATE:    rx_SetFrameRate((int)h->a); break;
-    case Q_TEXSUB: { int *v = (int *)p; rx_TexSub(v[0], v[1], v[2], v[3], v[4], (const uint32_t *)(v + 8)); break; }
+    case Q_TEXSUB: { int *v = (int *)p; rx_TexSub(v[0], v[1], v[2], v[3], v[4], (const uint32_t *)(v + 8), v[5]); break; }
     case Q_CALL:  { qcall_t *c = (qcall_t *)p; c->fn(c + 1); break; }
     default: break;
     }
@@ -1268,14 +1300,14 @@ void PS3_Rsx_SetFrameRate(int fps)
     q_end();
 }
 
-void PS3_Rsx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix)
+void PS3_Rsx_TexSub(int id, int x, int y, int w, int h, const uint32_t *pix, int sync)
 {
     int *v;
 
-    if (on_rt()) { rx_TexSub(id, x, y, w, h, pix); return; }
+    if (on_rt()) { rx_TexSub(id, x, y, w, h, pix, sync); return; }
     if (w <= 0 || h <= 0) return;
     v = (int *)q_begin(Q_TEXSUB, 32 + (u32)(w * h) * 4);
-    v[0] = id; v[1] = x; v[2] = y; v[3] = w; v[4] = h;
+    v[0] = id; v[1] = x; v[2] = y; v[3] = w; v[4] = h; v[5] = sync;
     memcpy(v + 8, pix, (size_t)w * h * 4);
     q_end();
 }
