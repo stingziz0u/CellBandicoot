@@ -209,14 +209,18 @@ To compare the console's results with the PC, use `hosttest/`:
 
 ## Version 0.1: known limitations
 
-- **16:9 is experimental.** The original only built what its 4:3 camera
-  sees: past the 4:3 view's sides some levels show unfinished or missing
-  scenery. The 16:9 "narrower view" (Display / Performance, 7 by default)
-  hides most of it. 4:3 is the original's picture.
-- **60 fps.** The game's scripts were made for 30. Objects found moving
-  twice as fast at 60 run their logic at 30 and are drawn smoothly in
-  between; one not found yet may still move too fast. 30 fps is always the
-  original's timing.
+- **Graphical glitches can show**, mostly at the screen's sides and
+  **especially in 16:9, which is experimental**: the original only built
+  what its 4:3 camera sees, so past the 4:3 picture the port draws the rest
+  of the level itself (the fill, above), and some levels show unfinished
+  or missing scenery there, or a polygon in the wrong place for a moment.
+  The 16:9 "narrower view" (Display / Performance, 7 by default) hides
+  most of it. 4:3 is the original's picture.
+- **60 fps is experimental too.** The game's scripts were made for 30.
+  Objects found moving twice as fast at 60 run their logic at 30 and are
+  drawn smoothly in between; one not found yet may still move too fast or
+  act wrong. The frame rate can also drop now and then in busy places. 30
+  fps is always the original's timing.
 - Small, far polygons can come and go for a frame, as on the PSX (the
   levels' own lists of what is drawn).
 - Your own Crash Bandicoot (USA, SCUS-94900) game data is needed; other
@@ -224,20 +228,24 @@ To compare the console's results with the PC, use `hosttest/`:
 
 ## Reporting problems
 
-Found something wrong? Please open an issue in this repository with:
+If you find a problem we haven't listed here, please open an issue in this
+repository with:
 
 - the level and what you were doing (a video or a screenshot helps:
   **Select+R1** with `logs.txt` saves one to `USRDIR`),
-- your Options (Display / Performance: 30 or 60 fps, 4:3 or 16:9),
+- your Options (Display / Performance: 30 or 60 fps, 4:3 or 16:9, the
+  narrower view),
 - `USRDIR/cellbandicoot_log.txt`, written when an empty `USRDIR/logs.txt`
   is there.
 
 ## Credits
 
 - **wurlyfox**, for the [c1](https://github.com/wurlyfox/c1) decompilation
-  this port is built on.
+  this port is built on, and its contributors (among them **ManDude**).
 - **Mayo1970**, for the XMB icon.
 - **Bernhard Schelling**, for TinySoundFont and TinyMidiLoader (MIT), which
   play the music.
-- Crash Bandicoot © Sony Interactive Entertainment. This is an unofficial
-  fan project. No game data is included: you need your own disc.
+- The [ps3dev](https://github.com/ps3dev) and PSL1GHT developers, for the
+  toolchain and SDK this port is built with.
+- Naughty Dog, for Crash Bandicoot. Crash Bandicoot © Sony Interactive
+  Entertainment. This is an unofficial fan project. No game data is included: you need your own disc.

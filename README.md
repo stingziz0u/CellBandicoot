@@ -1,213 +1,220 @@
-# C1 #
+# CellBandicoot
 
-This is a decompilation and native PC port of the game *Crash Bandicoot* in C.
+A native homebrew port of **Crash Bandicoot** (Naughty Dog, 1996) for the
+PS3, built on the [c1](https://github.com/wurlyfox/c1) decompilation.
 
-The code is designed to compile for both PS1 and PC. At the moment only PC-specific code is working.
+> **Version 0.1.** The game can be played from start to finish, but this is
+> a first public release: see [Known limitations](#known-limitations) and
+> please [report](#reporting-problems) anything we haven't found yet.
 
-## Status ##
+## Lineage
 
-- **Code:** 100% ported
-- **Functionality:** 95%
+[wurlyfox](https://github.com/wurlyfox)'s c1 is a decompilation of Crash
+Bandicoot in C, with a native PC port. This project keeps the game's code
+as c1 has it and adds a native PS3 platform layer underneath it (video on
+the RSX, audio, input, saves, system integration), with no SDL. In short:
 
-The game is mostly playable with only a small number of remaining [issues](doc/issues.md).
-
-## Compiling ##
-
-C1 uses **CMake (3.20+)** for its build system. The game engine strictly relies on 32-bit pointer layouts and arithmetic; **only 32-bit (x86 / i686 / Win32) target binaries are currently supported.**
-
-### Linux (Ubuntu / Debian) ###
-
-A 32-bit multilib toolchain is required on 64-bit hosts. Ensure a multilib compiler toolchain is installed:
-```bash
-sudo apt update
-sudo apt install cmake build-essential gcc-multilib g++-multilib
+```
+Crash Bandicoot (Naughty Dog, 1996) -> c1 (decompilation) -> CellBandicoot (this project)
 ```
 
-Then simply build the project:
-```bash
-make
+c1's original README is kept as [`README-c1.md`](README-c1.md).
+
+## Tested game
+
+**Crash Bandicoot (USA, SCUS-94900)**, tested on real hardware: every
+level and bonus round (with the port's level test), the island map, saves
+and loads, at 30 and 60 fps, in 4:3 and 16:9.
+
+Other regions (PAL, Japanese) haven't been tested.
+
+## Features
+
+- **GPU renderer**: the game's world and objects are drawn by the RSX
+  (the RSX transforms the game's vertices), at 1280x720. The picture can
+  also be drawn at 240p (the PSX's 512x240) or 480p and scaled to the
+  screen. The original's PSX (CPU) path can still be chosen in the
+  Options (Renderer).
+- **30 or 60 fps**: 30 is the original's timing; 60 (experimental) draws
+  every frame and keeps the objects' logic at the original's speed.
+- **4:3 or 16:9**: 4:3 is the original's picture. 16:9 (experimental)
+  shows more of the world at the sides instead of stretching it, with a
+  "narrower view" setting (7 by default) that hides the parts of the
+  levels the original never modelled.
+- **The Cell at work**: the models' vertices and the music's voices run on
+  the SPUs, the drawing on the PPU's second thread.
+- **Sound and music**: the game's sound effects and its MIDI music,
+  synthesized from the game's own instruments.
+- **Saves**: 15 slots in `USRDIR/saves/` (the decompilation has no memory
+  card): LOAD GAME on the title, Save game in the pause menu (in a level
+  or on the island map).
+- **Options** (title screen, or **R1** in the pause menu):
+  - Display / Performance: 30 / 60 fps, resolution, 4:3 / 16:9 and its
+    narrower view, TV overscan, smooth textures, frame rate on screen,
+    renderer (GPU or PSX);
+  - Audio: music and effects volume, stereo or mono;
+  - Controls: every action rebindable, the left stick (on/off, invert,
+    deadzone, sensitivity), vibration.
+- **Quality-of-life options**, all off by default: gems after death
+  (broken boxes stay counted), boxes through checkpoints, an It's About
+  Time style ring around Crash's shadow, better buffer jump, better coyote
+  time, a box counter in the game's own digits. Crash's shadow falls on
+  boxes and platforms too.
+- **Player 1 always has control**: a pad that powers off and comes back
+  takes over the game again.
+- Clean exit to the XMB from the PS button.
+
+## Requirements
+
+- A PS3 capable of running homebrew (HEN or CFW).
+- Your own legally-owned copy of Crash Bandicoot (USA, SCUS-94900). **No
+  game data is included in this repository or in any release build** --
+  see [Installation](#installation).
+- To build from source: the [ps3dev / PSL1GHT](https://github.com/ps3dev)
+  toolchain (`ppu-gcc`, `spu-gcc`, PSL1GHT SDK, `make_self_npdrm`,
+  `pkg.py`).
+
+## Installation
+
+Install `cellbandicoot-0.1.pkg` from the XMB (shows up as "CellBandicoot").
+This creates `/dev_hdd0/game/CRASH1PS3/USRDIR/` with empty `streams/` and
+`saves/` folders. By FTP, copy every `.NSD` and `.NSF` file from your disc's
+`S0`, `S1`, `S2` and `S3` folders into `streams/`:
+
+```
+CRASH1PS3/USRDIR/streams/S0000000.NSD   <- required
+CRASH1PS3/USRDIR/streams/S0000000.NSF   <- required
+CRASH1PS3/USRDIR/streams/...            <- every S00000NN.NSD / .NSF of the disc
 ```
 
-A wrapper `Makefile` is provided in the project root that automatically invokes CMake with the correct multiarch arguments and target configuration. By default, CMake will automatically query `dpkg` / `apt-get` during configuration to install all required packages.
+Upper or lower case file names both work. Your settings are kept in
+`USRDIR/options.cfg` and your saves in `USRDIR/saves/`; installing a newer
+package doesn't touch them.
 
-### Windows (Visual Studio 2019 / 2022) ###
+## Building from source
 
-> C1 requires the **LLVM Clang-CL** toolchain (`clang-cl.exe`). **Building with standard MSVC (`cl.exe`) is currently unsupported.**
+1. Install the [ps3dev toolchain](https://github.com/ps3dev/ps3toolchain)
+   (third-party, not part of this project -- these are its own official
+   instructions):
 
-Ensure the **C++ Clang Compiler for Windows** component is installed via the Visual Studio Installer (under *Desktop development with C++*).
+   ```bash
+   git clone https://github.com/ps3dev/ps3toolchain.git
+   cd ps3toolchain
+   export PS3DEV=/usr/local/ps3dev
+   export PSL1GHT=$PS3DEV
+   export PATH="$PATH:$PS3DEV/bin:$PS3DEV/ppu/bin:$PS3DEV/spu/bin"
+   ./toolchain.sh
+   ```
 
-1. Open Visual Studio.
-2. Select **Open a local folder** and choose the `c1` repository directory.
-3. Visual Studio will automatically detect `CMakeLists.txt` and generate the project cache.
-4. Select **Build All** (`Ctrl+Shift+B`).
+2. Clone this repository and build:
 
-When building with pre-compiled packages (`BUILD_DEPS=OFF`), CMake automatically downloads pre-compiled 32-bit binaries for SDL2 and FluidSynth into `deps/`. On post-build, all runtime DLLs (SDL2, FluidSynth, and its companion GLib/Intl libraries) are staged directly alongside `c1.exe` in the root project folder.
+   ```bash
+   git clone https://github.com/stingziz0u/CellBandicoot.git
+   cd CellBandicoot
+   make -C ps3 -j$(nproc)               # -> ps3/cellbandicoot-0.1.pkg
+   ```
 
-### Dependencies Summary ###
-#### PC ####
-- C11 and C++17 compilers (GCC, Clang, or Clang-CL; `cl.exe` unsupported)
-- CMake 3.20 or newer
-- OpenGL 2.0+
-- SDL 2 (2.30.x)
-- FluidSynth (2.3.x)
-- Dear ImGui / cimgui (fetched and built automatically from source)
+`src/` holds c1's game code, with the changes the PS3 needs (big-endian
+data, 32-bit pointers) and the GPU renderer's hooks; `ps3/` holds
+everything specific to this port:
 
-On Ubuntu/Debian, all dependencies can be pre-retrieved (as an optional step before running `make`):
+- **`ps3/Makefile`** -- builds the game, the PS3 layer and the SPU program,
+  and packages them.
+- **`ps3/source/`** -- the PS3 layer: `main.c` (start, the XMB, the pad's
+  test toggles), `ps3_rsx.c` (the RSX), `ps3_spu.c` (the SPUs),
+  `ps3_audio.c`, `ps3_pad.c`, the log; **`ps3/source/game/`** -- the glue
+  to the game (`c1_glue.c`, `c1_play.c`: the frame and its drawing), the
+  menus, saves and Options (`c1_menu.c`), the QoL options (`c1_qol.c`),
+  the music synthesizer (`c1_synth.c`, `c1_spu_audio.c`).
+- **`ps3/spu/`** -- the SPU program (the models' vertices, the music).
+- **`ps3/shaders/`** -- the RSX's shaders. Their binaries are already in
+  the tree (`source/ps3_shader_data.h`): `build_shaders.sh` regenerates
+  them and is not part of the normal build.
+- **`ps3/hosttest/`** -- the game and the PS3 layer built for a PC (x86,
+  and big-endian PowerPC under qemu), to test without a console; it also
+  draws the GPU renderer's frames as the RSX would.
 
-- **64-bit:**
-  ```bash
-  sudo dpkg --add-architecture i386
-  sudo apt update
-  sudo apt install build-essential gcc-multilib g++-multilib libstdc++6:i386 libgl1-mesa-dev:i386 libsdl2-dev:i386 libfluidsynth-dev:i386
-  ```
-- **32-bit:**
-  ```bash
-  sudo apt install cmake build-essential libstdc++6 libgl1-mesa-dev libsdl2-dev libfluidsynth-dev
-  ```
+The technical notes (test modes, debug toggles, the host tests) are in
+[`ps3/README.md`](ps3/README.md).
 
-#### PS1 ####
-*(Note: PS1 target build is currently non-functional)*
-- Psy-Q SDK
+### Logs
 
-### Build Options ###
+The release build writes nothing to the HDD but your settings and saves.
+For troubleshooting, put a file named `logs.txt` (any content, even empty)
+in `USRDIR`: the next start writes `cellbandicoot_log.txt` next to it, and
+**Select+R1** saves the frame's details to the log and the picture as
+`USRDIR/shot_NNN.bmp`. Delete `logs.txt` to turn it off again.
 
-The build system provides the following configuration toggles via CMake:
+## Controls
 
-| Option | Default | Description |
-| :--- | :--- | :--- |
-| `CFLAGS_EXTENSIONS` | `ON` | Enables game extensions and compiles sources in `src/ext/`. |
-| `BUILD_DEPS` | `OFF` | When `OFF`, searches locally or automatically downloads/installs pre-compiled libraries (APT multiarch on Linux, pre-compiled packages on Windows). When `ON`, fetches and compiles SDL2 and FluidSynth from source via FetchContent. |
-| `BUILD_SHARED_LIBS` | `OFF` | When building dependencies from source (`BUILD_DEPS=ON`), controls whether dependencies are built as shared DLLs/SOs or static libraries. |
+| Action | Default button |
+|---|---|
+| Move | D-pad, left stick |
+| Jump | Cross |
+| Spin | Square |
+| Spin (second button) | Circle |
+| Show the HUD | Triangle |
+| Pause | Start |
+| Options (in the pause menu) | R1 |
 
-## Running ##
+Every action except moving is rebindable from Options -> Controls.
 
-To run C1, ensure the asset files are present, then execute the binary from the root project directory:
+## Known limitations
 
-- **Linux:** `./c1`
-- **Windows:** `c1.exe`
+- **Graphical glitches can show**, mostly at the screen's sides and
+  **especially in 16:9, which is experimental**: the original only built
+  what its 4:3 camera sees, so past the 4:3 picture the port draws the
+  rest of the level itself, and some levels show unfinished or missing
+  scenery there, or a polygon in the wrong place for a moment. The
+  narrower view (Display / Performance, 7 by default) hides most of it.
+  4:3 is the original's picture.
+- **60 fps is experimental too.** The game's scripts were made for 30:
+  objects found moving twice as fast at 60 run their logic at 30 and are
+  drawn smoothly in between, but one not found yet may still move too fast
+  or act wrong. The frame rate can also drop now and then in busy places.
+  30 fps is always the original's timing.
+- Small, far polygons can come and go for a frame, as on the PSX (the
+  levels' own lists of what is drawn).
+- Only the USA release (SCUS-94900) has been tested.
+- DualShock 3 only: no USB keyboard or mouse.
 
-Asset files (`.NSD` and `.NSF`) from a *Crash Bandicoot* PS1 game disc are required:
-1. Locate the files in the `/S0`, `/S1`, `/S2`, and `/S3` directories on the game disc.
-2. Copy all `.NSD` and `.NSF` files into the local `streams/` directory.
-3. Rename all copied asset filenames from uppercase (`S00000%%.NS[F,D]`) to lowercase (`s00000%%.ns[f,d]`).
+## Reporting problems
 
-The game is hardcoded to boot into level `25` (title sequence and main menu screen(s)) by default. To select a different boot level, adjust `LID_BOOTLEVEL` in `src/common.h` and recompile.
+If you find a problem we haven't listed here, please open an
+[issue](https://github.com/stingziz0u/CellBandicoot/issues) with:
 
-## Controls ##
+- the level and what you were doing (a video or a screenshot helps:
+  **Select+R1** with `logs.txt` saves one to `USRDIR`);
+- your Options (Display / Performance: 30 or 60 fps, 4:3 or 16:9, the
+  narrower view);
+- `USRDIR/cellbandicoot_log.txt`, written when an empty `USRDIR/logs.txt`
+  is there.
 
-### Joystick
+## Credits
 
-| Control         | Key                | Control         | Key                |
-| :---            | :---               | :---            | :---               |
-| **X**           | <kbd>Z</kbd>       | **L1**          | <kbd>A</kbd>       | 
-| **Square**      | <kbd>X</kbd>       | **R1**          | <kbd>S</kbd>       | 
-| **Circle**      | <kbd>C</kbd>       | **L2**          | <kbd>Q</kbd>       | 
-| **Triangle**    | <kbd>V</kbd>       | **R2**          | <kbd>W</kbd>       |
-| **D-Pad Up**    | <kbd>&#8593;</kbd> | **Start**       | <kbd>Enter</kbd>   |
-| **D-Pad Down**  | <kbd>&#8595;</kbd> | **Select**      | <kbd>Space</kbd>   |
-| **D-Pad Left**  | <kbd>&#8592;</kbd> |
-| **D-Pad Right** | <kbd>&#8594;</kbd> |
+- [wurlyfox](https://github.com/wurlyfox), for the
+  [c1](https://github.com/wurlyfox/c1) decompilation this port is built on,
+  and its contributors (among them [ManDude](https://github.com/ManDude)).
+- **Mayo1970**, for the XMB icon.
+- **Bernhard Schelling**, for TinySoundFont and TinyMidiLoader (MIT), which
+  play the music.
+- The [ps3dev](https://github.com/ps3dev) and PSL1GHT developers, for the
+  toolchain and SDK this port is built with.
+- Naughty Dog, for Crash Bandicoot.
 
+## License
 
-### Other
+c1 doesn't state a license; its terms are those of the
+[c1 repository](https://github.com/wurlyfox/c1). TinySoundFont and
+TinyMidiLoader are MIT-licensed (`ps3/source/game/tsf.h`, `tml.h`).
 
-| Control                               | Key            |
-| :---                                  | :---           |
-| **Toggle in-game GUI**                | <kbd>Esc</kbd> |
-| **Toggle in-game GUI keyboard focus** | <kbd>Tab</kbd> |
+Crash Bandicoot is © Sony Interactive Entertainment. This is an unofficial
+fan project, not affiliated with or endorsed by Sony Interactive
+Entertainment or Naughty Dog. No game data files are included in this
+repository: you need your own legally-owned copy of the game.
 
-## Structure ##
-Project structure is listed below, including descriptions for each file.
+## AI disclosure
 
-Note that further documentation can be found in the `doc` directory.
-```
-.
-├── doc                      # documentation
-│   ├── changelog.md         # project changelog
-│   ├── issues.md            # project issues
-│   ├── coding.md            # project coding standards
-│   ├── outline.md           # game outline
-│   ├── funcs.md             # function descriptions
-│   ├── files.md             # detailed file descriptions (incomplete)
-│   └── memmap.xlsx          # memory map
-├── src                      # source code
-│   ├── formats              # entry [item] formats
-│   │   ├── cvtx.h           # cvtx type entry item formats
-│   │   ├── gool.h           # gool type entry item formats
-│   │   ├── imag.h           # imag type entry item formats
-│   │   ├── inst.h           # inst type entry item formats
-│   │   ├── ipal.h           # ipal type entry item formats
-│   │   ├── mdat.h           # mdat type entry item formats
-│   │   ├── pbak.h           # pbak type entry item formats
-│   │   ├── slst.h           # slst type entry item formats
-│   │   ├── svtx.h           # svtx type entry item formats
-│   │   ├── tgeo.h           # tgeo type entry item formats
-│   │   ├── wgeo.h           # wgeo type entry item formats
-│   │   └── zdat.h           # zdat type entry item formats
-│   ├── pc                   # pc-specific code (non-inline)
-│   │   ├── gfx              # pc graphics
-│   │   │   ├── gl.c,h       # OpenGL backend (2D primitive rasterization)
-│   │   │   ├── tex.c,h      # texture cache
-│   │   │   └── pcgfx.h      # graphics primitives
-│   │   │── sound            # pc sound
-│   │   │   ├── audio.c,h    # audio/sfx backend
-│   │   │   ├── midi.c,h     # midi backend
-│   │   │   ├── util.c,h     # utility functions for SEQ/VAB conversion
-│   │   │   └── formats      # audio and midi formats
-│   │   │       ├── psx.h    # psx SEP, SEQ, VAB, and VAG formats
-│   │   │       ├── sf2.h    # soundfont (sf2) format
-│   │   │       └── smf.h    # standard midi format
-│   │   │── init.c,h         # pc-specific initialization (incl. SDL)
-│   │   │── math.c,h         # fixed point implementations of math functions
-│   │   │── pad.c,h          # joypad emulation
-│   │   └── time.c,h         # tick counter
-│   ├── psx                  # psx-specific code (non-inline)
-│   │   ├── card.c,h         # memory card
-│   │   ├── cdr.c,h          # cd-rom
-│   │   ├── gpu.c,h          # gpu interface (2D primitive rasterization)
-│   │   ├── init.c,h         # psx-specific initialization
-│   │   ├── r3000a.s         # r3000a assembly code; includes all functions from the game that were originally written in assembly
-│   │   ├── r3000a.c         # c equivalents of the code in r3000a.s; here for sake of readability
-│   │   └── r3000a.h         # header for r3000a.s and r3000a.c
-│   ├── common.h             # common includes, macros, and codes
-│   ├── geom.h               # geometric primitives (point, vector, angle, rect, matrix etc.)
-│   ├── globals.h            # GOOL globals
-│   ├── audio.c,h            # audio engine
-│   ├── cam.c,h              # camera engine
-│   ├── gfx.c,h              # upper-level graphics code
-│   ├── gool.c,h             # GOOL object engine
-│   ├── level.c,h            # level state and zone functions
-│   ├── main.c,h             # main function and game loop
-│   ├── math.c,h             # misc math functions
-│   ├── midi.c,h             # midi/seq engine
-│   ├── misc.c,h             # per-frame updates for world shader parameters
-│   ├── ns.c,h               # paging/entry subsystem
-│   ├── pad.c,h              # joypad interface
-│   ├── pbak.c,h             # demo playback
-│   ├── slst.c,h             # polygon id sort lists
-│   ├── solid.c,h            # solidity and collision detection and movement limiting
-│   ├── title.c,h            # handles title screen loading, transition between title states, and drawing of title card backdrops
-│   ├── util                 # utilities
-│   │   ├── list.c,h         # generic linked list
-│   │   └── tree.c,h         # generic tree
-│   └── ext                  # extensions to original game code
-│       ├── lib              # libraries
-│       │   ├── gui.c        # minimal GUI library ([c]imgui thin wrapper)
-│       │   ├── refl.c       # minimal type reflection library
-│       │   └── cimgui       # cimgui and imgui
-│       ├── cam.c            # camera extensions
-│       ├── disgool.c,h      # GOOL disassembler
-│       ├── ext.c,h          # main extensions code
-│       ├── gfx.c,h          # graphics extensions
-│       ├── gool.c,h         # GOOL extensions
-│       ├── gui.c,h          # in-game GUI
-│       ├── math.h           # extension math include
-│       ├── ns.c,h           # paging/entry system extensions
-│       ├── refl.c,h         # game-specific type metadata
-│       └── tex.c,h          # texture-specific extensions
-├── streams                  # game assets (.NSD/.NSF files)
-├── CMakeLists.txt           # CMake build script
-├── CMakeSettings.json       # Visual Studio CMake presets
-├── Makefile                 # project makefile
-└── README.md                # project overview; this file
-```
+This project's code was written collaboratively with Claude (Anthropic),
+working through this port with me in real time over many sessions.
+Every bit of testing and debugging were made by me on real hardware.
