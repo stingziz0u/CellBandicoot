@@ -195,7 +195,7 @@ If you find a problem we haven't listed here, please open an
 - [wurlyfox](https://github.com/wurlyfox), for the
   [c1](https://github.com/wurlyfox/c1) decompilation this port is built on,
   and its contributors (among them [ManDude](https://github.com/ManDude)).
-- **Mayo1970**, for the XMB icon.
+- [Mayo1970](https://github.com/Mayo1970), for the XMB icon.
 - **Bernhard Schelling**, for TinySoundFont and TinyMidiLoader (MIT), which
   play the music.
 - The [ps3dev](https://github.com/ps3dev) and PSL1GHT developers, for the
