@@ -52,7 +52,7 @@ LD := ppu-gcc
 
 # Goes up by one with every patch; first line of the log, VERSION.TXT and
 # the header of autotest_result.txt.
-PATCHLEVEL := 64
+PATCHLEVEL := 65
 VERSION    := 0.1
 OUT_PKG    := cellbandicoot-$(VERSION).pkg
 

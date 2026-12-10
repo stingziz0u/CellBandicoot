@@ -44,7 +44,7 @@ enum {
     C1_BLEND_NONE = 0,       /* opaque */
     C1_BLEND_ALPHA,          /* src*a + dst*(1-a): PSX modes 0 and 3 */
     C1_BLEND_ADD,            /* src + dst: mode 1 */
-    C1_BLEND_SUB             /* dst*(1-src) - src: mode 2 */
+    C1_BLEND_SUB             /* dst - src: mode 2 */
 };
 
 /* How the texel and the colour are combined. */

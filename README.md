@@ -20,17 +20,17 @@ Crash Bandicoot (Naughty Dog, 1996) -> c1 (decompilation) -> CellBandicoot (this
 
 c1's original README is kept as [`README-c1.md`](README-c1.md).
 
-## Tested game
+## Tested games
 
-**Crash Bandicoot (USA, SCUS-94900)**, tested on real hardware: every
-level and bonus round (with the port's level test), the island map, saves
-and loads, at 30 and 60 fps, in 4:3 and 16:9.
+| Release | Status |
+|---|---|
+| **Crash Bandicoot (USA, SCUS-94900)** | Tested on real hardware: every level and bonus round (with the port's level test), the island map, saves and loads, at 30 and 60 fps, in 4:3 and 16:9. |
+| **Crash Bandicoot (Europe, SCES-00344)** | Works: tested on real hardware by Pen128. |
+| Fan translations of the USA release (SCUS-94900) into other languages | Work: tested on real hardware by Pen128. |
+| Crash Bandicoot (Japan) | Not tested. |
 
-**Crash Bandicoot (Europe, SCES-00344)** works too, and so do fan
-translations into other languages built on the USA release (SCUS-94900):
-both tested on real hardware by Pen128 on PSX-Place.
-
-The Japanese release hasn't been tested.
+Thanks to **Pen128** on PSX-Place for testing the European release and the
+fan translations on real hardware.
 
 ## Features
 
@@ -201,8 +201,6 @@ If you find a problem we haven't listed here, please open an
   [c1](https://github.com/wurlyfox/c1) decompilation this port is built on,
   and its contributors (among them [ManDude](https://github.com/ManDude)).
 - [Mayo1970](https://github.com/Mayo1970), for the XMB icon.
-- **Pen128** on PSX-Place, for testing the European release (SCES-00344)
-  and fan translations of the USA release on real hardware.
 - **Bernhard Schelling**, for TinySoundFont and TinyMidiLoader (MIT), which
   play the music.
 - The [ps3dev](https://github.com/ps3dev) and PSL1GHT developers, for the

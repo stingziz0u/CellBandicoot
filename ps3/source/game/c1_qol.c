@@ -529,6 +529,7 @@ static void qol_test_frame(void)
                 st.player_trans.x = ((e->path_points[0].x << 2) + r->x) << 8;
                 st.player_trans.y = (((e->path_points[0].y << 2) + r->y) << 8) + (getenv("QOLTPY") ? atoi(getenv("QOLTPY")) : 0x60000);
                 st.player_trans.z = ((e->path_points[0].z << 2) + r->z) << 8;
+                if (getenv("QOLTPX")) st.player_trans.x += atoi(getenv("QOLTPX"));   /* QOLTPX: that far along x */
                 for (k = 0; k < GOOL_SPAWN_COUNT; k++) st.spawns[k] = spawns[k];
                 st._box_count = box_count;
                 printf("QT teleport to checkpoint box id %d in zone %d (box count %d)\n", e->id, head - 1, box_count >> 8);

@@ -628,10 +628,14 @@ static void apply_state(gcmContextData *ctx, rtex_t *tex, int blend)
             rsxSetBlendEquation(ctx, GCM_FUNC_ADD, GCM_FUNC_ADD);
             rsxSetBlendFunc(ctx, GCM_ONE, GCM_ONE, GCM_ONE, GCM_ONE);
             break;
-        case C1_BLEND_SUB:                     /* dst * (1 - src) - src */
+        case C1_BLEND_SUB:                     /* dst - src, as the PSX's mode 2 */
+            /* patch 65: it was dst * (1 - src) - src (c1's gl.c): a shade
+               took what was under it nearly to black, more the brighter it
+               was (the bonus round's drum under the planks; lit or black
+               as the list put the shade over it or under it while moving) */
             rsxSetBlendEnable(ctx, GCM_TRUE);
             rsxSetBlendEquation(ctx, GCM_FUNC_REVERSE_SUBTRACT, GCM_FUNC_REVERSE_SUBTRACT);
-            rsxSetBlendFunc(ctx, GCM_ONE, GCM_ONE_MINUS_SRC_COLOR, GCM_ONE, GCM_ONE_MINUS_SRC_COLOR);
+            rsxSetBlendFunc(ctx, GCM_ONE, GCM_ONE, GCM_ONE, GCM_ONE);
             break;
         default:                               /* C1_BLEND_ALPHA */
             rsxSetBlendEnable(ctx, GCM_TRUE);

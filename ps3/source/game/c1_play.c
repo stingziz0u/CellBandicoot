@@ -14,6 +14,7 @@
  *   flags & 3    0,3 SRC_ALPHA/ONE_MINUS_SRC_ALPHA       -> C1_BLEND_ALPHA
  *                1   ONE/ONE                             -> C1_BLEND_ADD
  *                2   REVERSE_SUBTRACT ONE/ONE_MINUS_SRC_COLOR -> C1_BLEND_SUB
+ *                    (on the RSX ONE/ONE since patch 65: the PSX's dst - src)
  *   colours      GL_UNSIGNED_INT, the byte in the top 8 bits; alpha 1
  *   quads        two triangles, vertices 0 1 3 and 3 2 0
  *   rectangles   the sky/ground fill, the fade and the 12-line black bars
