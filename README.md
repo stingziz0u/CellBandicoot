@@ -26,7 +26,11 @@ c1's original README is kept as [`README-c1.md`](README-c1.md).
 level and bonus round (with the port's level test), the island map, saves
 and loads, at 30 and 60 fps, in 4:3 and 16:9.
 
-Other regions (PAL, Japanese) haven't been tested.
+**Crash Bandicoot (Europe, SCES-00344)** works too, and so do fan
+translations into other languages built on the USA release (SCUS-94900):
+both tested on real hardware by Pen128 on PSX-Place.
+
+The Japanese release hasn't been tested.
 
 ## Features
 
@@ -67,8 +71,8 @@ Other regions (PAL, Japanese) haven't been tested.
 ## Requirements
 
 - A PS3 capable of running homebrew (HEN or CFW).
-- Your own legally-owned copy of Crash Bandicoot (USA, SCUS-94900). **No
-  game data is included in this repository or in any release build** --
+- Your own legally-owned copy of Crash Bandicoot (USA, SCUS-94900, or
+  Europe, SCES-00344). **No game data is included in this repository or in any release build** --
   see [Installation](#installation).
 - To build from source: the [ps3dev / PSL1GHT](https://github.com/ps3dev)
   toolchain (`ppu-gcc`, `spu-gcc`, PSL1GHT SDK, `make_self_npdrm`,
@@ -175,7 +179,8 @@ Every action except moving is rebindable from Options -> Controls.
   30 fps is always the original's timing.
 - Small, far polygons can come and go for a frame, as on the PSX (the
   levels' own lists of what is drawn).
-- Only the USA release (SCUS-94900) has been tested.
+- The USA (SCUS-94900) and European (SCES-00344) releases work; the
+  Japanese one hasn't been tested.
 - DualShock 3 only: no USB keyboard or mouse.
 
 ## Reporting problems
@@ -196,6 +201,8 @@ If you find a problem we haven't listed here, please open an
   [c1](https://github.com/wurlyfox/c1) decompilation this port is built on,
   and its contributors (among them [ManDude](https://github.com/ManDude)).
 - [Mayo1970](https://github.com/Mayo1970), for the XMB icon.
+- **Pen128** on PSX-Place, for testing the European release (SCES-00344)
+  and fan translations of the USA release on real hardware.
 - **Bernhard Schelling**, for TinySoundFont and TinyMidiLoader (MIT), which
   play the music.
 - The [ps3dev](https://github.com/ps3dev) and PSL1GHT developers, for the
