@@ -144,6 +144,13 @@ static void renderer_frame(void)
         ps3_logf("[test] RSX sync %s", c1_rsx_sync ? "on" : "off");
         return;
     }
+    if (select_held() && PS3_Pad_Pressed(PAD_LEFT)) {         /* patch 66: the world's shades by depth */
+        extern int c1_truez;
+        c1_truez = !c1_truez;
+        notice(c1_truez ? "Shades: by depth (patch 66)" : "Shades: the PSX's order (original)", 150);
+        ps3_logf("[test] shades by depth: %s", c1_truez ? "on" : "off");
+        return;
+    }
     if (select_held() && PS3_Pad_Pressed(PAD_TRIANGLE)) {     /* the 16:9 sides' fill */
         extern int c1_fill_mode;
         static const char *names[6] = { "Fill: as set", "Fill: off", "Fill: zone only",

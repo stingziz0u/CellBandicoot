@@ -504,8 +504,14 @@ void PS3_Rsx_Depth(int mode)
 {
     gcmContextData *ctx = PS3_Video_Context();
 
+    int zt, zw;
+
     if (!s_ready || !ctx || mode == s_depth) return;
     if (!s_in_frame) rx_BeginFrame();
+    s_depth = mode;
+    zt = mode & C1_DEPTH_ZT;
+    zw = mode & C1_DEPTH_ZW;
+    mode &= ~(C1_DEPTH_ZT | C1_DEPTH_ZW);
     if (mode == C1_DEPTH_OFF) {
         rsxSetDepthTestEnable(ctx, GCM_FALSE);
         rsxSetDepthWriteEnable(ctx, GCM_FALSE);
@@ -523,8 +529,8 @@ void PS3_Rsx_Depth(int mode)
     else {
         rsxSetDepthTestEnable(ctx, GCM_TRUE);
         int mark = mode == C1_DEPTH_MARK || mode == C1_DEPTH_MARK_SKY || mode == C1_DEPTH_MARK_FX;
-        rsxSetDepthFunc(ctx, mode == C1_DEPTH_WRITE || mode == C1_DEPTH_WRITE_NEAR || mark ? GCM_ALWAYS : GCM_LESS);
-        rsxSetDepthWriteEnable(ctx, mode == C1_DEPTH_TEST_NOWRITE || mark ? GCM_FALSE : GCM_TRUE);
+        rsxSetDepthFunc(ctx, zt ? GCM_LEQUAL : mode == C1_DEPTH_WRITE || mode == C1_DEPTH_WRITE_NEAR || mark ? GCM_ALWAYS : GCM_LESS);
+        rsxSetDepthWriteEnable(ctx, zw || !(mode == C1_DEPTH_TEST_NOWRITE || mark) ? GCM_TRUE : GCM_FALSE);
         rsxSetAlphaFunc(ctx, GCM_GREATER, 0);
         rsxSetAlphaTestEnable(ctx, GCM_TRUE);
         /* the list's opaque polygons mark the stencil; the fill shows
@@ -561,7 +567,6 @@ void PS3_Rsx_Depth(int mode)
             rsxSetStencilOp(ctx, GCM_KEEP, GCM_KEEP, GCM_KEEP);
         }
     }
-    s_depth = mode;
 }
 
 /* The fill inside the PSX's own 4:3 picture only where the list drew
@@ -782,7 +787,9 @@ static void draw_verts3(const c1_gvert_t *v, int n, rtex_t *tex, int blend, int 
     rvert3_t *o;
     uint8_t p0 = shade == C1_SHADE_COLOR ? 0 : 255;
     uint8_t p1 = shade == C1_SHADE_TEX2X ? 255 : 0;
-    uint8_t p2 = s_depth == C1_DEPTH_OFF || s_depth == C1_DEPTH_MARK || s_depth == C1_DEPTH_MARK_SKY || s_depth == C1_DEPTH_MARK_FX ? 0
+    int dm = s_depth & ~(C1_DEPTH_ZT | C1_DEPTH_ZW);
+    /* patch 66: the marks tested or written by depth (C1_DEPTH_ZT, ZW) with their own */
+    uint8_t p2 = dm == C1_DEPTH_OFF || ((dm == C1_DEPTH_MARK || dm == C1_DEPTH_MARK_SKY || dm == C1_DEPTH_MARK_FX) && !(s_depth & (C1_DEPTH_ZT | C1_DEPTH_ZW))) ? 0
                : s_depth == C1_DEPTH_WRITE_NEAR ? 128 : 255;   /* c1_vp3's z */
     uint8_t p3 = s_depth == C1_DEPTH_TEST || s_depth == C1_DEPTH_TEST_NOWRITE ? 255 : 0;  /* the fill's 2% */
     int i, m;

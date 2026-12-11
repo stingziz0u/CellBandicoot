@@ -155,17 +155,20 @@ static void raster_tri(const cv *p, int tex, int blend, int shade, int zon, int 
     int test = 0, write = 0, func_less = 1, st_mark = -1, st_need0 = 0, alpha_test = 0;
 
     if (s_mode != C1_DEPTH_OFF) {
+        int md = s_mode & ~(C1_DEPTH_ZT | C1_DEPTH_ZW);
         alpha_test = 1;
-        if (s_mode == C1_DEPTH_DECAL) { test = 1; write = 0; func_less = 0; }
+        if (md == C1_DEPTH_DECAL) { test = 1; write = 0; func_less = 0; }
         else {
-            int mark = s_mode == C1_DEPTH_MARK || s_mode == C1_DEPTH_MARK_SKY || s_mode == C1_DEPTH_MARK_FX;
-            test = !(s_mode == C1_DEPTH_WRITE || s_mode == C1_DEPTH_WRITE_NEAR || mark);
-            write = !(s_mode == C1_DEPTH_TEST_NOWRITE || mark);
-            if (s_mode == C1_DEPTH_WRITE || s_mode == C1_DEPTH_WRITE_NEAR) st_mark = getenv("OLDMARKS") ? 1 : 0x14;
-            else if (s_mode == C1_DEPTH_MARK) st_mark = 1;
-            else if (s_mode == C1_DEPTH_MARK_SKY) st_mark = 2;
-            else if (s_mode == C1_DEPTH_MARK_FX) st_mark = 8;
-            else st_need0 = s_mode == C1_DEPTH_TEST ? 0x0f : 0x1f;   /* the stencil mask */
+            int mark = md == C1_DEPTH_MARK || md == C1_DEPTH_MARK_SKY || md == C1_DEPTH_MARK_FX;
+            test = !(md == C1_DEPTH_WRITE || md == C1_DEPTH_WRITE_NEAR || mark);
+            write = !(md == C1_DEPTH_TEST_NOWRITE || mark);
+            if (md == C1_DEPTH_WRITE || md == C1_DEPTH_WRITE_NEAR) st_mark = getenv("OLDMARKS") ? 1 : 0x14;
+            else if (md == C1_DEPTH_MARK) st_mark = 1;
+            else if (md == C1_DEPTH_MARK_SKY) st_mark = 2;
+            else if (md == C1_DEPTH_MARK_FX) st_mark = 8;
+            else st_need0 = md == C1_DEPTH_TEST ? 0x0f : 0x1f;   /* the stencil mask */
+            if (s_mode & C1_DEPTH_ZT) { test = 1; func_less = 0; }   /* patch 66: LEQUAL */
+            if (s_mode & C1_DEPTH_ZW) write = 1;
         }
     }
     for (i = 0; i < 3; i++) {
@@ -269,7 +272,8 @@ static void clip_draw(cv *v, int tex, int blend, int shade, int zon, int fillz)
 void C1R_Draw3(const c1_gvert_t *v, int n, int tex, int blend, int shade)
 {
     int i, j;
-    int p2 = s_mode == C1_DEPTH_OFF || s_mode == C1_DEPTH_MARK || s_mode == C1_DEPTH_MARK_SKY || s_mode == C1_DEPTH_MARK_FX ? 0
+    int dm = s_mode & ~(C1_DEPTH_ZT | C1_DEPTH_ZW);
+    int p2 = dm == C1_DEPTH_OFF || ((dm == C1_DEPTH_MARK || dm == C1_DEPTH_MARK_SKY || dm == C1_DEPTH_MARK_FX) && !(s_mode & (C1_DEPTH_ZT | C1_DEPTH_ZW))) ? 0
            : s_mode == C1_DEPTH_WRITE_NEAR ? 128 : 255;
     int p3 = s_mode == C1_DEPTH_TEST || s_mode == C1_DEPTH_TEST_NOWRITE;
     if (!C1R_On()) return;

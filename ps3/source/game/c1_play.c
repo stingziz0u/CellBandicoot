@@ -131,6 +131,11 @@ static void use(int tex, int blend, int shade)
 float c1_ot_zoom = 1.0f;
 int c1_keep_on = 0;                  /* between KeepBegin and KeepEnd (soft.c) */
 float c1_keep_zoom = 1.0f;
+/* patch 66: the world's shades and glows after the list by depth (1, the
+ * default; Select+Left with logs.txt: 0, the PSX's order); the whole list
+ * by depth (2: hosttest only, TRUEZ=2: black holes, the game's own black
+ * backings in front) */
+int c1_truez = 1;
 int c1_depth_on = 0;                 /* the 16:9 depth test (c1_glue.c sets it) */
 /* the fill's diagnostics, with logs.txt (main.c's Select combos): the view
    (0 as it is, 1 the fill's polygons tinted by where they come from, 2 the
@@ -372,6 +377,14 @@ static int prim_pass(const prim_struct *prim)
                 : prim->type == 2 ? ((const poly4i *)prim)->texid > 0 : 0;
         return (pf & 3) == 3 ? (txd ? 2 : 3) : 4;
     }
+    /* patch 66 (c1_truez): the world's shades and glows (adding,
+       subtracting) after the list, tested by its depth, as Crash's shadow:
+       in the PSX's order a shade's slot against what it darkens went with
+       the camera (the bonus round's drum lit or dark by turns, the
+       original's own) */
+    if (c1_truez && (pf & PRIM_FLAG_WORLD) && !(pf & (PRIM_FLAG_HIGHLIGHT | PRIM_FLAG_SCREEN))
+        && ((pf & 3) == 1 || (pf & 3) == 2) && (!s_3d || (pf & PRIM_FLAG_GPU)))
+        return 1;
     return (pf & PRIM_FLAG_DECAL) ? 1 : 0;
 }
 
@@ -387,6 +400,7 @@ static void ot_draw(void *arg)
     s_job = j;
 #ifdef C1_HOSTTEST
     s_markfx = !getenv("OLDFX");
+    if (getenv("TRUEZ")) c1_truez = atoi(getenv("TRUEZ"));
 #endif
     s_keep_min = ~(uintptr_t)0; s_keep_max = 0;
     for (k = 0; k < j->keep_n; k++) {
@@ -535,6 +549,20 @@ static void ot_draw(void *arg)
             else if (s_3d && !(pf & PRIM_FLAG_GPU))
                 s_dmode_next = C1_DEPTH_MARK;
             else s_dmode_next = C1_DEPTH_WRITE;
+            /* patch 66 (c1_truez): the list's 3D polygons tested by their
+               depth too, not only in the PSX's order: the game's own
+               ordering slips (a polygon's slot in the table is its nearest
+               corner's, or the running minimum's) went with the camera:
+               the bonus round's drum lit or dark under its shade, planks
+               and leaves over one another by turns, as on the PSX */
+            if (c1_truez >= 2 && pass == 0 && !flat && (!s_3d || (pf & PRIM_FLAG_GPU))
+                && (s_dmode_next == C1_DEPTH_WRITE || s_dmode_next == C1_DEPTH_MARK))
+                s_dmode_next |= C1_DEPTH_ZT;
+            /* the world's see-through ones (leaves, plants) their depth too:
+               the shades after the list not over them */
+            if (c1_truez && pass == 0 && s_dmode_next == C1_DEPTH_MARK && (pf & PRIM_FLAG_WORLD)
+                && !(pf & PRIM_FLAG_HIGHLIGHT) && (!s_3d || (pf & PRIM_FLAG_GPU)))
+                s_dmode_next |= C1_DEPTH_ZW;
             s_dz = !flat;
             s_dfill = pass >= 2;                /* 2% farther: the list wins on its surface */
             s_ddecal = pass == 1;               /* 0.4% nearer: on the surface it lies on */

@@ -691,8 +691,9 @@ static void DiagFrame(void)
                (int)cam_trans.x, (int)cam_trans.y, (int)cam_trans.z, (int)cam_rot.x, (int)cam_rot.y, (int)cam_rot.z,
                c1_gpu ? "GPU" : "PSX", c1_ot_zoom, d->on ? "on" : "off",
                c1_diag_nodepth ? "off" : "on", c1_fill_inband ? "on" : "off");
-        C1_Log("[dump] %d zones reached in memory (%d links to zones not in memory), %d worlds of theirs; fill test (everything) %s",
-               d->zones_in, d->zones_out, d->nb_n, c1_fill_mode == 5 ? "on" : "off");
+        { extern int c1_truez;
+        C1_Log("[dump] %d zones reached in memory (%d links to zones not in memory), %d worlds of theirs; fill test (everything) %s; shades by depth %s",
+               d->zones_in, d->zones_out, d->nb_n, c1_fill_mode == 5 ? "on" : "off", c1_truez ? "on" : "off (the PSX's order)"); }
         C1_Log("[dump] list %d (drawn %d, near %d, PSX-culled %d, drawn anyway %d); fill zone %d (near %d), neighbours %d (near %d), theirs %d (near %d)%s",
                d->list, d->drawn[0], d->nears[0], d->list_cull, d->relaxed[0], d->drawn[1], d->nears[1],
                d->drawn[2], d->nears[2], d->drawn[3], d->nears[3], d->max_hit ? " CAP HIT" : "");

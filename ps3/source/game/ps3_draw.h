@@ -108,6 +108,13 @@ enum { C1_DEPTH_OFF, C1_DEPTH_WRITE, C1_DEPTH_TEST, C1_DEPTH_TEST_NOWRITE,
        C1_DEPTH_MARK_SKY,       /* the sky's mark (2): cleared at the sides, kept in the 4:3 */
        C1_DEPTH_DECAL,          /* Crash's shadow and ring: on what is drawn, behind what is nearer */
        C1_DEPTH_MARK_FX };      /* patch 61: the list's adding and subtracting ones (glows, shades): their own mark (8) */
+/* patch 66: or'd into WRITE, MARK or MARK_FX: tested against the depth
+ * (LEQUAL) instead of always passing (c1_truez: the list by its depths) */
+#define C1_DEPTH_ZT 0x100
+/* patch 66: or'd into MARK: its depth written too (where its texels show:
+ * the alpha test), still in the PSX's order (c1_truez: the leaves before
+ * the world's shades, drawn after the list by depth) */
+#define C1_DEPTH_ZW 0x200
 /* c1_dvert_t.z with the depth test: 1 - 2K/z (the PSX's z, clip space: the
  * depth 1 - K/z), -1 the nearest; c1_vp3.vcg's the same */
 #define C1_DEPTH_K 16.0f
