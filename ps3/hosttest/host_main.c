@@ -39,7 +39,22 @@ unsigned long long C1_HostWallUs(void)   /* FRAMETIME (c1_glue.c) */
 }
 void C1_SleepUs(unsigned us) { (void)us; }
 void C1_Rumble(int small_on, int big, int ms) { if (getenv("QOLTEST")) printf("QT rumble small %d big %d %d ms\n", small_on, big, ms); }
-unsigned C1_PadRead(void) { return 0; }
+/* MENUKEYS="n:hex,...": C1_PadRead's n-th call (and the next) answers hex
+ * (the menus' buttons; c1_menu.c's B_ bits) */
+unsigned C1_PadRead(void)
+{
+    static unsigned n = 0;
+    const char *p = getenv("MENUKEYS");
+    unsigned r = 0;
+    n++;
+    while (p && *p) {
+        unsigned at = (unsigned)strtoul(p, (char **)&p, 10), v = 0;
+        if (*p == ':') v = (unsigned)strtoul(p + 1, (char **)&p, 16);
+        if (n >= at && n < at + 2) r |= v;
+        if (*p == ',') p++; else break;
+    }
+    return r;
+}
 unsigned C1_PadReadGame(void) { return 0; }
 /* C1FLAGS="unlocked.txt testlevels.txt" */
 int C1_FlagFile(const char *name) { const char *f = getenv("C1FLAGS"); return f && strstr(f, name); }

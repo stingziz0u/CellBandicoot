@@ -12,7 +12,12 @@
 #include "psx/card.h"
 #else
 #include "pc/gfx/soft.h"
+#if defined(__PS3__) || defined(C1_HOSTTEST)
+int C1_CardControl(int op, int part_idx);   /* CellBandicoot: c1_menu.c */
+int CardControl(int op, int part_idx) { return C1_CardControl(op, part_idx); }
+#else
 int CardControl(int op, int part_idx) { return 1; }
+#endif
 #endif
 
 /* forward declarations for unexported funcs */

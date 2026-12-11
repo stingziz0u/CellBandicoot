@@ -50,7 +50,8 @@ fan translations on real hardware.
 - **Sound and music**: the game's sound effects and its MIDI music,
   synthesized from the game's own instruments.
 - **Saves**: 15 slots in `USRDIR/saves/` (the decompilation has no memory
-  card): LOAD GAME on the title, Save game in the pause menu (in a level
+  card): LOAD GAME on the title, MEMORY CARD at the game's SAVE POINT
+  (after a bonus round or a gem), Save game in the pause menu (in a level
   or on the island map).
 - **Options** (title screen, or **R1** in the pause menu):
   - Display / Performance: 30 / 60 fps, resolution, 4:3 / 16:9 and its

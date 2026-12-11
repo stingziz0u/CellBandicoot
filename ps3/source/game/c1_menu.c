@@ -878,7 +878,7 @@ static int run_options(int in_game, int *first)
 /* ------------------------------------------------------------------ */
 /* the hooks: each play-mode frame, before it is shown                 */
 
-enum { PEND_NONE, PEND_OPTIONS, PEND_LOAD };
+enum { PEND_NONE, PEND_OPTIONS, PEND_LOAD, PEND_SAVE };
 static int s_pending = PEND_NONE;
 static int s_leaving = PEND_NONE;   /* closed; its panel until the screen goes */
 
@@ -892,8 +892,8 @@ static int at_title_screen14(void)
 static void draw_static(int kind, int cur)
 {
     panel();
-    if (kind == PEND_LOAD)
-        draw_slots(0, cur, -1);
+    if (kind == PEND_LOAD || kind == PEND_SAVE)
+        draw_slots(kind == PEND_SAVE, cur, -1);
     else {
         item_t top[8];
         int n = options_top(top, 0);
@@ -906,7 +906,7 @@ void C1_MenuUnderlay(void)
     s_underlay_drawn = 0;
     if (!s_inited) return;
     if (!at_title_screen14()) { s_leaving = PEND_NONE; return; }
-    if (s_pending == PEND_OPTIONS || s_pending == PEND_LOAD)
+    if (s_pending != PEND_NONE)
         draw_static(s_pending, 0);
     else if (s_leaving)
         draw_static(s_leaving, s_last_cur);
@@ -970,21 +970,43 @@ void C1_MenuFrame(void)
             s_pending = PEND_LOAD;
             slots_scan();                       /* for its panel on the fade in */
         }
+        /* the SAVE POINT's (title state 13, after a bonus round
+           or a gem) MEMORY CARD: the same screen in mode 2, the game's
+           memory card list. The decompilation has no card (CardControl):
+           the game found none and went back to the island, nothing saved.
+           This file's slots instead, then back to the SAVE POINT */
+        else if (!s_pending && !s_load_done && globals.dword_80061890 == 2) {
+            s_pending = PEND_SAVE;
+            slots_scan();
+            C1_Log("[menu] SAVE POINT: MEMORY CARD -> CellBandicoot's save slots");
+        }
         c1_menu_hide_text = (s_pending != PEND_NONE || s_leaving != PEND_NONE) && title->state == 14;
         if (s_pending && title->state == 14 && title->transition_state == 3) {
-            int loaded, kind = s_pending;
+            int loaded = 0, kind = s_pending;
             modal_begin();
-            if (s_pending == PEND_LOAD) {
+            if (s_pending == PEND_SAVE) {
+                int slot = run_slots(1, &first);
+                int ok = slot >= 0 && slot_write(slot) == 0;
+                if (slot >= 0) message(ok ? "Game saved" : "Could not save the game", &first);
+                s_pending = PEND_NONE;
+                s_load_done = 1;
+                C1_Log("[menu] save slots closed: %s; back to the SAVE POINT", slot < 0 ? "nothing saved" : ok ? "saved" : "write failed");
+                title_state = 13;                 /* the SAVE POINT: X continues to the island */
+                globals.dword_80061890 = 1;       /* its own view (2 is the card's list again) */
+            }
+            else if (s_pending == PEND_LOAD) {
                 int slot = run_slots(0, &first);
                 loaded = slot >= 0;
                 if (loaded) slot_apply(slot);
             }
-            else
+            else if (s_pending == PEND_OPTIONS)
                 loaded = run_options(0, &first);
-            s_pending = PEND_NONE;
-            s_load_done = 1;
-            C1_Log("[menu] title menu closed: %s", loaded ? "slot loaded, to the map" : "back to the main menu");
-            title_state = loaded ? 15 : 5;        /* the island map, or the main menu */
+            if (kind != PEND_SAVE) {
+                s_pending = PEND_NONE;
+                s_load_done = 1;
+                C1_Log("[menu] title menu closed: %s", loaded ? "slot loaded, to the map" : "back to the main menu");
+                title_state = loaded ? 15 : 5;    /* the island map, or the main menu */
+            }
             s_leaving = kind;
             modal_end();
             draw_static(s_leaving, s_last_cur);   /* this frame too: then the underlay */
@@ -1018,7 +1040,30 @@ void C1_MenuFrame(void)
     }
 }
 
+/* gool.c: the game's memory card routine (GOOL's op 15); the
+ * decompilation has none */
+int C1_CardControl(int op, int part_idx)
+{
+    /* the SAVE POINT's MEMORY CARD goes to the save slots (C1_MenuFrame);
+       a call that still gets here: logged, the stub's answer */
+    C1_Log("[card] op %d part %d (title state %d, mode %u, card flags %x, parts %d)", op, part_idx,
+           title ? (int)title->state : -1, (unsigned)globals.dword_80061890,
+           (unsigned)card_flags_ro, (int)card_part_count_ro);
+    return 1;
+}
+
 #ifdef C1_HOSTTEST
+/* hosttest TITLETEST=frame:state:mode: the title's state as the GOOL sets it */
+void C1_MenuTitleTest(int frame)
+{
+    const char *t = getenv("TITLETEST");
+    int f, st, md = -1;
+    if (!t || sscanf(t, "%d:%d:%d", &f, &st, &md) < 2 || frame != f) return;
+    title_state = st;
+    if (md >= 0) globals.dword_80061890 = (uint32_t)md;
+    printf("TITLETEST state %d mode %d\n", st, md);
+}
+
 /* hosttest MAPTEST: a slot written with some progress, read back and
  * loaded from the main menu, as the console's LOAD GAME does */
 void C1_MenuTestLoad(void)
