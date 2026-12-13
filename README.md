@@ -19,6 +19,12 @@ PS3, built on the [c1](https://github.com/wurlyfox/c1) decompilation.
   the game has
   ([issue 2](https://github.com/stingziz0u/CellBandicoot/issues/2)).
   Gems lost that way in a 0.1 save have to be won again.
+- **The map shows the gems won** under each level's name (the same fix:
+  they were gone before the map was reached).
+- **The music is in tune**: the instruments the game tunes a little up
+  (most levels and bonus rounds have some) played about a semitone low.
+  Instruments that loop now hold their long notes instead of going
+  silent when their sample ends.
 - The bonus round's drum (and the world's other shades and glows) no
   longer turns lit or dark as the camera moves: an original bug, fixed by
   drawing them by depth.

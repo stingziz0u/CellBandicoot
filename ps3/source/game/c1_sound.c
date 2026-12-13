@@ -448,6 +448,42 @@ int16_t SwSepOpen(uint8_t *sep, int vab_id, int count)
     /* the bank as a SoundFont (zeroed: VabToSf2 leaves padding unwritten) */
     sf2 = (uint8_t *)calloc(1, 0x400000);
     if (!sf2) return 0;
+#ifdef C1_HOSTTEST
+    /* VABDUMP=1: the bank's tones (center, shift, keys, wave); VABWAVES=<dir>:
+       its waves as 16-bit PCM at 44100, vag_<n>.raw (the music's tuning,
+       measured: shift raises the note) */
+    if (getenv("VABDUMP")) {
+        uint8_t *vb = vabs[vab_id];
+        uint16_t ps = *(uint16_t *)(vb + 0x12), ts = *(uint16_t *)(vb + 0x14), vs = *(uint16_t *)(vb + 0x16);
+        uint8_t *atrs = vb + 0x20, *tone = vb + 0x20 + 128 * 16;
+        int pi, pc = 0, ti;
+        printf("VAB %d ps %u ts %u vs %u mvol %u\n", vab_id, ps, ts, vs, vb[0x18]);
+        for (pi = 0; pi < 128; pi++) {
+            int tones = atrs[pi * 16];
+            if (!tones) continue;
+            for (ti = 0; ti < tones; ti++) {
+                uint8_t *t = tone + (pc * 16 + ti) * 32;
+                printf("VAB prog %3d tone %d vol %3u pan %3u center %3u shift %3u min %3u max %3u pb %u/%u vag %d adsr %04x %04x\n",
+                       pi, ti, t[2], t[3], t[4], t[5], t[6], t[7], t[12], t[13], *(int16_t *)(t + 22), *(uint16_t *)(t + 16), *(uint16_t *)(t + 18));
+            }
+            pc++;
+        }
+        if (getenv("VABWAVES")) {
+            uint16_t *ws = (uint16_t *)(tone + ps * 16 * 32 + 2);
+            uint8_t *body = (uint8_t *)(ws + 255), *pcm = malloc(0x200000);
+            int w; uint32_t off = 0;
+            for (w = 0; w < vs; w++) {
+                char fn[256]; FILE *fo; int loop = -1;
+                size_t n = ADPCMToPCM16(body + off, (size_t)ws[w] << 3, pcm, &loop);
+                snprintf(fn, sizeof(fn), "%s/vag_%d.raw", getenv("VABWAVES"), w + 1);
+                fo = fopen(fn, "wb"); if (fo) { fwrite(pcm, 1, n, fo); fclose(fo); }
+                printf("VAG %d bytes %u loop %d\n", w + 1, (unsigned)n, loop);
+                off += (uint32_t)ws[w] << 3;
+            }
+            free(pcm);
+        }
+    }
+#endif
     sf2_size = VabToSf2(vabs[vab_id], sf2);
     C1_TestHash(0x5F200000u, sf2, sf2_size);
     base = tsf_load_memory(sf2, (int)sf2_size);

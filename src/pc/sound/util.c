@@ -332,6 +332,7 @@ size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
   size_t size;
   uint32_t wave_offs;
   uint8_t *waves[255], *wave_ends[255];
+  int loops[255]; /* CellBandicoot: each wave's loop start (bytes), -1 none */
   int i, j, prog_count, zone_count;
 
   va = (VabA*)vab;
@@ -365,7 +366,7 @@ size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
   for (i=0;i<va->hdr.vs;i++) {
     wave = waves[i];
     waves[i] = sf2;
-    sf2 += ADPCMToPCM16(wave, vb->wave_sizes[i]<<3, sf2, 0);
+    sf2 += ADPCMToPCM16(wave, vb->wave_sizes[i]<<3, sf2, &loops[i]);
     wave_ends[i] = sf2;
     sf2 += (sf2 - waves[i]) % 46;
   }
@@ -522,7 +523,19 @@ size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
       hrc.igen->genAmount.shAmount = atr->center;
       Sf2Next(sf2, sfInstGenList, hrc.igen);
       hrc.igen->sfGenOper = fineTune;
-      hrc.igen->genAmount.shAmount = -(atr->shift*99)/127; /* is this correct? */
+      /* CellBandicoot: shift (1/128 semitone) raises the note, as libsnd
+         plays it: measured on the waves with a shift (70 or 58), each
+         sounds shift/128 below its center (within 0.03-0.11 semitone),
+         the waves without one at their center. It lowered it: those
+         instruments were 1.1 semitones flat (GitHub issue 2) */
+      hrc.igen->genAmount.shAmount = (atr->shift*100+64)/128;
+      if (atr->vag >= 1 && atr->vag <= va->hdr.vs && loops[atr->vag-1] >= 0) {
+        /* CellBandicoot: the wave loops (its ADPCM's loop flags), held
+           notes went silent when it ended */
+        Sf2Next(sf2, sfInstGenList, hrc.igen);
+        hrc.igen->sfGenOper = sampleModes;
+        hrc.igen->genAmount.wAmount = 1;
+      }
       Sf2Next(sf2, sfInstGenList, hrc.igen);
       hrc.igen->sfGenOper = sampleID;
       hrc.igen->genAmount.shAmount = atr->vag-1;
@@ -543,6 +556,10 @@ size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
     hrc.shdr->dwEnd = (wave_ends[i] - waves[0]) / sizeof(int16_t); 
     hrc.shdr->dwStartloop = hrc.shdr->dwStart;
     hrc.shdr->dwEndloop = hrc.shdr->dwStart;
+    if (loops[i] >= 0) { /* CellBandicoot: the loop to the wave's end */
+      hrc.shdr->dwStartloop = hrc.shdr->dwStart + loops[i] / sizeof(int16_t);
+      hrc.shdr->dwEndloop = hrc.shdr->dwEnd;
+    }
     hrc.shdr->dwSampleRate = 44100;
     hrc.shdr->byOriginalKey = 60;
     hrc.shdr->chCorrection = 0;
