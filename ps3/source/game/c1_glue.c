@@ -908,6 +908,7 @@ void GLUpdate(void)
     { extern void C1_MenuProbe(void); char *m = getenv("MENUPROBE"); if (m && frame == atoi(m)) C1_MenuProbe(); }
     { extern void C1_MenuTestLoad(void); char *m = getenv("MAPTEST"); if (m && frame == atoi(m)) C1_MenuTestLoad(); }
     { extern void C1_MenuTitleTest(int); C1_MenuTitleTest(frame); }
+    { extern void C1_MenuGlobTest(int); C1_MenuGlobTest(frame); }
     if (getenv("MENUTEST")) C1_MenuFrame();       /* the console's menus (MENUKEYS: their buttons) */
 #endif
     SoundTick();

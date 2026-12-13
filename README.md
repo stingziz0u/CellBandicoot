@@ -3,9 +3,25 @@
 A native homebrew port of **Crash Bandicoot** (Naughty Dog, 1996) for the
 PS3, built on the [c1](https://github.com/wurlyfox/c1) decompilation.
 
-> **Version 0.1.** The game can be played from start to finish, but this is
-> a first public release: see [Known limitations](#known-limitations) and
+> **Version 0.2.** The game can be played from start to finish, but this is
+> an early release: see [Known limitations](#known-limitations) and
 > please [report](#reporting-problems) anything we haven't found yet.
+
+### What's new in 0.2
+
+- **Saving at the SAVE POINT works**: MEMORY CARD (after a bonus round or
+  a gem) opens CellBandicoot's save slots instead of finding no card and
+  going back to the island
+  ([issue 1](https://github.com/stingziz0u/CellBandicoot/issues/1)).
+- **Gems are kept and saved**: a gem won in a level was lost when the game
+  moved to another part of the level, so the SAVE POINT and the saves
+  counted none. The saves and the slot list now count the gems and keys
+  the game has
+  ([issue 2](https://github.com/stingziz0u/CellBandicoot/issues/2)).
+  Gems lost that way in a 0.1 save have to be won again.
+- The bonus round's drum (and the world's other shades and glows) no
+  longer turns lit or dark as the camera moves: an original bug, fixed by
+  drawing them by depth.
 
 ## Lineage
 
@@ -81,7 +97,7 @@ fan translations on real hardware.
 
 ## Installation
 
-Install `cellbandicoot-0.1.pkg` from the XMB (shows up as "CellBandicoot").
+Install `cellbandicoot-0.2.pkg` from the XMB (shows up as "CellBandicoot").
 This creates `/dev_hdd0/game/CRASH1PS3/USRDIR/` with empty `streams/` and
 `saves/` folders. By FTP, copy every `.NSD` and `.NSF` file from your disc's
 `S0`, `S1`, `S2` and `S3` folders into `streams/`:
@@ -116,7 +132,7 @@ package doesn't touch them.
    ```bash
    git clone https://github.com/stingziz0u/CellBandicoot.git
    cd CellBandicoot
-   make -C ps3 -j$(nproc)               # -> ps3/cellbandicoot-0.1.pkg
+   make -C ps3 -j$(nproc)               # -> ps3/cellbandicoot-0.2.pkg
    ```
 
 `src/` holds c1's game code, with the changes the PS3 needs (big-endian

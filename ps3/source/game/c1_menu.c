@@ -253,6 +253,17 @@ static void slots_scan(void)
     { int n = 0; for (i = 0; i < SLOTS; i++) n += s_slots[i].used; C1_Log("[menu] %s: %d of %d slots used", C1_SaveDir(), n, SLOTS); }
 }
 
+/* the gems and keys as the game's SAVE POINT counts them (hosttest, each
+ * bit alone: GLOBTEST): item_pool1 24 gems, item_pool2 2 gems and the 2
+ * keys. gem_count and key_count are the SAVE POINT's: in a level (Save
+ * game in the pause menu) they were 0 or old (GitHub issue 2) */
+#define GEMS_POOL1 0x2fbdf7beu
+#define GEMS_POOL2 0x00040100u
+#define KEYS_POOL2 0x00100400u
+static int bits(uint32_t v) { int n = 0; while (v) { v &= v - 1; n++; } return n; }
+static int pool_gems(void) { return bits(item_pool1 & GEMS_POOL1) + bits(item_pool2 & GEMS_POOL2); }
+static int pool_keys(void) { return bits(item_pool2 & KEYS_POOL2); }
+
 static int slot_write(int i)
 {
     char path[256];
@@ -266,10 +277,14 @@ static int slot_write(int i)
     s.magic = SAVE_MAGIC;           s.version = SAVE_VERSION;
     s.time = (uint32_t)C1_LocalTime();
     s.sv_levels_unlocked = levels_unlocked;   s.sv_level_count = level_count;
-    s.sv_saved_level_count = saved_level_count;
+    /* the game over's way back (saved_*) as a SAVE POINT leaves it: the
+       progress as it is now (saved in a level, a game over after loading
+       took back the gems since the last SAVE POINT) */
+    s.sv_saved_level_count = level_count > saved_level_count && level_count < 64 ? level_count : saved_level_count;
     s.sv_item_pool1 = item_pool1;             s.sv_item_pool2 = item_pool2;
-    s.sv_saved_item_pool1 = saved_item_pool1; s.sv_saved_item_pool2 = saved_item_pool2;
-    s.sv_gem_count = gem_count;               s.sv_key_count = key_count;
+    s.sv_saved_item_pool1 = saved_item_pool1 | item_pool1;
+    s.sv_saved_item_pool2 = saved_item_pool2 | item_pool2;
+    s.sv_gem_count = (uint32_t)pool_gems();   s.sv_key_count = (uint32_t)pool_keys();
     s.sv_percent_complete = percent_complete;
     s.sv_life_count = life_count;             s.sv_init_life_count = init_life_count;
     s.sv_cur_map_level = cur_map_level;
@@ -299,7 +314,7 @@ static void slot_apply(int i)
     saved_level_count = s->sv_saved_level_count;
     item_pool1 = s->sv_item_pool1;              item_pool2 = s->sv_item_pool2;
     saved_item_pool1 = s->sv_saved_item_pool1;  saved_item_pool2 = s->sv_saved_item_pool2;
-    gem_count = s->sv_gem_count;                key_count = s->sv_key_count;
+    gem_count = pool_gems();                    key_count = pool_keys();
     percent_complete = s->sv_percent_complete;
     life_count = s->sv_life_count;              init_life_count = s->sv_init_life_count;
     cur_map_level = s->sv_cur_map_level;
@@ -1064,12 +1079,34 @@ void C1_MenuTitleTest(int frame)
     printf("TITLETEST state %d mode %d\n", st, md);
 }
 
+/* hosttest GLOBTEST=frame:pool1:pool2[:levels[:190c]] sets the progress words
+ * (GLOBHOLD=n: n frames more, GLOBSAVED=s1:s2 the saved_ ones); GLOBLOG=1:
+ * them every 100 frames */
+void C1_MenuGlobTest(int frame)
+{
+    const char *t = getenv("GLOBTEST");
+    unsigned f, p1, p2, lv = 0, w = 0;
+    int n = t ? sscanf(t, "%u:%x:%x:%u:%x", &f, &p1, &p2, &lv, &w) : 0;
+    if (n >= 3 && (unsigned)frame >= f && (unsigned)frame <= f + (getenv("GLOBHOLD") ? (unsigned)atoi(getenv("GLOBHOLD")) : 0)) {
+        item_pool1 = p1; item_pool2 = p2;
+        if (lv) { level_count = (int)lv; levels_unlocked = (int)lv; }
+        if (n >= 5) dword_8006190C = w;
+        { const char *sv = getenv("GLOBSAVED"); unsigned s1, s2;
+          if (sv && sscanf(sv, "%x:%x", &s1, &s2) == 2) { saved_item_pool1 = s1; saved_item_pool2 = s2; } }
+    }
+    if (getenv("GLOBLOG") && frame % 100 == 0)
+        printf("GLOB f %d 190c %08x pool %08x %08x saved %08x %08x gems %d keys %d pct %u levels %d/%d saved %d map %d links %08x %08x\n",
+               frame, (unsigned)dword_8006190C, (unsigned)item_pool1, (unsigned)item_pool2, (unsigned)saved_item_pool1, (unsigned)saved_item_pool2,
+               gem_count, key_count, (unsigned)percent_complete, level_count, levels_unlocked, saved_level_count,
+               cur_map_level, (unsigned)map_level_links, (unsigned)map_key_links);
+}
+
 /* hosttest MAPTEST: a slot written with some progress, read back and
  * loaded from the main menu, as the console's LOAD GAME does */
 void C1_MenuTestLoad(void)
 {
     levels_unlocked = 8; level_count = 8; saved_level_count = 8;
-    gem_count = 2; key_count = 1; percent_complete = 25; cur_map_level = 6;
+    item_pool1 = 0x6; item_pool2 = 0x400; percent_complete = 25; cur_map_level = 6;   /* 2 gems, 1 key */
     slot_write(0);
     levels_unlocked = 1; gem_count = 0; key_count = 0; percent_complete = 0;
     slots_scan();
@@ -1203,6 +1240,31 @@ int C1_MenuSelfTest(void)
     LevelResetGlobals(1);
     MCHECK(levels_unlocked == (C1_Unlocked() ? 0x20 : 1), C1_Unlocked() ? "unlocked.txt: a new game has 0x20"
                                                                      : "no unlocked.txt: a new game has 1");
+
+    /* issue 2: gems in a level (item_pool1/2, gem_count still 0) saved,
+       read back and loaded; the game over's copy has them too */
+    {
+        char sp[256];
+        int slot = SLOTS - 1, had;
+        slot_path(slot, sp, sizeof(sp));
+        slots_scan();
+        had = s_slots[slot].used;
+        if (!had) {
+            LevelResetGlobals(1);
+            item_pool1 = 0x6; item_pool2 = 0x100 | 0x400; gem_count = 0; key_count = 0;
+            saved_item_pool1 = 0x2;
+            slot_write(slot);
+            LevelResetGlobals(1);
+            slots_scan();
+            MCHECK(s_slots[slot].used && s_slots[slot].s.sv_gem_count == 3 && s_slots[slot].s.sv_key_count == 1,
+                   "a save in a level: 3 gems and a key from the pools (gem_count 0)");
+            slot_apply(slot);
+            MCHECK(item_pool1 == 0x6 && item_pool2 == 0x500 && saved_item_pool1 == 0x6 && saved_item_pool2 == 0x500
+                   && gem_count == 3 && key_count == 1, "loaded: the gems, the key, and the game over's copy of them");
+            remove(sp);
+            LevelResetGlobals(1);
+        }
+    }
     return fails;
 }
 #endif

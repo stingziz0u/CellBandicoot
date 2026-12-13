@@ -305,7 +305,14 @@ void LevelUpdate(entry *zone, zone_path *path, int32_t progress, uint32_t flags)
   if (change || !header->world_count) {
     if (zone != cur_zone) { /* change in zone? */
       flag = 1;
+#ifdef PSX
       item_pool1 = 0;
+#else
+      /* CellBandicoot: kept. item_pool1 has the gems won (the SAVE POINT
+         counts 24 of them in it and copies it to saved_item_pool1, which a
+         game over puts back); cleared at each change of zone, a gem was
+         lost before the SAVE POINT and never saved (GitHub issue 2) */
+#endif
       cur_header = 0;
       if (game_state == GAME_STATE_TITLE)
         flag = (flags & 2);
