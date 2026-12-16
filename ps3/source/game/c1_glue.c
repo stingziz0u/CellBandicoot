@@ -1305,8 +1305,10 @@ uint32_t SwPadRead(int idx)
 /* ---- demo runs: enter the level as if coming from the main menu, which
  * makes LdatInit pick a playback demo (linked with --wrap=NSInit) ---- */
 void __real_NSInit(ns_struct *nss, uint32_t lid);
+int c1_level_loads;                 /* patch 71: each level loaded (c1_qol.c's caches) */
 void __wrap_NSInit(ns_struct *nss, uint32_t lid)
 {
+    c1_level_loads++;
     if (demo_mode) game_state = GAME_STATE_TITLE;
     __real_NSInit(nss, lid);
 }

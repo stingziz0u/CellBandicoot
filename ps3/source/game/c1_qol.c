@@ -874,10 +874,15 @@ void C1_QolHud(void)
        has no '/': a slash of the digits' orange, outlined); our font until
        the level has them */
     {
-        static void *s_df; static int s_df_lid = -1;   /* the level's, once found */
+        /* the level's, once found. Patch 71 (issue 2: back to the XMB after
+           Tawna's bonus round): kept for this load of the level, not for its
+           lid; back from a bonus round the level is loaded again and the
+           font of before was somewhere else now (the box counter read it) */
+        extern int c1_level_loads;
+        static void *s_df; static int s_df_load = -1;
         void *font = C1_HudDigitsFont();
-        if (font) { s_df = font; s_df_lid = ns.ldat->lid; }
-        else if (s_df_lid == (int)ns.ldat->lid) font = s_df;
+        if (font) { s_df = font; s_df_load = c1_level_loads; }
+        else if (s_df_load == c1_level_loads) font = s_df;
         const float H = 17.0f;                   /* frame pixels high */
         float adv[32], total_w = 0, cx;
         int i, len = (int)strlen(buf), ok = font != 0;

@@ -31,6 +31,10 @@ PS3, built on the [c1](https://github.com/wurlyfox/c1) decompilation.
   silent when their sample ends. The samples are played with the PSX's
   own (Gaussian) interpolation, which takes some of the highs off: the
   music sounded brighter than on the PSX.
+- Fixed the return to the XMB when a bonus round ends (CONTINUE at
+  Tawna's SAVE POINT): the box counter (Options, QoL) kept the level's
+  digits from before the bonus round, and the level is loaded again on
+  the way back ([issue 2](https://github.com/stingziz0u/CellBandicoot/issues/2)).
 - Fixed a crash on an object that has no animation yet (the PSX reads
   address 0 there and goes on; the PS3 stops).
 - The bonus round's drum (and the world's other shades and glows) no
