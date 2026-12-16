@@ -37,6 +37,9 @@ PS3, built on the [c1](https://github.com/wurlyfox/c1) decompilation.
   the way back ([issue 2](https://github.com/stingziz0u/CellBandicoot/issues/2)).
 - Fixed a crash on an object that has no animation yet (the PSX reads
   address 0 there and goes on; the PS3 stops).
+- Fixed strips of other textures over the wumpas (and anything that
+  shows up new, like the fruit out of a box): the RSX could keep in its
+  texture cache what was in that spot before the new texture was written.
 - The bonus round's drum (and the world's other shades and glows) no
   longer turns lit or dark as the camera moves: an original bug, fixed by
   drawing them by depth.

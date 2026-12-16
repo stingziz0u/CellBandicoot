@@ -4,6 +4,9 @@
 #include "tex.h"
 #include "gfx.h"
 #include "ns_swap.h"
+#ifdef C1_HOSTTEST
+extern uint32_t frames_elapsed;
+#endif
 
 extern quad28_t uv_map[600];
 
@@ -172,6 +175,39 @@ static int tex_fresh[TEX_TPAGE_COUNT];
 int c1_tex_sync = 1;                 /* this write's (the subimage callback's, c1_glue.c) */
 #endif
 
+#ifdef C1_HOSTTEST
+/* TEXCHECK: every cached texture against its page converted again */
+static void TexCheck(void) {
+  static uint32_t tmp[256*256];
+  extern const uint32_t *C1R_TexP(int id, int *w);
+  int i, k, x, y, bad, n = 0;
+  for (i = 0; i < TEX_TPAGE_COUNT; i++) {
+    tpage *tp = (tpage*)texture_pages[i].page;
+    if (cache.eids[i] != texture_pages[i].eid || !tp) continue;
+    for (k = 0; k < 0x8000; k++) {
+      tex_cache_entry *e = &cache.table[i][k];
+      rect2 r; pnt2 cl; dim2 dd; pnt2 z = {0, 0}; tex_atlas *a;
+      if (!e->valid) continue;
+      TextureBlock(&e->texinfo, &r, &cl);
+      if (r.w > 256 || r.h > 256) continue;
+      a = &cache.atlases[i*6 + e->texinfo.color_mode + (e->texinfo.semi_trans != 3 ? 3 : 0)];
+      dd.w = r.w; dd.h = r.h;
+      TextureCopy((uint8_t*)tp, (uint8_t*)tmp, 0, &dd, &r, &z, &cl, 1, e->texinfo.color_mode, e->texinfo.semi_trans);
+      bad = 0;
+      for (y = 0; y < r.h && !bad; y++) for (x = 0; x < r.w; x++)
+        if (tmp[y*r.w + x] != ((uint32_t*)a->data)[(r.y + y)*a->rect.w + r.x + x]) { bad = 1; break; }
+      { int mw; const uint32_t *m = C1R_TexP(a->texid, &mw);
+        if (m && !bad) for (y = 0; y < r.h && !bad; y++) for (x = 0; x < r.w; x++)
+          if (m[(size_t)(a->offset.y + r.y + y)*mw + a->offset.x + r.x + x] != tmp[y*r.w + x]) { bad = 2; break; } }
+      if (bad && n++ < 8)
+        printf("TEXCHECK f %u slot %d eid %08x mode %d st %d rect %d %d %d %d clut %d,%d uv %d: %s differs (row %d)\n",
+               frames_elapsed, i, (unsigned)texture_pages[i].eid, e->texinfo.color_mode, e->texinfo.semi_trans,
+               r.x, r.y, r.w, r.h, cl.x, cl.y, e->texinfo.uv_idx, bad == 1 ? "atlas" : "the RSX's copy", y - 1);
+    }
+  }
+}
+#endif
+
 void TexturesUpdate() {
   tex_atlas *atlas;
   rect2 rect;
@@ -220,6 +256,9 @@ void TexturesUpdate() {
   c1_tex_sync = 1;
   for (i=0;i<TEX_TPAGE_COUNT;i++)
     if (tex_fresh[i] > 0) { tex_fresh[i]--; }
+#endif
+#ifdef C1_HOSTTEST
+  if (getenv("TEXCHECK")) TexCheck();
 #endif
 }
 
@@ -402,15 +441,22 @@ static int TextureData(tpage *tpage, rect2 rect, pnt2 clut,
 #ifdef C1_HOSTTEST
   if (getenv("CLUTDBG")) {
     static uint16_t own[TEX_TPAGE_COUNT*6][128/4][1024/4];
+    static eid_t own_eid[TEX_TPAGE_COUNT*6];
     int ai = (int)(atlas - cache.atlases), cx, cy, ck = (clut.y << 6 | clut.x) + 1, bad = 0;
+    if (own_eid[ai] != tpage->eid) { memset(own[ai], 0, sizeof(own[ai])); own_eid[ai] = tpage->eid; }
     for (cy = rect.y / 4; cy < (rect.y + rect.h + 3) / 4 && cy < 32; cy++)
       for (cx = rect.x / 4; cx < (rect.x + rect.w + 3) / 4 && cx < 256; cx++) {
         if (own[ai][cy][cx] && own[ai][cy][cx] != ck) bad = own[ai][cy][cx];
         own[ai][cy][cx] = ck;
       }
-    if (bad) printf("CLUT collide atlas %d mode %d rect %d %d %d %d clut %d,%d was %d,%d\n", ai, color_mode, rect.x, rect.y, rect.w, rect.h,
+    if (bad) printf("CLUT collide f %u eid %08x atlas %d mode %d rect %d %d %d %d clut %d,%d was %d,%d\n", frames_elapsed, (unsigned)tpage->eid, ai, color_mode, rect.x, rect.y, rect.w, rect.h,
                     clut.x, clut.y, (bad - 1) & 63, (bad - 1) >> 6);
   }
+#endif
+#ifdef C1_HOSTTEST
+  if (rect.x + rect.w > atlas->rect.w || rect.y + rect.h > atlas->rect.h)
+    printf("TEXOVER f %u eid %08x mode %d st %d rect %d %d %d %d (atlas %d x %d)\n", frames_elapsed, (unsigned)tpage->eid,
+           color_mode, semi_trans, rect.x, rect.y, rect.w, rect.h, atlas->rect.w, atlas->rect.h);
 #endif
   TextureCopy((uint8_t*)tpage, data, 0, 0, &rect, &rect.loc,
     &clut, 1, color_mode, semi_trans);
@@ -479,6 +525,12 @@ static int TextureNew(texinfo *texinfo, fvec (*uvs)[4]) {
   }
   texid = TextureData(tpage, rect, clut,
     texinfo->color_mode, texinfo->semi_trans);
+#ifdef C1_HOSTTEST
+  if (getenv("TEXNEWLOG"))
+    printf("TN f %u eid %08x mode %d st %d rect %d %d %d %d clut %d,%d uv %d q %d,%d %d,%d %d,%d %d,%d\n", frames_elapsed,
+           (unsigned)tpage->eid, texinfo->color_mode, texinfo->semi_trans, rect.x, rect.y, rect.w, rect.h, clut.x, clut.y,
+           texinfo->uv_idx, quad.p[0].x, quad.p[0].y, quad.p[1].x, quad.p[1].y, quad.p[2].x, quad.p[2].y, quad.p[3].x, quad.p[3].y);
+#endif
   hash = texinfo->color_mode<<12|texinfo->segment<<10
         |texinfo->offs_x<<5|texinfo->offs_y;
   if (texinfo->semi_trans!=3) hash |= (1<<14);

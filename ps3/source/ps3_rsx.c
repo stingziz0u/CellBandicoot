@@ -117,6 +117,25 @@ static rtex_t   s_tex[MAX_TEX + 1];          /* [0] = white, ids 1..MAX_TEX */
 static rtex_t   s_img[IMG_COPIES];
 static u32      s_tex_bytes = 0;
 static int      s_tex_dirty = 0;
+/* patch 72: the frames that start with the texture caches invalidated again
+ * after a write. A texture new in its place is written without waiting for
+ * the RSX (patch 63), while a frame in flight may still read its
+ * neighbours: the cache reads memory in blocks wider than a texel, and the
+ * wumpa's frames lie side by side in the atlas. A block read just before
+ * the write could stay in the cache with the texels that were there before
+ * (another level's), drawn for as long as the cache kept it (patch 71's
+ * video: strips 8 texels wide over the wumpas, for seconds). */
+static int      s_tex_recent = 0;
+#define TEX_RECENT_FRAMES 3
+
+/* both texture caches, as nouveau does on this GPU (2, then 1): GCM calls
+ * them the vertex programs' and the fragment programs' */
+static void tex_invalidate(gcmContextData *ctx)
+{
+    __asm__ volatile("sync" ::: "memory");
+    rsxInvalidateTextureCache(ctx, GCM_INVALIDATE_VERTEX_TEXTURE);
+    rsxInvalidateTextureCache(ctx, GCM_INVALIDATE_TEXTURE);
+}
 
 /* What the RSX currently has. */
 static int      s_cur_valid = 0;
@@ -273,6 +292,7 @@ static void tex_write(rtex_t *t, int x, int y, int w, int h, const uint32_t *pix
         for (i = 0; i < w; i++) dst[i] = to_argb(src[i]);
     }
     s_tex_dirty = 1;
+    s_tex_recent = TEX_RECENT_FRAMES;
 }
 
 /* ------------------------------------------------------------------ */
@@ -450,6 +470,7 @@ static void rx_BeginFrame(void)
     PS3_Video_BeginFrame();
     s_in_frame = 1;
     s_tex_idle = 0;                       /* the frames before may still be drawing */
+    if (s_tex_recent > 0) { s_tex_recent--; s_tex_dirty = 1; }   /* patch 72 */
     { static int lbl_init = 0;            /* the label from a known value */
       if (!lbl_init) { volatile u32 *l = (volatile u32 *)gcmGetLabelAddress(TEX_LABEL); if (l) *l = 0; lbl_init = 1; } }
     s_seg  = (u32)PS3_Video_FrameIndex() % RING_SEGMENTS;
@@ -652,8 +673,7 @@ static void apply_state(gcmContextData *ctx, rtex_t *tex, int blend)
     }
     if (!s_cur_valid || tex != s_cur_tex || s_tex_dirty) {
         if (s_tex_dirty) {
-            __asm__ volatile("sync" ::: "memory");
-            rsxInvalidateTextureCache(ctx, GCM_INVALIDATE_TEXTURE);
+            tex_invalidate(ctx);
             s_tex_dirty = 0;
         }
         rsxLoadTexture(ctx, 0, &tex->gt);
@@ -926,8 +946,7 @@ static void present_offscreen(void)
 
     s_rt.gt.width  = (u16)s_rw;            /* uv 0..1 over the part drawn */
     s_rt.gt.height = (u16)s_rh;
-    __asm__ volatile("sync" ::: "memory");
-    rsxInvalidateTextureCache(ctx, GCM_INVALIDATE_TEXTURE);
+    tex_invalidate(ctx);
     rsxSetBlendEnable(ctx, GCM_FALSE);
     rsxLoadTexture(ctx, 0, &s_rt.gt);
     rsxTextureControl(ctx, 0, GCM_TRUE, 0, 0, GCM_TEXTURE_MAX_ANISO_1);

@@ -319,3 +319,11 @@ void C1R_Draw(const c1_dvert_t *v, int n, int tex, int blend, int shade)
         clip_draw(c, tex, blend, shade, s_mode != C1_DEPTH_OFF, 0);
     }
 }
+
+/* TEXCHECK (tex.c): the texture as the RSX would have it */
+const uint32_t *C1R_TexP(int id, int *w)
+{
+    if (!C1R_On() || id <= 0 || id >= 4096 || !s_t[id].p) return 0;
+    *w = s_t[id].w;
+    return s_t[id].p;
+}

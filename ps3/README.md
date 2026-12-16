@@ -95,7 +95,12 @@ their top (patch 45), as is the QoL ring.
 Frames are shown at the screen's retrace only (a frame that misses one
 waits for the next). Textures are written only once the RSX has drawn
 everything before (a texture page loaded while a level scrolls no longer
-changes under the frame being drawn).
+changes under the frame being drawn); a texture new in its place is
+written at once, and the RSX's texture caches are emptied again at the
+start of the next three frames (patch 72: a frame in flight could leave
+in them what was in that spot before, strips over the wumpas).
+`texsync.txt` in USRDIR makes every texture write wait for the RSX, as
+before patch 63 (a test).
 
 At 16:9 the world past the original's 4:3 picture is drawn by the game
 (the "fill"): at the sides, and in a band along the 4:3 picture's own
@@ -175,6 +180,10 @@ bring back patch 60's fill (the band, the glows' mark, the 4:3 picture's
 outer parts, 4:3's sky); `CAMLOG=1` prints the camera's zone and place
 each frame (as Select+R1's `[dump]`); `FILLBIAS=<f>` the raster's fill depth
 margin (0.02, as c1_vp3.vcg's).
+`TEXCHECK=1` (with `RASTER`) checks each frame every texture in the cache
+against its page converted again, in the atlas and in the RSX's copy;
+`TEXNEWLOG=1` prints each texture as it is first used (a `TEXOVER` line: one past
+its atlas), `CLUTDBG=1` two palettes on the same texels of a page.
 `POSLOG=1` prints every object's position each 30 Hz frame (the 30/60 fps
 scan: the same object's way per frame at 30 and at 60; `NO30=1` turns off
 gool.c's list of objects run at 30 Hz).

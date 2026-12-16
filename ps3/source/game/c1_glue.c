@@ -141,7 +141,12 @@ static void TexDelete(int id)
 static void TexSub(int id, rect2 r, uint8_t *b)
 {
     extern int c1_tex_sync;              /* tex.c (patch 63) */
-    if (s_play) PS3_Rsx_TexSub(id, r.x, r.y, r.w, r.h, (const uint32_t *)b, c1_tex_sync);
+    static int all = -1;                 /* texsync.txt: every write waits for the RSX, as before patch 63 */
+    if (all < 0 && s_play) {
+        all = C1_FlagFile("texsync.txt");
+        if (all) C1_Log("[rsx] texsync.txt: every texture write waits for the RSX (as before patch 63)");
+    }
+    if (s_play) PS3_Rsx_TexSub(id, r.x, r.y, r.w, r.h, (const uint32_t *)b, c1_tex_sync || all > 0);
     else HashWords(id, r.x, r.y, r.w, r.h, b);
 #ifdef C1_HOSTTEST
     if (!s_play) C1R_Tex(id, r.x, r.y, r.w, r.h, (const uint32_t *)b, 0);

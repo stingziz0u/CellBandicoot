@@ -512,11 +512,14 @@ static void qol_test_frame(void)
         snprintf(f, sizeof f, "%s", getenv("QOLTP2")); setenv("QOLTP", f, 1);
         if (getenv("QOLTPID2")) { snprintf(id, sizeof id, "%s", getenv("QOLTPID2")); setenv("QOLTPID", id, 1); }
     }
-    if (getenv("QOLTP") && crash && game_state == GAME_STATE_PLAYING && frames_elapsed == (uint32_t)atoi(getenv("QOLTP"))) {
+    static uint32_t tp_at = (uint32_t)-1;   /* at 60 fps a game frame is two of these: once */
+    if (getenv("QOLTP") && crash && game_state == GAME_STATE_PLAYING && frames_elapsed == (uint32_t)atoi(getenv("QOLTP"))
+        && tp_at != frames_elapsed) {
         extern level_state savestate;
         extern void LevelRestart(level_state*);
         static eid_t seen[256];
         int n = 1, head = 0, j, k, done = 0;
+        tp_at = frames_elapsed;
         seen[0] = cur_zone->eid;
         while (head < n && !done) {
             entry_ref ref; entry *zone; zone_header *h;
