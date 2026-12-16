@@ -166,6 +166,7 @@ unsigned C1_PadRead(void);
 unsigned C1_PadReadGame(void);
 /* USRDIR/<name> with logs.txt there too (main.c); the USRDIR folder */
 int C1_FlagFile(const char *name);
+void C1_PadInject(unsigned buttons, int while_mode);   /* c1_glue.c: a press of the game's pad (pc/pad.h's bits), again while globals' mode is while_mode */
 const char *C1_UsrDir(void);
 void C1_RequestExit(void);                   /* back to the XMB (main.c) */
 /* c1_testlv.c: unlocked.txt, testlevels.txt */

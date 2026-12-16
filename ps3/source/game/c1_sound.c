@@ -449,6 +449,7 @@ int16_t SwSepOpen(uint8_t *sep, int vab_id, int count)
     sf2 = (uint8_t *)calloc(1, 0x400000);
     if (!sf2) return 0;
 #ifdef C1_HOSTTEST
+    { extern int c1a_interp; if (getenv("GAUSS")) c1a_interp = atoi(getenv("GAUSS")); }   /* GAUSS=0: the linear interpolation */
     /* VABDUMP=1: the bank's tones (center, shift, keys, wave); VABWAVES=<dir>:
        its waves as 16-bit PCM at 44100, vag_<n>.raw (the music's tuning,
        measured: shift raises the note) */
@@ -463,8 +464,8 @@ int16_t SwSepOpen(uint8_t *sep, int vab_id, int count)
             if (!tones) continue;
             for (ti = 0; ti < tones; ti++) {
                 uint8_t *t = tone + (pc * 16 + ti) * 32;
-                printf("VAB prog %3d tone %d vol %3u pan %3u center %3u shift %3u min %3u max %3u pb %u/%u vag %d adsr %04x %04x\n",
-                       pi, ti, t[2], t[3], t[4], t[5], t[6], t[7], t[12], t[13], *(int16_t *)(t + 22), *(uint16_t *)(t + 16), *(uint16_t *)(t + 18));
+                printf("VAB prog %3d tone %d vol %3u pan %3u center %3u shift %3u min %3u max %3u pb %u/%u vag %d adsr %04x %04x parent %d mode %u\n",
+                       pi, ti, t[2], t[3], t[4], t[5], t[6], t[7], t[12], t[13], *(int16_t *)(t + 22), *(uint16_t *)(t + 16), *(uint16_t *)(t + 18), *(int16_t *)(t + 20), t[1]);
             }
             pc++;
         }
@@ -500,6 +501,28 @@ int16_t SwSepOpen(uint8_t *sep, int vab_id, int count)
         mid_size = SeqToMid(seq, mid, &seq_size);
         C1_TestHash(0x31D00000u | (uint32_t)i, mid, mid_size);
         made[i].song = tml_load_memory(mid, (int)mid_size);
+#ifdef C1_HOSTTEST
+        if (getenv("VABDUMP")) {   /* each channel: its notes' velocities and keys, its programs and controls (VABKEYS: each key's count) */
+            tml_message *mm; int ch;
+            for (ch = 0; ch < 16; ch++) {
+                int n = 0, vmin = 128, vmax = -1, kmin = 128, kmax = -1, last = -1; char cc[512] = "";
+                for (mm = made[i].song; mm; mm = mm->next) {
+                    if (mm->channel != ch) continue;
+                    if (mm->type == TML_NOTE_ON && mm->velocity) { n++; if (mm->velocity < vmin) vmin = mm->velocity; if (mm->velocity > vmax) vmax = mm->velocity;
+                        if (mm->key < kmin) kmin = mm->key; if (mm->key > kmax) kmax = mm->key; }
+                    else if ((mm->type == TML_CONTROL_CHANGE || mm->type == TML_PROGRAM_CHANGE) && strlen(cc) < 400) {
+                        int v = mm->type == TML_PROGRAM_CHANGE ? 1000 + mm->program : mm->control * 1000 + mm->control_value;
+                        if (v != last) { snprintf(cc + strlen(cc), sizeof(cc) - strlen(cc), mm->type == TML_PROGRAM_CHANGE ? " prog%d" : " cc%d=%d",
+                                                  mm->type == TML_PROGRAM_CHANGE ? mm->program : mm->control, mm->control_value); last = v; }
+                    }
+                }
+                if (n || cc[0]) printf("SEQ %d ch %2d: %4d notes vel %d-%d keys %d-%d:%s\n", i, ch, n, vmin, vmax, kmin, kmax, cc);
+                if (n && getenv("VABKEYS")) { int k, cnt[128] = {0};
+                    for (mm = made[i].song; mm; mm = mm->next) if (mm->channel == ch && mm->type == TML_NOTE_ON && mm->velocity) cnt[mm->key & 127]++;
+                    printf("SEQ %d ch %2d keys:", i, ch); for (k = 0; k < 128; k++) if (cnt[k]) printf(" %d:%d", k, cnt[k]); printf("\n"); }
+            }
+        }
+#endif
         seq += seq_size;
         made[i].synth = i == 0 ? base : tsf_copy(base);
         if (made[i].synth) synth_setup(made[i].synth);
@@ -637,7 +660,14 @@ static void player_events(midi_context_t *c, int len)
             if ((double)m->time > end) break;
             switch (m->type) {
             case TML_PROGRAM_CHANGE: tsf_channel_set_presetnumber(f, m->channel, m->program, 0); break;
-            case TML_NOTE_ON:        tsf_channel_note_on(f, m->channel, m->key, m->velocity / 127.0f); break;
+            case TML_NOTE_ON: {
+#ifdef C1_HOSTTEST
+                static int solo = -2;   /* SOLOCH=n: only channel n's notes */
+                if (solo == -2) solo = getenv("SOLOCH") ? atoi(getenv("SOLOCH")) : -1;
+                if (solo >= 0 && m->channel != solo) break;
+#endif
+                tsf_channel_note_on(f, m->channel, m->key, m->velocity / 127.0f); break;
+            }
             case TML_NOTE_OFF:       tsf_channel_note_off(f, m->channel, m->key); break;
             case TML_PITCH_BEND:     tsf_channel_set_pitchwheel(f, m->channel, m->pitch_bend); break;
             case TML_CONTROL_CHANGE: tsf_channel_midi_control(f, m->channel, m->control, m->control_value); break;

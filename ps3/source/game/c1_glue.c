@@ -875,8 +875,10 @@ static void PerfFrame(unsigned long long t_in, unsigned long long t_drawn, unsig
 
 void SwDeferFlush(void);          /* soft.c */
 
-/* the crash trace (common.h's C1TR; logs.txt): on the title's level */
-int c1_trace_on;
+/* the crash trace (common.h's C1TR; logs.txt): on the title's level; and,
+   patch 70, c1_trace_frames frames from a bonus round's SAVE POINT on
+   (c1_menu.c) */
+int c1_trace_on, c1_trace_frames;
 void C1_TraceRec(int tag, int a, int b, int c) { C1_TraceWrite(0, tag, a, b, c, (unsigned)frame); }
 
 #ifdef C1_HOSTTEST
@@ -909,6 +911,15 @@ void GLUpdate(void)
     { extern void C1_MenuTestLoad(void); char *m = getenv("MAPTEST"); if (m && frame == atoi(m)) C1_MenuTestLoad(); }
     { extern void C1_MenuTitleTest(int); C1_MenuTitleTest(frame); }
     { extern void C1_MenuGlobTest(int); C1_MenuGlobTest(frame); }
+    { /* BONUSTEST=f1:f2[:lid]: at f1 the level's state saved and the bonus
+         round (lid 24) loaded, as its platform does; at f2 back (LevelRestart) */
+      const char *b = getenv("BONUSTEST"); int f1, f2, bl = 0x24;
+      if (b && sscanf(b, "%d:%d:%x", &f1, &f2, &bl) >= 2) {
+        extern level_state savestate; extern lid_t next_lid; extern gool_object *crash;
+        extern void LevelSaveState(gool_object*, level_state*, int); extern void LevelRestart(level_state*);
+        if (frame == f1 && crash) { LevelSaveState(crash, &savestate, 0); next_lid = (lid_t)bl; printf("BONUSTEST to %x\n", bl); }
+        if (frame == f2) { LevelRestart(&savestate); printf("BONUSTEST back (next_lid %d)\n", (int)next_lid); }
+      } }
     if (getenv("MENUTEST")) C1_MenuFrame();       /* the console's menus (MENUKEYS: their buttons) */
 #endif
     SoundTick();
@@ -1159,7 +1170,8 @@ void GLUpdate(void)
         if (C1_FrameHook(frame, 0)) done = 1;
         /* the crash trace for the next frame: the title's level */
         { static int tf = -1; if (tf < 0) tf = C1_LogOn() && C1_FlagFile("trace.txt");   /* logs.txt and trace.txt */
-          c1_trace_on = tf && ns.ldat && ns.ldat->lid == LID_TITLE; }
+          if (c1_trace_frames > 0) c1_trace_frames--;
+          c1_trace_on = tf && ns.ldat && (ns.ldat->lid == LID_TITLE || c1_trace_frames > 0); }
         C1_TraceRt(c1_trace_on, (unsigned)frame);
         return;
     }
@@ -1193,13 +1205,65 @@ void GLUpdate(void)
     }
 }
 
+/* patch 70: a press the menus give the game (c1_menu.c: the bonus round's
+   SAVE POINT back to its view), read by PadUpdate (Crash's update): two
+   reads with nothing (the press that opened the menu let go), then the
+   buttons from a frame the game's logic runs (IsOrigTick: at 60 fps every
+   other one) for four reads; again while the menus' mode (globals) is
+   still the one it was given (at 60 fps the card list takes no buttons for
+   its first ~20 game frames), up to 120 times. The player's own buttons
+   stay out until they are all let go */
+static unsigned s_inject;
+static int s_inject_state, s_inject_n, s_inject_mute, s_inject_mode, s_inject_tries;
+static int orig_tick(void)          /* ext.h's IsOrigTick (gool.c's ticks_per_frame) */
+{
+    return ext_config.fps_mode == 0 || (uint32_t)(context.draw_stamp / 34.0)
+        != (uint32_t)((context.draw_stamp - context.ticks_per_frame) / 34.0);
+}
+void C1_PadInject(unsigned buttons, int while_mode)
+{
+    s_inject = buttons; s_inject_mode = while_mode;
+    s_inject_state = 1; s_inject_n = 0; s_inject_mute = 1; s_inject_tries = 0;
+}
+static uint32_t pad_inject(uint32_t b, unsigned player)
+{
+    int st = s_inject_state;
+    if (s_inject_state == 1) {
+        b = 0;
+        if (++s_inject_n >= 2) s_inject_state = 2;
+    }
+    else if (s_inject_state == 2) {
+        b = 0;
+        if (orig_tick()) { b = s_inject; s_inject_state = 3; s_inject_n = 1; }
+    }
+    else if (s_inject_state == 3) {
+        b = s_inject;
+        if (++s_inject_n >= 4) {
+            s_inject_state = 0;
+            if ((int)globals.dword_80061890 == s_inject_mode && ++s_inject_tries < 120) {
+                s_inject_state = 1; s_inject_n = 0;
+            }
+        }
+    }
+    else if (s_inject_mute) {
+        if (!player) s_inject_mute = 0;
+        else b = 0;
+    }
+#ifdef C1_HOSTTEST
+    if (getenv("INJLOG") && (st || s_inject_mute)) printf("INJ f %d state %d try %d mute %d b %x orig %d\n", frame, st, s_inject_tries, s_inject_mute, b, orig_tick());
+#else
+    (void)st;
+#endif
+    return b;
+}
+
 /* ---- pc/pad.c: scripted input ---- */
 uint32_t SwPadRead(int idx)
 {
     uint32_t b = 0;
 
     if (s_play)                     /* the Options' buttons; testlevels.txt's keys and walk */
-        return idx == 0 ? C1_TestLevelsPad(C1_PadReadGame(), C1_PadRead(), frame) << 16 : 0;
+        return idx == 0 ? pad_inject(C1_TestLevelsPad(C1_PadReadGame(), C1_PadRead(), frame), C1_PadRead()) << 16 : 0;
 
     /* pad 1 goes in the high half, as in pc/pad.c (PadUpdate shifts it down) */
 #ifdef C1_HOSTTEST
@@ -1222,7 +1286,7 @@ uint32_t SwPadRead(int idx)
             if (*p == ',') p++;
             if (frame >= f && frame < f + 2) b |= m;
         }
-        return b << 16;
+        return pad_inject(b, b) << 16;
     }
 #endif
     if (idx != 0 || !input_mode || frame <= 60) return 0;

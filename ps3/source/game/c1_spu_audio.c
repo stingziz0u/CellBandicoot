@@ -25,12 +25,15 @@ static inline float sample(uint32_t i)
 #define IN(i) input[i]
 #endif
 #include <stdint.h>
+#include "c1_gauss.h"
+int c1a_interp = 1;               /* 1: the PSX's Gaussian; 0: TinySoundFont's linear */
 
 static void mix_voice(c1_avoice_t *v, float *out, const float *input)
 {
   double pos = v->pos, end = v->end_dbl, loopend = v->loopend_dbl;
   unsigned int loop_start = v->loop_start, loop_end = v->loop_end;
   int looping = v->looping, k;
+  unsigned int last = (unsigned int)end;   /* the sample's last (end_dbl: its end) */
   float *o = out;
 
 #ifndef __SPU__
@@ -44,7 +47,14 @@ static void mix_voice(c1_avoice_t *v, float *out, const float *input)
     double ratio = s->ratio;
     while (n-- && pos < end) {
       unsigned int p = (unsigned int)pos, np = (p >= loop_end && looping ? loop_start : p + 1);
-      float alpha = (float)(pos - p), val = (IN(p) * (1.0f - alpha) + IN(np) * alpha);
+      float alpha = (float)(pos - p), val;
+      if (c1a_interp) {   /* the PSX's: 4 samples, a Gaussian (c1_gauss.h) */
+        unsigned int pp = p ? p - 1 : p, nn = (np >= loop_end && looping ? loop_start : np + 1);
+        const float *w = c1_gauss[(int)(alpha * 256.0f) & 255];
+        if (!looping) { if (np > last) np = last; if (nn > last) nn = last; }
+        val = IN(pp) * w[0] + IN(p) * w[1] + IN(np) * w[2] + IN(nn) * w[3];
+      }
+      else val = (IN(p) * (1.0f - alpha) + IN(np) * alpha);
       if (s->lp_active) {
         double In = val;
         double Out = In * s->a0 + v->z1;

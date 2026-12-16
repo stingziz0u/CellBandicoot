@@ -2276,7 +2276,14 @@ inline void GoolObjectGetBound(gool_object *obj, gool_bound *bound) {
     GoolObjectLocalBound(obj, &obj->scale); /* recalculate */
     obj->status_a &= ~GOOL_FLAG_LBOUND_INVALID; /* clear; no recalc until next set */
   }
+#ifdef PSX
   if (anim->type == 1) { /* if svtx/cvtx, calc bounding rect from current frame */
+#else
+  /* an object that has not set an animation yet (Tawna's bonus, entity 16
+     right after it spawns) reads address 0 here: harmless on the PSX, a crash
+     on the PS3. No animation = no frame: the bound around trans, as below. */
+  if (anim && anim->type == 1) {
+#endif
     entry = NSLookup(&anim->v.eid);
     frame = (svtx_frame*)entry->items[frame_idx];
     rot_x = angle12(obj->rot.x);

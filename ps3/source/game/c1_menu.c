@@ -33,6 +33,7 @@
 #include "level.h"
 #include "globals.h"
 #include "pc/gfx/tex.h"
+#include "pc/pad.h"
 
 #include "ps3_game.h"
 #include "ps3_draw.h"
@@ -1028,6 +1029,30 @@ void C1_MenuFrame(void)
         }
     }
     else {
+        /* patch 70 (issue 2: saving at Tawna's SAVE POINT): a bonus round's
+           SAVE POINT is the round's own screen, not the title's (mode 9 on
+           the way in, 1 its view; then mode 2 its MEMORY CARD list, of a
+           card the decompilation does not have). There: this file's slots
+           at once, then back to its view with the game's own TRIANGLE
+           (PASSWORD on the list), where X continues to the level */
+        static int s_lvl_mode = 0;
+        int m = (int)globals.dword_80061890;
+        extern int c1_trace_frames;
+        if (m == 9 && s_lvl_mode != 9 && C1_LogOn() && C1_FlagFile("trace.txt"))
+            c1_trace_frames = 60 * 60;    /* trace.txt: the crash trace from the SAVE POINT on, a minute */
+        if (m == 2 && (s_lvl_mode == 9 || s_lvl_mode == 1) && ns.ldat) {
+            int slot, ok;
+            C1_Log("[menu] SAVE POINT (lid %02x): MEMORY CARD -> CellBandicoot's save slots", (unsigned)ns.ldat->lid);
+            slots_scan();
+            modal_begin();
+            slot = run_slots(1, &first);
+            ok = slot >= 0 && slot_write(slot) == 0;
+            if (slot >= 0) message(ok ? "Game saved" : "Could not save the game", &first);
+            C1_Log("[menu] save slots closed: %s; back to the SAVE POINT", slot < 0 ? "nothing saved" : ok ? "saved" : "write failed");
+            modal_end();
+            C1_PadInject(PAD_TRIANGLE, 2);   /* the list's PASSWORD: the SAVE POINT's view */
+        }
+        s_lvl_mode = m;
         s_pending = PEND_NONE;
         c1_menu_hide_text = 0;
         /* a level or the map, paused: R1 */
@@ -1094,6 +1119,8 @@ void C1_MenuGlobTest(int frame)
         { const char *sv = getenv("GLOBSAVED"); unsigned s1, s2;
           if (sv && sscanf(sv, "%x:%x", &s1, &s2) == 2) { saved_item_pool1 = s1; saved_item_pool2 = s2; } }
     }
+    { static int lastm = -1; if (getenv("MODELOG")   /* MODELOG=1: the menus' mode (globals) as it changes */ && (int)globals.dword_80061890 != lastm) {
+        lastm = (int)globals.dword_80061890; printf("MODE f %d -> %d (lid %x)\n", frame, lastm, ns.ldat ? ns.ldat->lid : -1); } }
     if (getenv("GLOBLOG") && frame % 100 == 0)
         printf("GLOB f %d 190c %08x pool %08x %08x saved %08x %08x gems %d keys %d pct %u levels %d/%d saved %d map %d links %08x %08x\n",
                frame, (unsigned)dword_8006190C, (unsigned)item_pool1, (unsigned)item_pool2, (unsigned)saved_item_pool1, (unsigned)saved_item_pool2,

@@ -507,6 +507,11 @@ static void qol_test_frame(void)
     /* QOLTP=f: at frame f a restart put Crash over the nearest checkpoint
        box of the level (its zone, a made-up save state); QOLCPBOX then
        finds it spawned */
+    if (getenv("QOLTP2") && frames_elapsed == (uint32_t)atoi(getenv("QOLTP2"))) {   /* QOLTP2/QOLTPID2: a second one */
+        static char f[16], id[16];
+        snprintf(f, sizeof f, "%s", getenv("QOLTP2")); setenv("QOLTP", f, 1);
+        if (getenv("QOLTPID2")) { snprintf(id, sizeof id, "%s", getenv("QOLTPID2")); setenv("QOLTPID", id, 1); }
+    }
     if (getenv("QOLTP") && crash && game_state == GAME_STATE_PLAYING && frames_elapsed == (uint32_t)atoi(getenv("QOLTP"))) {
         extern level_state savestate;
         extern void LevelRestart(level_state*);
@@ -522,6 +527,8 @@ static void qol_test_frame(void)
             for (j = 0; j < (int)h->entity_count && !done && h->path_count > 0; j++) {   /* a zone with a camera path */
                 zone_entity *e = (zone_entity*)zone->items[h->paths_idx + h->path_count + j];
                 zone_rect *r = (zone_rect*)zone->items[1];
+                if (getenv("QOLLIST")) { printf("QL zone %d (%s) entity id %d type %d sub %d at %d %d %d\n", head - 1, NSEIDToString(zone->eid),
+                    e->id, e->type, e->subtype, (e->path_points[0].x << 2) + r->x, (e->path_points[0].y << 2) + r->y, (e->path_points[0].z << 2) + r->z); continue; }
                 if (getenv("QOLTPID") ? e->id != atoi(getenv("QOLTPID")) :
                     (e->type != (getenv("QOLTYPE") ? atoi(getenv("QOLTYPE")) : 0x22) || e->subtype != (getenv("QOLSUB") ? atoi(getenv("QOLSUB")) : 4) || (spawns[e->id] & 2))) continue;
                 level_state st = savestate;
@@ -533,8 +540,17 @@ static void qol_test_frame(void)
                 for (k = 0; k < GOOL_SPAWN_COUNT; k++) st.spawns[k] = spawns[k];
                 st._box_count = box_count;
                 printf("QT teleport to checkpoint box id %d in zone %d (box count %d)\n", e->id, head - 1, box_count >> 8);
+                if (getenv("QOLKEEP")) {   /* QOLKEEP: in this level, the way back (a bonus round's) kept */
+                    level_state keep = savestate;
+                    st.lid = ns.ldat->lid;
+                    savestate = st;
+                    LevelRestart(&savestate);
+                    savestate = keep;
+                }
+                else {
                 savestate = st;
                 LevelRestart(&savestate);
+                }
                 done = 1;
             }
             for (j = 0; j < (int)h->neighbor_count && j < 8; j++) {

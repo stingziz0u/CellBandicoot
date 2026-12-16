@@ -13,6 +13,10 @@ PS3, built on the [c1](https://github.com/wurlyfox/c1) decompilation.
   a gem) opens CellBandicoot's save slots instead of finding no card and
   going back to the island
   ([issue 1](https://github.com/stingziz0u/CellBandicoot/issues/1)).
+  Tawna's SAVE POINT at the end of her bonus rounds too: it is the bonus
+  round's own screen, and its MEMORY CARD showed the game's empty card
+  list ([issue 2](https://github.com/stingziz0u/CellBandicoot/issues/2)).
+  After the slots it goes back to the SAVE POINT; X continues the level.
 - **Gems are kept and saved**: a gem won in a level was lost when the game
   moved to another part of the level, so the SAVE POINT and the saves
   counted none. The saves and the slot list now count the gems and keys
@@ -24,7 +28,11 @@ PS3, built on the [c1](https://github.com/wurlyfox/c1) decompilation.
 - **The music is in tune**: the instruments the game tunes a little up
   (most levels and bonus rounds have some) played about a semitone low.
   Instruments that loop now hold their long notes instead of going
-  silent when their sample ends.
+  silent when their sample ends. The samples are played with the PSX's
+  own (Gaussian) interpolation, which takes some of the highs off: the
+  music sounded brighter than on the PSX.
+- Fixed a crash on an object that has no animation yet (the PSX reads
+  address 0 there and goes on; the PS3 stops).
 - The bonus round's drum (and the world's other shades and glows) no
   longer turns lit or dark as the camera moves: an original bug, fixed by
   drawing them by depth.

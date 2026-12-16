@@ -52,7 +52,7 @@ LD := ppu-gcc
 
 # Goes up by one with every patch; first line of the log, VERSION.TXT and
 # the header of autotest_result.txt.
-PATCHLEVEL := 69
+PATCHLEVEL := 70
 VERSION    := 0.2
 OUT_PKG    := cellbandicoot-$(VERSION).pkg
 
@@ -179,7 +179,7 @@ $(OBJ)/game/c1_synth.o: source/game/c1_synth.c source/game/tsf.h source/game/tml
 	$(CC) $(SYNTH_CFLAGS) -w -c $< -o $@
 
 # the music voices' samples when no SPU does them (the SPUs' copy: spu/)
-$(OBJ)/game/c1_spu_audio.o: source/game/c1_spu_audio.c source/game/c1_spu_audio.h
+$(OBJ)/game/c1_spu_audio.o: source/game/c1_spu_audio.c source/game/c1_spu_audio.h source/game/c1_gauss.h
 	@mkdir -p $(dir $@)
 	$(CC) $(SYNTH_CFLAGS) -Wall -c $< -o $@
 
@@ -195,7 +195,7 @@ SPU_CC     := $(PS3DEV)/spu/bin/spu-gcc
 SPU_CFLAGS := -O2 -Wall -std=gnu11 -fwrapv -ffp-contract=off -fno-strict-aliasing
 SPU_SRCS   := spu/c1_spu.c $(ROOT)/src/pc/gfx/c1_vtx.c source/game/c1_spu_audio.c
 
-$(OBJ)/spu/c1_spu.elf: $(SPU_SRCS) $(ROOT)/src/pc/gfx/c1_vtx.h source/game/c1_spu_audio.h
+$(OBJ)/spu/c1_spu.elf: $(SPU_SRCS) $(ROOT)/src/pc/gfx/c1_vtx.h source/game/c1_spu_audio.h source/game/c1_gauss.h
 	@mkdir -p $(dir $@)
 	$(SPU_CC) $(SPU_CFLAGS) -I$(ROOT)/src/pc/gfx -Isource/game $(SPU_SRCS) -o $@
 
